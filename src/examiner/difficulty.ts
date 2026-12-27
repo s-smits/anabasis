@@ -9,7 +9,7 @@ const GRADES = [
   "7: more than a specialist's usual assignment: it crosses fields, takes several passes, and one error or omission anywhere reverses the advice.",
 ] as const;
 
-export const DIFFICULTY_SCALE = `From the first task, aim for grades 5–7 where the brief supports it. A task earns its grade when you can name what a careful generalist with a shell would take for granted, why their own checks would pass, and the test of the files that refutes it.
+export const DIFFICULTY_SCALE = `On a new kind of work, aim for grades 5–7 from the first task where the brief supports it. A task earns its grade when you can name what a careful generalist with a shell would take for granted, why their own checks would pass, and the test of the files that refutes it.
 
 ${GRADES.map((grade) => `- ${grade}`).join("\n")}
 

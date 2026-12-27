@@ -30,11 +30,12 @@ After the launch you may add forecasts with the time and what you knew. At the p
 ## 3. Launch once
 
 1. Test the weakest assumption without a model first ([try-before-launch](../try-before-launch/SKILL.md)). Name what that never reached.
-2. A launch needs the operator's grant for this run, its backend and its budget. When `due` prints `prompt-drift`, name the change the operator approved, or ask first.
-3. Launch from the tested, published commit and tag it, so that a restack cannot lose it. Restack and polish the pull request afterwards. Look for an active or stopped run of the same name, then preview the exact request with host, payer, seats, limits and `--ablation` ([run-management](../run-management/SKILL.md)). A preview for another host confirms only the placement, so check the Judge's login there yourself.
-4. Add `--yes` once. After an unclear answer, check the host before you try again. A second run is worse than a late one.
-5. Check `--ablation`, commit and seats in the receipt, not in your command. Give the forecast file the run's real name.
-6. Set up the first wait from [Wakes](references/wakes.md) in the same turn. A first comparison usually takes three to four hours. When the wait ends on its hours or on silence, look. Neither is a reason to pause.
+2. Let the plain agent at the exam before you pay for a campaign. With `--moves 2` the campaign command drafts, tries and freezes the exam, then stops. The plain agent solves each example once on the way, and `referee.marks` shows the points it met. If it meets nearly all of them, start no campaign, because no harness can win there. This needs the operator's budget: $11 on `job` in December 2026, where it met 28 of 28 points, and 77 of 78 in nine more solves. `runs continue` repeats the old flags. So a campaign that follows from the same log names them after `--`, without `--moves`.
+3. A launch needs the operator's grant for this run, its backend and its budget. When `due` prints `prompt-drift`, name the change the operator approved, or ask first.
+4. Launch from the tested, published commit and tag it, so that a restack cannot lose it. Restack and polish the pull request afterwards. Look for an active or stopped run of the same name, then preview the exact request with host, payer, seats, limits and `--ablation` ([run-management](../run-management/SKILL.md)). A preview for another host confirms only the placement, so check the Judge's login there yourself.
+5. Add `--yes` once. After an unclear answer, check the host before you try again. A second run is worse than a late one.
+6. Check `--ablation`, commit and seats in the receipt, not in your command. Give the forecast file the run's real name.
+7. Set up the first wait from [Wakes](references/wakes.md) in the same turn. A first comparison usually takes three to four hours. When the wait ends on its hours or on silence, look. Neither is a reason to pause.
 
 ## 4. Read the comparison yourself
 
@@ -43,10 +44,10 @@ Read it in full before you ask anyone else, in this order:
 | Question | What to count |
 | --- | --- |
 | Was the work judged fairly? | Every refusal and the answer behind it. How far off was it, and would the recipient have cared? |
-| Could anyone lose? | Tasks where both sides score 0.99 or more by code. Only the Judge can still separate them |
-| What decided it? | Tasks won and lost by validity, by code and by the Judge, over scored tasks only. A Judge vote counts when both reading orders agree. Compare the margins with the A/A spread |
-| Why were answers alike? | The Judge's reasons. "Essentially the same" often means the brief took the decisions |
-| Was the harness used? | Solves that used each tool, its own pre-submit stops, turns and cost beside the reference. Count recovered tool errors apart from failed solves |
+| Could anyone lose? | Tasks where both sides score 0.99 or more by code, and the points that every answer met or none did |
+| What decided it? | Tasks won and lost by validity, by code and by points, over scored tasks only. Compare the margins with the A/A spread |
+| Why were answers alike? | The points both sides met. When these include the decision, the task was not hard |
+| Was the harness used? | Solves that used each tool, turns and cost beside the reference. Count recovered tool errors apart from failed solves |
 | Did each seat get what it needed? | Practice before the freeze, trials before the review, results a seat was never shown |
 
 These readers count most of it, so write no script for that:

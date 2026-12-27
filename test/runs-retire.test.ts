@@ -134,17 +134,17 @@ describe("retiring", () => {
     expect(git(main, "tag", "--list", "retired/*").split("\n")).toHaveLength(2);
   });
 
-  it("files two trees' live solve logs of one file name apart, and overwrites neither", async () => {
+  it("files two trees' campaigns of one name apart, and overwrites neither", async () => {
     const other = join(root, "wt2");
     git(main, "worktree", "add", "-q", "--detach", other, "HEAD");
     for (const at of [main, other]) {
-      lay(at, { ".ana/live/s.jsonl": at });
+      lay(at, { ".ana/d2/s/log.jsonl": at });
       const then = new Date(Date.now() - 2 * DAY);
-      utimesSync(join(at, ".ana", "live", "s.jsonl"), then, then);
+      utimesSync(join(at, ".ana", "d2", "s", "log.jsonl"), then, then);
     }
     await archiveIdle(sweep(0, true), new Map());
-    expect(readFileSync(join(archive, ".live", "s.jsonl"), "utf8")).toBe(main);
-    expect(readFileSync(join(archive, ".live", "s.jsonl.wt2"), "utf8")).toBe(other);
+    expect(readFileSync(join(archive, "s", "log.jsonl"), "utf8")).toBe(main);
+    expect(readFileSync(join(archive, "s.wt2", "log.jsonl"), "utf8")).toBe(other);
   });
 
   it("deletes an idle seed, in a worktree or in the archive, and keeps a young one", async () => {

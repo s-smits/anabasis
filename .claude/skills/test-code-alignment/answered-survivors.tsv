@@ -22,7 +22,7 @@ src/agent/backends/claude.ts	delete if	if (sessions.get(key) !== session) return
 src/agent/backends/antigravity.ts	0 -> 1	idleTimeout: 0,	unit-only	A quiet connection of one second would be closed; only a slow tool shows it.
 src/agent/backends/antigravity.ts	true -> false	await server.stop(true).catch(() => undefined);	unit-only	Whether open connections are cut at once or drained as the seat closes.
 src/kernel/verify.ts	|| -> &&	return results.length !== expect.count || (written?.measured !== null && measured === null)	unit-only	The host's own child writes one result a check and a well-formed measure, so either half only refuses a line that child never writes.
-src/audit/draft-audit.ts	> -> >=	index > since && (data.to === "both" || data.to === to) ? [textOf(data.message)] : [],	equivalent	A review's message and a turn or a start are different events, so they never share a position in the log.
+src/audit/draft-audit.ts	> -> >=	index > (heard?.index ?? -1) && (data.to === "both" || data.to === to) ? [textOf(data.message)] : [],	equivalent	A review's message and a turn or a start are different events, so they never share a position in the log.
 src/kernel/log.ts	0 -> 1	Buffer.concat([0, end >>> 1, end - Math.min(end, FP_BYTES)].map((from) => sliceAt(fd, from, FP_BYTES)));	equivalent	Every line of a log opens with a brace, so its first byte never differs.
 src/tools/answer.ts	1 -> 2	const raw = await readStart(env, ANSWER_FILE, ANSWER_MAX_BYTES + 1, undefined, context);	equivalent	One byte over the limit is refused, and so are two.
 src/kernel/log.ts	< -> <=	return n < want;	equivalent	The wanted line is found, so reading on changes nothing but the time it takes.

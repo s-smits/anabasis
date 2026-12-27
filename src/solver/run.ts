@@ -19,14 +19,7 @@ import {
 import { sameServedModel } from "../kernel/trace.ts";
 import type { Task, Verifier } from "../kernel/verify.ts";
 import { clockText } from "../meta/text.ts";
-import {
-  asRecord,
-  asStrings,
-  type JsonObject,
-  type JsonValue,
-  keyIfDefined,
-  numberOf,
-} from "../meta/json-shape.ts";
+import { asRecord, asStrings, type JsonValue, keyIfDefined, numberOf } from "../meta/json-shape.ts";
 import { availableParallelism, loadavg } from "../meta/os.ts";
 import { errorMessage } from "../meta/process.ts";
 import { join } from "../meta/path.ts";
@@ -41,7 +34,6 @@ import {
   withLine,
 } from "../tools/answer.ts";
 import { sandboxedEnv } from "../tools/env.ts";
-import { submitHook } from "../tools/hooks.ts";
 import {
   type CommandSandbox,
   networkReach,
@@ -99,7 +91,6 @@ export interface SolveRun {
   readonly movedReason?: string | undefined;
   readonly homeBytes: number | null;
   readonly network?: NetworkReach;
-  readonly hooks?: JsonObject;
 }
 
 const RERUNS = 3;
@@ -259,7 +250,6 @@ async function attemptSolve(
     harness: run.harness,
     homeBytes: run.homeBytes,
     ...keyIfDefined("network", run.network),
-    ...keyIfDefined("hooks", run.hooks),
     seconds,
     load: loadavg(),
   });
@@ -282,12 +272,9 @@ const rethrowAs =
 async function openSolverRuntime(
   request: SolveRequest,
   harness: Harness,
-  seat: Pick<CommandSandbox, "base" | "dirs"> & {
-    readonly clock: SolveClock;
-    readonly turns: readonly AssistantMessage[];
-  },
+  seat: Pick<CommandSandbox, "base" | "dirs"> & { readonly clock: SolveClock },
 ) {
-  const { base, dirs, clock, turns } = seat;
+  const { base, dirs, clock } = seat;
   const built = await materializeToolchain(harness.toolTree, {
     repoRoot: request.repoRoot,
     otherTrees: request.otherTrees,
@@ -310,15 +297,7 @@ async function openSolverRuntime(
   });
   const capabilities = harnessCapabilities(request.harness, harness, built.buildDir);
   const env: ExecutionEnv = sandboxedEnv(sandbox);
-  const hook = submitHook({
-    env,
-    installed: capabilities.hook,
-    home: dirs.home,
-    staged: dirs.staged,
-    clock,
-    turnsLeft: () => (request.limits.modelTurns ?? Number.POSITIVE_INFINITY) - turns.length,
-  });
-  return { built, sandbox, capabilities, env, hook };
+  return { built, sandbox, capabilities, env };
 }
 
 async function solverTools(
@@ -327,18 +306,17 @@ async function solverTools(
   seat: {
     readonly desk: ReturnType<typeof openDesk>;
     readonly sandbox: CommandSandbox;
-    readonly hook: ReturnType<typeof submitHook>;
     readonly searchTools: readonly AgentTool[];
   },
 ): Promise<AgentTool[]> {
-  const { desk, sandbox, hook, searchTools } = seat;
+  const { desk, sandbox, searchTools } = seat;
   const workspace = isWorkspaceContract(request.contract);
   const digests = seededDigests(request.task.publicInput, request.resources, workspace);
   return await Promise.resolve()
     .then(() => [
       ...codingTools(sandbox, selectedCodingTools(harness.presets), harness.tools),
       ...searchTools,
-      submitTool(desk, request.contract, digests, hook.beforeSubmit),
+      submitTool(desk, request.contract, digests),
     ])
     .catch(rethrowAs(BrokenHarness));
 }
@@ -375,10 +353,10 @@ async function executeSolve(
     const clock: SolveClock = { started: null, seconds: limits.wallSeconds };
     const harness = await openHarness(request.harness).catch(rethrowAs(BrokenHarness));
     digest = harness.digest;
-    runtime = await openSolverRuntime(request, harness, { base, dirs, clock, turns });
-    const { built, sandbox, capabilities, env, hook } = runtime;
+    runtime = await openSolverRuntime(request, harness, { base, dirs, clock });
+    const { built, sandbox, capabilities, env } = runtime;
     const workspace = isWorkspaceContract(request.contract);
-    const defined = await solverTools(request, harness, { desk, sandbox, hook, searchTools });
+    const defined = await solverTools(request, harness, { desk, sandbox, searchTools });
     network = await networkReach(sandbox, keyIfDefined("comparison", request.comparison));
     const prompt = systemPrompt({
       home: dirs.home,
@@ -453,7 +431,6 @@ async function executeSolve(
     ...keyIfDefined("movedReason", buildMoved ?? undefined),
     homeBytes,
     ...keyIfDefined("network", network),
-    ...keyIfDefined("hooks", runtime?.hook.figures()),
     released,
   };
 }

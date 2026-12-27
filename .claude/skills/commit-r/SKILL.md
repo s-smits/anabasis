@@ -28,7 +28,7 @@ Declare mode, compartment importance, and complexity budget (`git complexity --p
 
 ## Empirical prior triage
 
-For **behavioural rewrites** (prompts, verifier/acceptance gates, scoring/decision rules, redesigned high-importance invariants), pair mechanical oracles with archive triage against `data/runs/` and coupled files ([references/prior-triage.md](references/prior-triage.md)). Skip for pure refolds whose observable outputs stay identical and for low-importance suite amputations. When subagents are authorised, launch one persistent read-only subagent (`claude-opus-5-5` medium in Claude, `gemini-4-neon` medium `research` in Antigravity; no write tools, no `.env`, no `advisor`), brief initial priors for refutation via `k/N` counts, and keep the same subagent alive across iterations (`VALIDATED` | `REQUIRES CO-TUNING` | `CONFLICT / REVISED`). When subagents are off, run the checklist inline.
+For **behavioural rewrites** (prompts, verifier/acceptance gates, scoring/decision rules, redesigned high-importance invariants), pair mechanical oracles with archive triage against `data/runs/` and coupled files ([references/prior-triage.md](references/prior-triage.md)). Skip for pure refolds whose observable outputs stay identical and for low-importance suite amputations. When subagents are authorised, launch one persistent read-only subagent on the operator's reviewer (no write tools, no `.env`, no `advisor`), brief initial priors for refutation via `k/N` counts, and keep the same subagent alive across iterations (`VALIDATED` | `REQUIRES CO-TUNING` | `CONFLICT / REVISED`). When subagents are off, run the checklist inline.
 
 ## When to combine or hand off
 

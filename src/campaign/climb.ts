@@ -517,7 +517,7 @@ export function standingEpochs(epochs: readonly Epoch[]): Epoch[] {
       const earlier = promoted.get(reference);
       standing = at === -1 && earlier !== undefined ? [earlier] : standing.slice(0, at + 1);
     } else {
-      standing.push(epoch);
+      standing = [...standing.filter((each) => each.reference !== reference), epoch];
       promoted.set(reference, epoch);
     }
   }

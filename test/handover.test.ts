@@ -207,6 +207,8 @@ describe("a campaign's reading", () => {
         id: "b-1",
         reading: "step",
         vetoed: false,
+        dearer: false,
+        practised: null,
         grain: null,
         tally: { wins: 4, losses: 0, ties: 0 },
         valid: { old: [4, 0, 0], fresh: [0, 0, 4] },
@@ -224,6 +226,8 @@ describe("a campaign's reading", () => {
         id: "g-1",
         reading: null,
         vetoed: false,
+        dearer: false,
+        practised: null,
         grain: null,
         tally: null,
         valid: null,
@@ -443,6 +447,39 @@ describe("the Builder's filter over that reading", () => {
     expect(latestBuilt(c.events())).toBe(HA);
   });
 
+  it("counts practised and new kinds apart for the operator and tells the Builder the same whichever kind was won", () => {
+    const [won, lost] = [
+      { wins: 1, losses: 0, ties: 0 },
+      { wins: 0, losses: 1, ties: 0 },
+    ];
+    const read2 = [won, lost].map((returning) => {
+      const c = campaign();
+      for (const [version, family] of [
+        ["n1", "Rota"],
+        ["n2", "rota"],
+        ["n3", "ledger"],
+      ] as const) {
+        c.record("task.proposed", { version, taskId: version, family });
+        c.record("task.gate", { version, gate: 1, outcome: "passed" });
+      }
+      c.record("task.state", { versions: ["n1"], state: "released" });
+      const families = {
+        rota: { frontier: returning },
+        ledger: { frontier: returning === won ? lost : won },
+      };
+      c.compared("g-1", { old: STARTER, fresh: HA }, { ...tallied("no-step", 1, 2, 1), families });
+      c.record("task.state", { versions: ["n3"], state: "released" });
+      const { steps: all } = campaignOf(c.events());
+      return { told: formatComparisonHistory(all), step: all.find((s) => s.step === "comparison") };
+    });
+    expect(read2.map(({ step }) => step)).toMatchObject([
+      { practised: { returning: won, fresh: lost } },
+      { practised: { returning: lost, fresh: won } },
+    ]);
+    expect(read2[0]?.told).toHaveLength(1);
+    expect(read2[0]?.told).toEqual(read2[1]?.told ?? []);
+  });
+
   it("tells each comparison as its tally and its reading, with no task", () => {
     const c = campaign();
     c.compared("b-1", { old: STARTER, fresh: HA }, tallied("step", 4, 0));
@@ -511,7 +548,7 @@ describe("the Builder's filter over that reading", () => {
     [0, 81, "40.5s"],
     [81, 0, "40.5s"],
     [0, null, "time unavailable"],
-  ] as const)("averages pass/fail durations %s and %s", (pass, fail, expected) => {
+  ] as const)("averages durations %s and %s over the scored pairs alone", (pass, fail, expected) => {
     const c = campaign();
     const setting = settingId(conditionOf("any", "any"));
     c.record("comparison.started", {
@@ -522,13 +559,15 @@ describe("the Builder's filter over that reading", () => {
       setting,
       solves: 1,
       level: 0.1,
-      tasks: ["s1", "s2"],
+      tasks: ["s1", "s2", "s3"],
     });
     for (const { solve, task, harness, outcome, ...usage } of [
       { solve: "m-1", task: "s1", harness: HA, outcome: "pass", billed: 1, turns: 8, seconds: pass },
       { solve: "m-2", task: "s2", harness: HA, outcome: "fail", billed: 1.4, turns: 12, seconds: fail },
       { solve: "m-3", task: "s1", harness: HB, outcome: "pass", billed: 2.4, turns: 18, seconds: 37 },
-      { solve: "m-4", task: "s2", harness: HB, outcome: "non-result", billed: 99, turns: 50, seconds: 999 },
+      { solve: "m-4", task: "s2", harness: HB, outcome: "pass", billed: 2.4, turns: 18, seconds: 37 },
+      { solve: "m-5", task: "s3", harness: HA, outcome: "pass", billed: 50, turns: 40, seconds: 500 },
+      { solve: "m-6", task: "s3", harness: HB, outcome: "non-result", billed: 99, turns: 50, seconds: 999 },
     ]) {
       c.record("solve.started", {
         solve,
@@ -553,7 +592,7 @@ describe("the Builder's filter over that reading", () => {
       versions: ["s1", "s2"],
       reading: "no-step",
       scored: { wins: 0, losses: 1, ties: 1, p: 0.75, unsolved: 0 },
-      aside: [],
+      aside: ["s3"],
     });
     const [told] = formatComparisonHistory(campaignOf(c.events()).steps);
     expect(told).toContain("(inconclusive: behind).");

@@ -1,7 +1,7 @@
 import { isScreenLosing, type JudgeWeights, type ObjectiveRule } from "../kernel/compare.ts";
 import { auditErrorOf, familiesOf, passed, ranUnder, solvesIn } from "../kernel/solves.ts";
 import { append, CALL_KINDS, eventsOf, type LogEvent, readCompact, TRACE_KINDS } from "../kernel/log.ts";
-import { type Cap, capHolds, poolOf, publicDraw } from "../kernel/reports.ts";
+import { canonicalFamily, type Cap, capHolds, poolOf, publicDraw } from "../kernel/reports.ts";
 import { billedFor } from "../kernel/meter.ts";
 import { checkCouldNotRun, type Ending, nonRetryableProvider } from "../kernel/solve.ts";
 import { taskSets, taskStates } from "../kernel/task.ts";
@@ -92,6 +92,7 @@ const UNCOMPARED: ReadonlySet<string> = new Set([
   "retained",
   "screen",
   "test",
+  "priced",
   "scoring",
 ]);
 
@@ -103,17 +104,15 @@ const screenSplit = ({ screen, tasks }: Pick<ComparisonSpec, "screen" | "tasks">
 export function scoredSet(events: readonly LogEvent[], target: number, contract: string) {
   const families = familiesOf(events);
   const inTurn = [
-    ...Map.groupBy(
-      publicDraw(events, poolOf(events).frontier, contract),
-      (version) => families.get(version) ?? version,
+    ...Map.groupBy(publicDraw(events, poolOf(events).frontier, contract), (version) =>
+      canonicalFamily(families.get(version) ?? version),
     ).values(),
   ].flatMap((family) => family.map((version, turn) => ({ version, turn })));
-  return {
-    tasks: inTurn
-      .toSorted((a, b) => a.turn - b.turn)
-      .slice(0, target)
-      .map(({ version }) => version),
-  };
+  const chosen = inTurn
+    .toSorted((a, b) => a.turn - b.turn)
+    .slice(0, target)
+    .map(({ version }) => version);
+  return { tasks: publicDraw(events, chosen, `${contract}:order`) };
 }
 
 function unsolvedJobs(
@@ -271,15 +270,13 @@ async function judgeAll(
     readonly faults: string[];
     readonly open: (laneSize: number) => number;
     readonly going: () => boolean;
-    readonly includeAA: boolean;
   },
 ): Promise<void> {
   const { judge, log, id, concurrency } = request;
-  const { kill, faults, open, going, includeAA } = within;
-  const scope = includeAA ? NO_LABELS : ("cross-only" as const);
+  const { kill, faults, open, going } = within;
   let silent = 0;
   let fatal: string | null = null;
-  const left = () => [...judgingLeft(readCompact(log, TRACE_KINDS), fixed, scope).values()];
+  const left = () => [...judgingLeft(readCompact(log, TRACE_KINDS), fixed).values()];
   if (left().some(({ against }) => against !== undefined))
     throw new Error(`comparison ${id} began under votes between two answers: continue it at its own commit`);
   const ask = async ({ task, solve }: ReturnType<typeof left>[number]) => {
@@ -423,14 +420,14 @@ function floor(request: CheckpointRequest, fixed: ComparisonSpec) {
   const killed = () => {
     if (kill.aborted) throw new Error("the comparison was killed; run it again and it goes on from its log");
   };
-  const solveAll = async (tasks: readonly string[], drainTasks: readonly string[], includeAA: boolean) => {
+  const solveAll = async (tasks: readonly string[], drainTasks: readonly string[]) => {
     const stageFixed: ComparisonSpec = { ...fixed, tasks };
     await drain(unsolvedJobs(request, fixed, drainTasks, readCompact(log, TRACE_KINDS)));
     if (thrown !== null) throw thrown;
     killed();
     quiet.tail();
     await ruleAll(request, stageFixed, { going, rule });
-    await judgeAll(request, stageFixed, { kill, faults, open: openJudge, going, includeAA });
+    await judgeAll(request, stageFixed, { kill, faults, open: openJudge, going });
     killed();
     return going();
   };
@@ -451,6 +448,7 @@ function begin(request: CheckpointRequest): ComparisonSpec {
     ...keyIfDefined("prediction", request.prediction),
     ...keyIfDefined("screen", request.screen),
     ...keyIfDefined("test", request.judge?.weights.marks === true ? "sign" : undefined),
+    priced: true,
     ...keyIfDefined("objective", request.objective === undefined ? undefined : { ...request.objective }),
     ...keyIfDefined(
       "judge",
@@ -523,7 +521,7 @@ export async function checkpoint(request: CheckpointRequest): Promise<Report> {
   const runScreen =
     split !== null &&
     !solvesUnder(readCompact(log, TRACE_KINDS), fixed).some(({ under }) => !split[0].includes(under.task));
-  if (runScreen && (await work.solveAll(split[0], split[0], false))) {
+  if (runScreen && (await work.solveAll(split[0], split[0]))) {
     const stage1Events = readCompact(log, TRACE_KINDS);
     const screened = { ...fixed, tasks: split[0] };
     const stage1 = compared(stage1Events, screened, NO_LABELS);
@@ -537,7 +535,7 @@ export async function checkpoint(request: CheckpointRequest): Promise<Report> {
       );
     }
   }
-  const went = await work.solveAll(fixed.tasks, runScreen ? split[1] : fixed.tasks, true);
+  const went = await work.solveAll(fixed.tasks, runScreen ? split[1] : fixed.tasks);
   const events = readCompact(log, TRACE_KINDS);
   if (went) return finish(fixed.tasks, events, { ...compared(events, fixed, NO_LABELS), settled: UNSETTLED });
   const { short, aside, withdrawn } = coverageOf(events, fixed);

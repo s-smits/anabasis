@@ -554,15 +554,7 @@ describe("submit", () => {
   it("serializes concurrent submit calls so desk is never both submitted and flagged", async () => {
     const { desk, env, answer } = solving();
     answer('{"span": 9}');
-    let activeHooks = 0;
-    let maxHooks = 0;
-    const submit = submitTool(desk, CONTRACT, {}, async () => {
-      activeHooks += 1;
-      maxHooks = Math.max(maxHooks, activeHooks);
-      await Bun.sleep(20);
-      activeHooks -= 1;
-      return null;
-    });
+    const submit = submitTool(desk, CONTRACT);
     const api: Pick<ToolExecutionApi, "callId" | "env"> = { callId: "concurrent", env };
     // SAFETY: submit reads only `api.env` from the execution API.
     const execApi = api as ToolExecutionApi;
@@ -577,7 +569,6 @@ describe("submit", () => {
     await expect(submitTool(openDesk(), CONTRACT).execute({}, nowhere, BACKGROUND_CONTEXT)).rejects.toThrow(
       "environment",
     );
-    expect(maxHooks).toBe(1);
     expect(desk.submitted).toEqual({ span: 9 });
     expect(desk.flagged).toBeUndefined();
   });

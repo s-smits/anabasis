@@ -3,6 +3,7 @@ import { checkerFields } from "../src/examiner/draft.ts";
 import { writing } from "../src/examiner/write.ts";
 import { liveChecker } from "../src/kernel/acceptance.ts";
 import { append, read } from "../src/kernel/log.ts";
+import { poolOf } from "../src/kernel/reports.ts";
 import { proposalsOf } from "../src/kernel/solves.ts";
 import { taskSets, taskVersion } from "../src/kernel/task.ts";
 import type { Task, Verifier } from "../src/kernel/verify.ts";
@@ -200,7 +201,10 @@ it("applies canonical family release and decoded text/base64 input identity", as
     ],
   });
   expect(b64Dup).toContain("released for practice");
-  expect(taskSets(read(log)).held).toHaveLength(0);
+  const returned = proposalsOf(read(log)).at(-1);
+  expect(returned?.family).toBe("SURVEY");
+  expect(taskSets(read(log)).held).toEqual([present(returned?.version)]);
+  expect(poolOf(read(log)).frontier).toEqual(taskSets(read(log)).held);
 });
 
 it("refuses a task of an earlier log whose scoring program is unknown or changed", () => {

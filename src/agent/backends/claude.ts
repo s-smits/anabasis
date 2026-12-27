@@ -35,7 +35,6 @@ import {
 } from "../../../vendor/pi-claude-bridge/prompt-stream.ts";
 import { sameServedModel, TRACE_TEXT_BYTES } from "../../kernel/trace.ts";
 import { boundText } from "../../meta/text.ts";
-import { sha256 } from "../../meta/digest.ts";
 import { mkdirSync } from "../../meta/filesystem.ts";
 import { asRecord, isString, type JsonObject, keyIfDefined, keysIf } from "../../meta/json-shape.ts";
 import { dirname, join } from "../../meta/path.ts";
@@ -78,7 +77,6 @@ const ACCOUNTS = new Map([
 ]);
 const API = "claude-agent-sdk";
 
-const MAX_MCP_TOOL_NAME = 64 - TOOL_PREFIX.length;
 const CLI_TOOLS = ["WebSearch"];
 const INTERRUPT_MS = 1000;
 const USAGE_MS = 5000;
@@ -332,17 +330,8 @@ function open(
   const parked: Session["parked"] = new Map();
   const early: Session["early"] = new Map();
   const resolved = new Map<string, string>();
-  const wire = (name: string) =>
-    name.slice(0, MAX_MCP_TOOL_NAME) === name
-      ? name
-      : `${name.slice(0, MAX_MCP_TOOL_NAME - 9)}_${sha256(name).slice(0, 8)}`;
-  const given = getCurrentTools(context.messages);
-  const tools = given.map((tool) => {
-    const name = wire(tool.name);
-    resolved.set(`${TOOL_PREFIX}${name}`, tool.name);
-    resolved.set(tool.name, tool.name);
-    return { ...tool, name };
-  });
+  const tools = getCurrentTools(context.messages);
+  for (const { name } of tools) resolved.set(`${TOOL_PREFIX}${name}`, name).set(name, name);
   const answer = async ({ name }: Tool, { _meta: meta }: CallToolRequest["params"]) => {
     const id = meta?.[TOOL_USE_ID];
     if (!isString(id)) throw new Error(`${name}: Claude Code sent no ${TOOL_USE_ID} with its call`);
@@ -394,7 +383,7 @@ function open(
         mcpServers: {
           [TOOL_SERVER]: { type: "sdk", name: TOOL_SERVER, instance: toolServer(TOOL_SERVER, tools, answer) },
         },
-        toolAliases: Object.fromEntries(given.map(({ name }) => [name, `${TOOL_PREFIX}${wire(name)}`])),
+        toolAliases: Object.fromEntries(tools.map(({ name }) => [name, `${TOOL_PREFIX}${name}`])),
       })),
       verbatimPrompts: true,
       permissionMode: "bypassPermissions",

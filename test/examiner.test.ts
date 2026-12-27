@@ -16,6 +16,7 @@ import { writing } from "../src/examiner/write.ts";
 import { DELIVERABLES } from "../src/kernel/answer-files.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { billedAll } from "../src/kernel/meter.ts";
+import { poolOf } from "../src/kernel/reports.ts";
 import { taskSets } from "../src/kernel/task.ts";
 import type { Verifier } from "../src/kernel/verify.ts";
 import { hashJsonValue, requireJsonValue, sha256OfFile } from "../src/meta/digest.ts";
@@ -584,9 +585,9 @@ describe("a session that writes tasks", () => {
     const opening = s.sent[0] ?? "";
     for (const said of [
       "R1: The answer is the base times six.",
-      "check-product (all): The answer is six times the base.",
+      "check-product: The answer is six times the base.",
       "- e-1 (fixture); no valid answer on record",
-      "This session has 10 minutes, 12 turns and 4 drafts to put to the gate.",
+      "This session has 10 minutes, 12 turns and 4 proposals.",
     ]) {
       expect(opening).toContain(said);
     }
@@ -757,7 +758,7 @@ describe("a session that writes tasks", () => {
     expect(examined.held).toEqual([s.versionOf("x-1-003", 2)]);
   });
 
-  it("refuses tasks proposed into any family previously released for practice and warns in try_answer", async () => {
+  it("lets a practised family return on new files and says so to the Examiner", async () => {
     const s = seat("write", [
       call("try_answer", {
         family: "closed-fam",
@@ -781,12 +782,29 @@ describe("a session that writes tasks", () => {
     });
     append(s.log, TASK_ADMISSION, { version: "v-prac", gate: 1, outcome: "passed" });
     append(s.log, "task.state", { version: "v-prac", state: "released" });
-    append(s.log, "task.state", { version: "v-prac", state: "disputed" });
     const examined = await examine({ ...s.request, verify });
-    expect(s.of(CALLED)[0]?.text).toContain('family "closed-fam" was already released for practice');
-    expect(s.of(CALLED)[1]?.text).toContain('refused: family "closed-fam" was already released for practice');
-    expect(examined.refused).toHaveLength(1);
-    expect(examined.held).toHaveLength(1);
+    expect(s.of(CALLED)[0]?.text).not.toContain("would refuse");
+    expect(examined.refused).toHaveLength(0);
+    expect(examined.held).toHaveLength(2);
+    const events = read(s.log);
+    expect(poolOf(events).frontier.toSorted()).toEqual([...examined.held].toSorted());
+    append(s.log, "task.state", { version: examined.held[0] ?? "", state: "released" });
+    expect(poolOf(read(s.log)).frontier).toEqual(examined.held.slice(1));
+  });
+
+  it("asks for the next call when one call both releases a family and adds to it", async () => {
+    const s = seat("write", []);
+    const update = toolOf(writing(s.request, undefined, { home: dirname(s.log) }));
+    const own = (base: number) => ({ family: "own", public_input: { base }, hidden: { seed: 1 } });
+    await invoke(update, "one", { add: [own(2)] });
+    await expect(invoke(update, "two", { add: [own(3)], practice: ["x-1-001"] })).rejects.toThrow(
+      "Add its new task in the next call",
+    );
+    expect(poolOf(read(s.log)).frontier).toHaveLength(1);
+    await invoke(update, "three", { practice: ["x-1-001"] });
+    expect(poolOf(read(s.log)).frontier).toHaveLength(0);
+    await invoke(update, "four", { add: [own(3)] });
+    expect(poolOf(read(s.log)).frontier).toHaveLength(1);
   });
 
   it("keeps the same public work out of both practice and the draw regardless of family or order", async () => {
@@ -946,7 +964,7 @@ describe("a session that writes tasks", () => {
     expect(s.of(EXAM_FINISHED)[0]).not.toHaveProperty("hostSeconds");
     const mode = writing({ ...s.request, id: "x-2", verify }, undefined);
     expect(mode.tools.map(({ name }) => name)).toEqual([PROPOSE, "try_answer"]);
-    expect(mode.tools[0]?.description).toContain("Tasks are added without a solve.");
+    expect(mode.tools[0]?.description).toContain("See metrics.json for IDs and reference outcomes.");
     for (const unsaid of [
       "try_task",
       "solved by the reference harness",

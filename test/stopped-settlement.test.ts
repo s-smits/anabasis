@@ -446,7 +446,7 @@ it("draws and settles the stopped comparison through the blind packet command", 
   expect(settled.settled).toMatchObject({ labelled: 17, restored: [] });
 });
 
-it("refuses settlement when a label leaves an unmarked answer to weigh, and preserves A/A parity across disputed tasks", () => {
+function judgedLog(weights: JsonObject): string {
   const root = mkdtempSync(join(tmpdir(), "ana-settle-judge-aa-"));
   scratches.push(root);
   const log = join(root, "log.jsonl");
@@ -456,7 +456,7 @@ it("refuses settlement when a label leaves an unmarked answer to weigh, and pres
     append(log, "task.proposed", { version: task, family: "fixture" });
     append(log, "task.gate", { version: task, gate: 1, outcome: "passed" });
   }
-  const judge = { weights: { code: 0, judge: 1, marks: true }, reviewer: "claude/claude-opus-5-5" };
+  const judge = { weights, reviewer: "claude/claude-opus-5-5" };
   append(log, STARTED, {
     session: ID,
     old: "old",
@@ -498,14 +498,55 @@ it("refuses settlement when a label leaves an unmarked answer to weigh, and pres
       }
     }
   }
+  return log;
+}
+
+const reportJudged = (log: string, reading: ReturnType<typeof compared>) =>
+  append(log, REPORTED, {
+    session: ID,
+    old: "old",
+    fresh: "fresh",
+    starter: "old",
+    setting: settingId(conditionOf("any", "any")),
+    solves: 2,
+    level: 0.02,
+    ...asRecord(reading),
+    disputed: [],
+    capped: false,
+    settled: UNSETTLED,
+  });
+const solveNamed = (log: string, name: string) =>
+  asString(
+    read(log).find(({ kind, data }) => kind === "verdict" && asString(data.solve)?.startsWith(name) === true)
+      ?.data.solve,
+  ) ?? "";
+
+it("refuses settlement when a label leaves an unjudged pair in an older log with votes", () => {
+  const log = judgedLog({ code: 0, judge: 1 });
+  const events = read(log);
+  reportJudged(log, compared(events, present(fixedIn(events, ID)), new Map()));
+  expect(() =>
+    settleReading(
+      log,
+      ID,
+      new Map([[solveNamed(log, "fresh-0-0"), "solver-fail"]]),
+      new Map([[solveNamed(log, "old-0-0"), "wrong"]]),
+    ),
+  ).toThrow("cannot settle: relabelling leaves 1 answer unjudged");
+  expect(taskStates(read(log)).get("t-0")).not.toBe("disputed");
+});
+
+it("marks every valid answer, and preserves A/A parity across disputed tasks", () => {
+  const log = judgedLog({ code: 0, judge: 1, marks: true });
   const beforeEvents = read(log);
   const fixed = present(fixedIn(beforeEvents, ID));
   const pending = [...judgingLeft(beforeEvents, fixed).values()];
   expect(pending.filter(({ task }) => task === "t-0").map(({ solve }) => solve.slice(0, 5))).toEqual([
+    "fresh",
     "old-0",
     "old-0",
   ]);
-  expect(pending).toHaveLength(7 * 4 + 2);
+  expect(pending).toHaveLength(7 * 4 + 3);
   for (const { task, solve } of pending) {
     const [side = "", , slot = ""] = solve.split("-");
     const share = side === "fresh" ? 0.9 : slot === "0" ? 0.6 : 0.4;
@@ -514,45 +555,16 @@ it("refuses settlement when a label leaves an unmarked answer to weigh, and pres
   const completeEvents = read(log);
   expect(judgingLeft(completeEvents, fixed).size).toBe(0);
   const initial = compared(completeEvents, fixed, new Map());
-  append(log, REPORTED, {
-    session: ID,
-    old: "old",
-    fresh: "fresh",
-    starter: "old",
-    setting,
-    solves: 2,
-    level: 0.02,
-    ...asRecord(initial),
-    disputed: [],
-    capped: false,
-    settled: UNSETTLED,
-  });
+  reportJudged(log, initial);
   const apart = (tally: { readonly wins: number; readonly losses: number } | null) =>
     present(tally).wins + present(tally).losses;
   expect(apart(initial.noise)).toBe(8);
 
-  const solveOf = (name: string) =>
-    asString(
-      completeEvents.find(
-        ({ kind, data }) => kind === "verdict" && asString(data.solve)?.startsWith(name) === true,
-      )?.data.solve,
-    ) ?? "";
-  const rejectedSolve = solveOf("fresh-0-0");
-  expect(() =>
-    settleReading(
-      log,
-      ID,
-      new Map([[rejectedSolve, "solver-fail"]]),
-      new Map([[solveOf("old-0-0"), "wrong"]]),
-    ),
-  ).toThrow("cannot settle: relabelling leaves 1 answer unjudged");
-  expect(taskStates(read(log)).get("t-0")).not.toBe("disputed");
-
   const settled = settleReading(
     log,
     ID,
-    new Map([[rejectedSolve, "check-defect"]]),
-    new Map([[solveOf("fresh-1-0"), "wrong"]]),
+    new Map([[solveNamed(log, "fresh-0-0"), "check-defect"]]),
+    new Map([[solveNamed(log, "fresh-1-0"), "wrong"]]),
   );
   expect(settled.disputed).toEqual(["t-0"]);
   expect(apart(settled.noise)).toBe(7);

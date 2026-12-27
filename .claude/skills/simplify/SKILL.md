@@ -65,7 +65,7 @@ Evaluate shapes from largest cut to smallest:
 
 - **Disagreement test:** a site stays only on **one verifiable sentence** naming a file, test, log, or `AGENTS.md` rule (`"a test pins it"`, `"touches many files"`, `"just a few lines"` fail). Record retained scan sites via `bun run not-slop -- answer <id> "<reason>"`.
 - **Must not cut:** (1) Rule 3 wall byte-identity (`seat-view.ts` + wall tests); (2) typed `null` for unknown; (3) historical `EVENT_KINDS`; (4) code owns conditions / models own content (`AGENTS.md` §2) and rules 4, 5, 7, 8; (5) protected paths (`AGENTS.md` §11).
-- **Budgets:** bug fix `<= 5` prod lines, `<= 1` new function, `0` new modules; pure simplification `<= 0` net prod lines. Ceilings: 800 lines/file, 115 lines/fn (no file is exempt).
+- **Budgets:** a pure simplification adds no net prod lines. A bug fix repairs the owner and prefers deleting to guarding. It has no line quota. Ceilings: 800 lines/file, 115 lines/fn (no file is exempt).
 
 ## 5. Follow the strand & mandatory hostile full-diff audit
 

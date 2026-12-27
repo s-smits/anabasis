@@ -42,7 +42,7 @@ Follow [AGENTS.md §10](../../../AGENTS.md#10-runs-with-a-real-model) for our la
 
 Pin a published catalogue with `--at <commit>`. Use `launch` with `--prompt-file` for a custom brief or a revision from before the catalogue. Keep old files available to campaigns whose launch flags name them.
 
-`fresh` defaults to Opus in every seat (`--effort hhmm` Opus/`gpt`, `mmll` `astra`, `xxhh` Sonnet/`agy`/`gemini`, `hhhh` else), `\$800` budget, and solve limits of `24` prompts, `50` model turns and `30` minutes (`LIMITS`, `tools/campaign/campaign.ts`) in detached worktree `anabasis-<name>` at `--at` (`HEAD`).
+`fresh` defaults to Opus in every seat (`--effort hhmm` Opus/`gpt`, `mmll` `astra`, `xxhh` Sonnet/`agy`/`gemini`, `hhhh` else), `\$800` budget, and solve limits of `24` prompts, `50` model turns and `30` minutes (`LIMITS`, `src/campaign/opening.ts`) in detached worktree `anabasis-<name>` at `--at` (`HEAD`).
 - **Seats:** `--model a,b,c,d` names Builder, Examiner, Auditor, solver in order. Seat strictly the backend the operator named.
 - **Offline peers.** For a new campaign, `fresh` selects only hosts that answered the active-run check. Among eligible hosts it prefers the lowest one-minute load per core. Fewer active runs break ties. Missing samples rank last. A named host must also answer and have room. Shared login limits count responding hosts. The warning lists missing peers, which may still be running work. Resumes and moves retain their gathered-state checks.
 - **Placement & env:** check `runs loadwatch --once` before `fresh`, `continue`, or `move`; launch sequentially. Pass `--env-file=<file>` (+ `--env-file=.env.runs` for `ANA_LOGINS`, `ANA_LOGIN_RUNS`, `ANA_LOGIN_SUBS`, `ANA_HOSTS`, `ANA_KEEP`); never print or copy env files.
@@ -63,4 +63,4 @@ Pin a published catalogue with `--at <commit>`. Use `launch` with `--prompt-file
 | Deciding whether to continue or pause, and what the next run should test | [run-improvement-campaign](../run-improvement-campaign/SKILL.md) + [whole-run-investigation](../whole-run-investigation/SKILL.md) |
 | Debugging why a campaign refused a move, hit a stop counter, or ended | [campaign-mechanics](../campaign-mechanics/SKILL.md) |
 | Seeding or rehearsing a candidate fix before live fleet launch | [try-before-launch](../try-before-launch/SKILL.md) (`runs seed`, `runs rehearse`) |
-| Exporting run zips, traces, or pasteable briefs for external review | [oracle-handover](../oracle-handover/SKILL.md) (`runs zip`, `grab-traces.ts`) |
+| Exporting traces, open PRs or pasteable briefs for external review | [oracle-handover](../oracle-handover/SKILL.md) (`grab-traces.ts`, `document.ts`) |

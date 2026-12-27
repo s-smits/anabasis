@@ -212,7 +212,7 @@ describe("a domain's prompt", () => {
         ...(also.more ?? []),
       ];
       writeFileSync(path, events.map((each) => `${JSON.stringify(each)}\n`).join(""));
-      return { name, tree: folder, path, end: "comparison.reported" };
+      return { name, tree: folder, path };
     };
     const domains = new Set(["jobstat", "buffer", "truss"]);
     const drifted = [
@@ -316,7 +316,7 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
   it("surfaces every promotion 1..4 as a decision point and 5 as investigation due without re-firing", () => {
     const root = scratch();
     const log = join(root, "camp", "log.jsonl");
-    const run: Run = { name: "camp", path: log, tree: root, end: "comparison.reported" };
+    const run: Run = { name: "camp", path: log, tree: root };
     const life = { writing: true, kept: false };
 
     const e0 = [opening()];
@@ -351,18 +351,12 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
     const log = join(runDir, "log.jsonl");
     const digest = "abcdef0123456789";
     mkdirSync(join(runDir, "states", digest, ".toolchain", "bin"), { recursive: true });
-    mkdirSync(join(runDir, "states", digest, ".toolchain", "hooks"), { recursive: true });
     mkdirSync(join(runDir, "states", digest, ".toolchain", "docs"), { recursive: true });
     writeFileSync(join(runDir, "states", digest, ".toolchain", "bin", "calc"), "#!/bin/sh\necho ok\n", {
       mode: 0o755,
     });
-    writeFileSync(
-      join(runDir, "states", digest, ".toolchain", "hooks", "before_submit"),
-      "#!/bin/sh\nexit 0\n",
-      { mode: 0o755 },
-    );
     writeFileSync(join(runDir, "states", digest, ".toolchain", "docs", "guide.md"), "# guide\n");
-    const run: Run = { name: "camp-stage", path: log, tree: root, end: "comparison.reported" };
+    const run: Run = { name: "camp-stage", path: log, tree: root };
     const liveLife = { writing: true, kept: false };
 
     const draftEvents = [
@@ -547,7 +541,7 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
     expect(joined).toContain("⚠ Referee draft audit refused on d-1: missing evidence");
     expect(joined).toContain("⚠ Referee draft audit refused on d-2: timeout");
     expect(joined).toContain("⚠ harness reverted to starter (from abcdef01)");
-    expect(joined).toContain("◆ harness abcdef01 footprint: 1 program, before_submit, 1 doc");
+    expect(joined).toContain("◆ harness abcdef01 footprint: 1 program, 1 doc");
     expect(joined).not.toContain("deadbeef");
 
     const reportedWithTally = pulse(

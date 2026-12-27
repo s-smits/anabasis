@@ -1,10 +1,11 @@
-import io, json, posixpath, re, sys, xml.etree.ElementTree as ET, zipfile
+import functools, io, json, posixpath, re, sys, xml.etree.ElementTree as ET, zipfile
 
 ERRORS = {"#REF!", "#DIV/0!", "#VALUE!", "#NAME?", "#N/A", "#NUM!", "#NULL!"}
 UNDECLARED_NS = re.compile(r"</?([A-Za-z_][\w.-]*):")
 MAX_MEMBER_BYTES, MAX_TOTAL_BYTES, MAX_DB_CELL_CHARS, MAX_SQLITE_LENGTH = 16 << 20, 32 << 20, 2000, 16 << 20
 total_read = 0
 tag = lambda el: el.tag.rsplit("}", 1)[-1].rsplit(":", 1)[-1]
+column = lambda ref: functools.reduce(lambda n, ch: n * 26 + ord(ch) - 64, re.match(r"[A-Z]{0,3}", ref).group(), 0)
 num = lambda path: int(m.group(1)) if (m := re.search(r"(\d+)\.xml$", path)) else 0
 text_of = lambda el, name: "".join(n.text or "" for n in el.iter() if tag(n) == name)
 clean_cell = lambda val: re.sub(r"\r\n|[\r\n\t]", " ", val)
@@ -63,8 +64,9 @@ def xlsx(zf, max_cells, max_empty, max_chars):
         cells, empty, rows = 0, 0, []
         for row in (n for n in parse_xml(read_member(zf, path)).iter() if tag(n) == "row"):
             if cells >= max_cells or empty >= max_empty: break
-            vals = []
+            vals, at = [], 0
             for c in (n for n in row if tag(n) == "c"):
+                at = max(at + 1, column(c.attrib.get("r", "")))
                 cells += 1
                 ctype, f, v = c.attrib.get("t"), next((n for n in c if tag(n) == "f"), None), next((n for n in c if tag(n) == "v"), None)
                 vtxt = None if v is None else (v.text or "")
@@ -73,8 +75,10 @@ def xlsx(zf, max_cells, max_empty, max_chars):
                     uncached = v is None or (vtxt == "" and ctype not in ("str", "inlineStr", "s"))
                     if ctype == "e" or shown in ERRORS: counts["formulaError"] += 1
                     elif uncached: counts["uncachedFormula"] += 1
-                    vals.append(f"={clean_cell(f.text or '')}" if uncached else shown)
-                else: vals.append(shown)
+                    if uncached: shown = f"={clean_cell(f.text or '')}"
+                if shown == "": continue
+                cells += at - 1 - len(vals)
+                vals.extend([""] * (at - 1 - len(vals)) + [shown])
             empty = empty + 1 if not any(vals) else 0
             rows.append(esc_row("\t".join(vals)))
         out.append(f"## {clean_cell(title)}\n" + "\n".join(rows))

@@ -28,9 +28,7 @@ export const TOOL_TREE_SETUP = "setup";
 
 export const AGENTS_MD = "AGENTS.md";
 
-export const SUBMIT_HOOK = { path: "hooks/before_submit", seconds: 30, bytes: 4096 } as const;
-
-export const WITHDRAWN_HOOKS = ["hooks/start", "hooks/after_command"] as const;
+export const WITHDRAWN_HOOKS = ["hooks/start", "hooks/after_command", "hooks/before_submit"] as const;
 
 export const CODING_TOOLS = ["read", "bash", "edit", "write"] as const;
 

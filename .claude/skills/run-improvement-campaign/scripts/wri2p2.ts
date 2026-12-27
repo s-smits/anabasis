@@ -15,7 +15,6 @@ import {
   domainOf,
   everyRun,
   fileStat,
-  isCampaign,
   logEvents,
   processes,
   promptOpeningOf,
@@ -93,7 +92,7 @@ export function stepOf(
   return `settle · ${row.name} · ${trigger ?? "closed"} · ${left} in ${file}`;
 }
 
-const isCounted = (run: Run) => isCampaign(run) && run.seed !== true && !run.name.startsWith("test-");
+const isCounted = (run: Run) => run.seed !== true && !run.name.startsWith("test-");
 
 function stepsDue(args: CommandArgs, repo: string, known: readonly Run[]) {
   const [now, days, running] = [Date.now(), args.int("days") ?? 2, processes()];

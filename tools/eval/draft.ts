@@ -317,7 +317,6 @@ export async function runDraft(input: {
     if (faults.length > 0 || seen === undefined) return { faults, notes: seen?.reading.notes ?? [] };
     const { notes } = seen.reading;
     const halted = () => signal?.aborted === true;
-    const told = await plain.remark(seen, signal);
     if (
       trial !== null &&
       !halted() &&
@@ -328,10 +327,10 @@ export async function runDraft(input: {
       offered = true;
       const from = read(log, TRACE_KINDS).length;
       await trial(seen, signal);
-      told.push(...plain.keep(seen, from, home));
+      const told = plain.keep(seen, from, home);
+      if (!halted() && told.length > 0) return { faults, notes, trial: told };
     }
     if (halted()) return { faults: ["draft session was aborted"], notes };
-    if (told.length > 0) return { faults, notes, trial: told };
     return auditClean(seen, signal);
   };
   const model = modelNamed(examiner.model);

@@ -90,11 +90,7 @@ export async function runExamine(input: {
         solves: setting.solves,
       },
       contract: campaign.contract,
-      checks: campaign.brief.truthChecks.map((check) => ({
-        id: check.id,
-        assertion: check.assertion ?? "",
-        families: check.execution.families,
-      })),
+      checks: campaign.brief.truthChecks.map((check) => ({ id: check.id, assertion: check.assertion ?? "" })),
       tasks: [...campaign.packages()].flatMap(([v, t]) => (before.get(v) === "refused" ? [] : [t])),
       pack: campaign.pack,
       model,

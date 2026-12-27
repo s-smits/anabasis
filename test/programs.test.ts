@@ -20,8 +20,10 @@ import {
   installedDocs,
   installedPrograms,
   latestHarnessInventory,
+  openHarness,
   programsOf,
 } from "../src/harness/programs.ts";
+import { WITHDRAWN_HOOKS } from "../src/meta/bundle-layout.ts";
 
 const made: string[] = [];
 afterEach(() => {
@@ -165,7 +167,6 @@ describe("the programs a harness installed", () => {
     program(join(tree, "lib", "core.py"), "def fit():\n    return 1\n\n# done\n", 0o644);
     program(join(tree, "python", "extra.py"), "def helper():\n    return 2\n", 0o644);
     program(join(tree, "README.md"), "# Top-level readme is not a library file\n", 0o644);
-    program(join(tree, "hooks", "before_submit"), "#!/bin/sh\nexit 0\n");
     program(join(tree, "lib", "__pycache__", "core.cpython-314.pyc"), "pyc", 0o644);
     program(join(tree, "lib", "python3.14", "site-packages", "pkg", "mod.py"), "x = 1\n", 0o644);
     program(join(tree, "docs", "methods.md"), "# Methods\nUse stat-scan.\n", 0o644);
@@ -177,21 +178,20 @@ describe("the programs a harness installed", () => {
       binLines: 2,
       libFiles: 2,
       libLines: 5,
-      hook: true,
       docs: ["methods.md"],
       docBytes: 25,
       guideLines: 2,
       guideBytes: 25,
-      treeFiles: 8,
-      treeBytes: 175,
+      treeFiles: 7,
+      treeBytes: 158,
       linked: true,
     });
     expect(inv === null ? "" : formatHarnessInventory(inv)).toBe(
-      "2 programs (2L: native-bin, stat-scan) · 2 lib (5L) · hook · 1 doc (25 B) · guide 2L (25 B)",
+      "2 programs (2L: native-bin, stat-scan) · 2 lib (5L) · 1 doc (25 B) · guide 2L (25 B)",
     );
     expect(
       inv === null ? "" : formatHarnessInventory({ ...inv, programs: ["one"], libFiles: 1, docs: [] }),
-    ).toBe("1 program (2L: one) · 1 lib (5L) · hook · guide 2L (25 B)");
+    ).toBe("1 program (2L: one) · 1 lib (5L) · guide 2L (25 B)");
     expect([512, 1023, 1024, 2048, 1024 ** 2, 2 * 1024 ** 2].map(formatBytes)).toEqual([
       "512 B",
       "1023 B",
@@ -210,7 +210,6 @@ describe("the programs a harness installed", () => {
       binLines: 0,
       libFiles: 0,
       libLines: 0,
-      hook: false,
       docs: [],
       docBytes: 0,
       guideLines: null,
@@ -245,6 +244,17 @@ describe("the programs a harness installed", () => {
     expect(latestHarnessInventory(join(host, "no-states"))).toBeNull();
   });
 
+  it("refuses a harness with a withdrawn hook, which would otherwise be measured without it", async () => {
+    for (const path of WITHDRAWN_HOOKS) {
+      const dir = folder();
+      program(join(dir, "agent", "tools-spec.json"), '{"presets":["bash"],"tools":[]}', 0o644);
+      program(join(dir, ".toolchain", path), "#!/bin/sh\n", 0o644);
+      expect((await openHarness(dir)).digest).toHaveLength(64);
+      chmodSync(join(dir, ".toolchain", path), 0o755);
+      await expect(openHarness(dir)).rejects.toThrow(`${path}: no solve runs this hook any more`);
+    }
+  });
+
   it("composes grouped capabilities purely from existing harness primitives with symlink containment", () => {
     const [state, host] = [folder(), folder()];
     const tree = join(state, ".toolchain");
@@ -255,7 +265,6 @@ describe("the programs a harness installed", () => {
     program(join(tree, "lib", "anastat", "survey.py"), "y = 2\n", 0o644);
     program(join(tree, "R", "fit.R"), "fit <- function(x) x\n", 0o644);
     program(join(tree, "docs", "survey.md"), "# Survey notes\nBody.\n", 0o644);
-    program(join(tree, "hooks", "before_submit"), "#!/bin/sh\nexit 0\n");
     symlinkSync(join(host, "escape.py"), join(tree, "lib", "escape.py"));
 
     const harness = { presets: ["bash"], tools: [] };
@@ -266,7 +275,6 @@ describe("the programs a harness installed", () => {
       libraries: ["R/fit.R", "lib/anastat/__init__.py", "lib/anastat/survey.py"],
       envScript: true,
       docs: ["survey.md"],
-      hook: true,
       hasBuild: false,
     });
     const withTool = {
@@ -300,7 +308,6 @@ describe("the programs a harness installed", () => {
         libraries: [],
         envScript: false,
         docs: [],
-        hook: false,
         hasBuild: false,
       });
     }

@@ -99,7 +99,7 @@ sys.exit(over[best] > 0)
   },
   guide: `# Operating Guide
 
-- When a request holds staff limits and shifts, call \`plan-rota\` first. It saves the best rota.
+- \`plan-rota\` turns staff limits and shifts into the best rota in one call.
 - When it says equally good rotas differ, find what in the request should decide and say so in the delivery.
 - When the request adds a rule of its own, \`from rota import assess, plan\` and pass \`plan(limits, rule)\` your rule.
 `,
@@ -111,7 +111,7 @@ Everything under \`harness/\` is yours, and it is there on every task! Each solv
 
 ## A few powerful tools
 
-Build few tools and let each take over a whole stage that the solver would otherwise write, debug and wait for. One call runs every function that applies and says what it left out. Let a tool write its functions into the solver’s own script, so that the delivery also runs without your harness. Register only what serves most kinds of task and try it on several released ones. If the solver still writes the same code, the tool is too small, too rigid or comes at the wrong moment.
+Build few tools, each worth a whole stage that the solver would otherwise write, debug and wait for. Offer them: say what a tool does and when it helps, and leave the choice to the solver. One call runs every function that applies and says what it left out. Let a tool write its functions into the solver’s own script, so that the delivery also runs without your harness. Register what serves several kinds of task, or one that keeps coming back, and try it on several released ones. If the solver still writes the same code, the tool is too small, too rigid or comes at the wrong moment.
 
 Thinking is a stage too. Take the solver’s calculation as a function, test what it takes for granted, and rerun it with other sound choices and values where the decision could turn on them. Time a small run first, use \`$ANA_SOLVE_CPUS\` workers and stop with what you have before a command would time out.
 
@@ -158,13 +158,13 @@ Use distinct names of up to 45 letters, digits, underscores or hyphens, starting
 
 ## Other components
 
-- Keep \`agent/BUILT_AGENTS.md\` short. Every rule names its trigger: when you see this, do that. Leave out what a tool already does by itself.
+- Keep \`agent/BUILT_AGENTS.md\` short. Leave out what a tool already does by itself.
 - Vendor libraries and portable dependencies under \`.toolchain/\` for offline use on Linux. Its \`bin/\` is on PATH. Resolve paths from \`$ANA_TOOLCHAIN\`. Bash sources \`.toolchain/env.sh\` automatically.
 - Compile native dependencies with an executable \`.toolchain/setup\`. Write its outputs to \`$ANA_TOOLCHAIN_BUILD\`. They are cached per machine and read-only in solves, with \`$ANA_TOOLCHAIN_BUILD/bin\` on PATH. Keep \`.toolchain/\` itself free of compiled binaries. Your own shell has no build directory, so test programs that need it with \`check_harness\` and practice.
 
 ## Workspace layout & portability
 
-Campaign solves seed \`INSTRUCTION.md\` and inputs in \`./\`; solvers write deliverables in \`./\` and call \`submit\` (created/modified/deleted files; legacy \`answer_format\` uses \`answer.json\`). Exported workspaces run standalone on unseen tasks with their own filenames, formats, instruction file, criteria, and subdirectories. Never hardcode campaign filenames, schemas, or rubric weights.
+Campaign solves seed \`INSTRUCTION.md\` and inputs in \`./\`; solvers write deliverables in \`./\` and call \`submit\` (created/modified/deleted files). Exported workspaces run standalone on unseen tasks with their own filenames, formats, instruction file, criteria, and subdirectories. Never hardcode campaign filenames, schemas, or rubric weights.
 
 Practice and comparisons refuse any file naming campaign-only paths literally (\`INSTRUCTION.md\`, \`public/task.json\`, \`public/files/\`, \`public/resources/\`, \`answer-format.json\`, \`answer.json\`, \`publicInput\`): pass paths as tool arguments.
 

@@ -21,9 +21,10 @@ import {
 import { answerFormatFault, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
 import { boundText, hasText, plural } from "../meta/text.ts";
 import { compareCodeUnits, hashJsonValue, sha256 } from "../meta/digest.ts";
-import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
+import { capturedJsonParse, capturedJsonStringify, decodedJsonText } from "../meta/json-runtime.ts";
 import {
   asRecord,
+  isRecord,
   isString,
   type JsonObject,
   type JsonValue,
@@ -65,7 +66,7 @@ const ANSWER_MAX_BYTES = 1024 * 1024;
 const RESULT = { bytes: 50 * 1024 - 512, lines: 2000 - 2 };
 const KEPT = RESULT.lines - 2;
 const SKIP_DIRS = new Set(
-  "node_modules __pycache__ venv .git .venv .cache .npm .bun .local .config .pi .codex .claude .tmp .pytest_cache .mypy_cache .ruff_cache".split(
+  "node_modules __pycache__ venv .git .venv .cache .npm .bun .local .config .pi .agents .codex .claude .tmp .pytest_cache .mypy_cache .ruff_cache".split(
     " ",
   ),
 );
@@ -273,7 +274,6 @@ export function submitTool(
   desk: Desk,
   contract: Contract,
   seeded: Readonly<Record<string, string>> = {},
-  beforeSubmit: (context: Context) => Promise<ToolExecutionResult | null> = async () => null,
 ): AgentTool {
   const workspace = isWorkspaceContract(contract);
   let pending: Promise<unknown> = Promise.resolve();
@@ -292,8 +292,6 @@ export function submitTool(
     if (desk.flagged !== undefined) return ending(text("Flagged."));
     const { env } = api;
     if (env === undefined) throw new Error("submit requires an execution environment");
-    const paused = await beforeSubmit(context);
-    if (paused !== null) return paused;
     const prepared = await readSubmittedAnswer(env, contract, seeded, context);
     if ("blocked" in prepared) return text(prepared.blocked);
     if (prepared.files.length > 0) desk.files = prepared.files;
@@ -314,9 +312,29 @@ export function submitTool(
   });
 }
 
+function readLists(parameters: TSchema, args: JsonObject): JsonObject {
+  const fields = asRecord(asRecord(parameters)?.properties) ?? {};
+  return Object.fromEntries(
+    Object.entries(args).map(([name, value]) => {
+      const type = asRecord(fields[name])?.type;
+      const read = type === "array" || type === "object" ? decodedJsonText(value) : value;
+      return [name, isRecord(read) || Array.isArray(read) ? read : value];
+    }),
+  );
+}
+
 export function tool<Parameters extends TSchema>(definition: ToolRegistration<Parameters>): AgentTool {
   return defineTool({
     ...definition,
+    prepareArguments: (given) => {
+      const record = asRecord(given);
+      const args = record === null ? given : readLists(definition.parameters, record);
+      // SAFETY: the caller checks these arguments against the tool's schema before it runs the tool.
+      return (
+        definition.prepareArguments?.(args) ??
+        (args as ReturnType<NonNullable<typeof definition.prepareArguments>>)
+      );
+    },
     execute: async (args, api, context) => {
       const result = await definition.execute(args, api, context);
       if (result.kind !== undefined) return result;
@@ -395,16 +413,20 @@ export function endingWith(each: AgentTool, line: (id: string) => string | Promi
   };
 }
 
-export const sendMessage = (to: string, description: string, deliver: (message: string) => void): AgentTool =>
+export const sendMessage = <To extends string>(
+  recipients: readonly [To, ...To[]],
+  description: string,
+  deliver: (message: string, to: To) => void,
+): AgentTool =>
   tool({
     name: "send_message",
     description,
     parameters: Type.Object({
-      to: Type.Optional(Type.Union([Type.Literal(to)], { default: to })),
+      to: Type.Union(recipients.map((each) => Type.Literal(each))),
       message: Type.String({ pattern: "\\S" }),
     }),
-    execute: async ({ message }) => {
-      deliver(message.trim());
+    execute: async ({ to, message }) => {
+      deliver(message.trim(), to);
       return text("Message submitted.");
     },
   });

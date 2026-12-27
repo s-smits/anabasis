@@ -125,10 +125,11 @@ export function latestBuilt(events: readonly LogEvent[]): string | null {
 export const promoted = (events: readonly LogEvent[], upTo = events.length): string | null =>
   asString(eventsOf(events, REFERENCE_KINDS, upTo).at(-1)?.event.data.harness);
 
-const heldItsOwn = ({ reading, scored }: JsonObject): boolean => {
+const heldItsOwn = ({ reading, scored, screened }: JsonObject): boolean => {
   const tally = asRecord(scored);
   return (
     reading === "no-step" &&
+    screened !== true &&
     tally !== null &&
     tally.vetoed !== true &&
     numberOf(tally.wins) >= numberOf(tally.losses)
@@ -192,6 +193,12 @@ export function standingOf(events: readonly LogEvent[], upTo = events.length): s
   if (current !== null) return current;
   const reports = lastReports(events, "current", upTo);
   return asString(reports.map(({ data }) => data.starter).find(isString) ?? reports[0]?.data.old);
+}
+
+export function referenceSideOf(events: readonly LogEvent[], upTo = events.length) {
+  const [standing, meets] = [standingOf(events, upTo), chained(events)];
+  return ({ data }: Pick<ComparisonReport, "data">): "old" | "fresh" | null =>
+    meets ? "old" : data.fresh === standing ? "fresh" : data.old === standing ? "old" : null;
 }
 
 export function comparedAs(
@@ -265,12 +272,12 @@ export function releasedFamiliesOf(
   events: readonly LogEvent[],
   families: ReadonlyMap<string, string | null> = familiesOf(events),
   upTo = events.length,
-): Set<string> {
-  const released = new Set<string>();
-  for (const { event } of eventsOf(events, "task.state", upTo)) {
+): Map<string, number> {
+  const released = new Map<string, number>();
+  for (const { index, event } of eventsOf(events, "task.state", upTo)) {
     for (const version of releasedVersions(event.data)) {
       const family = families.get(version);
-      if (hasText(family)) released.add(family);
+      if (hasText(family)) released.set(canonicalFamily(family), index);
     }
   }
   return released;
@@ -324,8 +331,8 @@ function computePool(events: readonly LogEvent[], upTo = events.length) {
     }
   }
   const reportAt = new Map(lastReports(events, "all", upTo).map((report) => [report.index, report]));
-  const [reference, rulings, awaiting] = [
-    standingOf(events, upTo),
+  const [sideOf, rulings, awaiting] = [
+    referenceSideOf(events, upTo),
     effectiveRulings(events, upTo),
     new Set<string>(),
   ];
@@ -336,7 +343,7 @@ function computePool(events: readonly LogEvent[], upTo = events.length) {
     if (kind === REPORTED) {
       const report = reportAt.get(index);
       if (report === undefined) continue;
-      const side = report.data.fresh === reference ? "fresh" : report.data.old === reference ? "old" : null;
+      const side = sideOf(report);
       for (const task of asStrings(report.data.aside)) {
         outcomes.set(task, "awaiting-review");
         const own = rejectedIn.get(solveKey(report.session, task, textOf(report.data.old))) ?? [];
@@ -380,14 +387,13 @@ function computePool(events: readonly LogEvent[], upTo = events.length) {
   }
   const awaitingReview = [...awaiting].filter((v) => heldSet.has(v));
   const families = familiesOf(events);
-  const releasedFamilies = new Set([...releasedFamiliesOf(events, families, upTo)].map(canonicalFamily));
+  const releases = releasedFamiliesOf(events, families, upTo);
+  const proposed = new Map(
+    eventsOf(events, "task.proposed", upTo).map(({ index, event }) => [event.data.version, index]),
+  );
   const frontier = held.filter((task) => {
-    const family = families.get(task);
-    return (
-      !awaiting.has(task) &&
-      !prior.has(task) &&
-      !(isString(family) && releasedFamilies.has(canonicalFamily(family)))
-    );
+    const closed = releases.get(canonicalFamily(families.get(task) ?? "")) ?? -1;
+    return !awaiting.has(task) && !prior.has(task) && closed < (proposed.get(task) ?? 0);
   });
   return {
     held: held.length,

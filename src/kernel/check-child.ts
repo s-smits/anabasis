@@ -1,10 +1,5 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "../meta/filesystem.ts";
-import {
-  capturedJsonParse,
-  capturedJsonStringify,
-  lockJsonGlobals,
-  parseJsonAs,
-} from "../meta/json-runtime.ts";
+import { closeSync, mkdtempSync, openSync, rmSync, writeFileSync } from "../meta/filesystem.ts";
+import { capturedJsonStringify, lockJsonGlobals, parseJsonAs } from "../meta/json-runtime.ts";
 import {
   asRecord,
   deepFreeze,
@@ -21,16 +16,12 @@ import {
 import { isSafePathSegment, join } from "../meta/path.ts";
 import { killProcessGroupId, pooled, terminateAndReapProcessGroupId } from "../meta/subprocess.ts";
 import { capturedSpawn, errorMessage, runtimeProcess } from "../meta/process.ts";
-import type { AnswerFile } from "./answer-files.ts";
 import type { RubricItem } from "./contract.ts";
 import type { EvaluationRequest } from "./verify.ts";
 
 export interface CheckInput {
   readonly checkId: string;
-  readonly dir: string;
   readonly tools: readonly string[];
-  readonly fileIndices: readonly number[] | null;
-  readonly inputs: Readonly<Record<"input" | "answer" | "hidden", string>>;
 }
 export interface CellInput {
   readonly program: string;
@@ -39,7 +30,7 @@ export interface CellInput {
   readonly toolCeilingMs: number;
   readonly checkMs: number;
   readonly width: number;
-  readonly files: readonly AnswerFile[];
+  readonly request: EvaluationRequest;
   readonly checks: readonly CheckInput[];
   readonly objective: CheckInput | null;
   readonly objectiveScale?: "unit";
@@ -208,42 +199,11 @@ async function runTool(cell: CellInput, port: Port, call: ToolCall) {
 const targetName = (kind: RunKind, checkId: string): string =>
   kind === "objective" ? "the objective" : kind === "score" ? `score ${checkId}` : "the check";
 
-function requestOf(cell: CellInput, check: CheckInput, cache: Map<string, JsonValue>): EvaluationRequest {
-  const load = (path: string) => {
-    let hit = cache.get(path);
-    if (hit === undefined) {
-      hit = capturedJsonParse(readFileSync(path, "utf8"));
-      deepFreeze(hit);
-      cache.set(path, hit);
-    }
-    return hit;
-  };
-  const rawTask = asRecord(load(check.inputs.input));
-  const files =
-    check.fileIndices === null
-      ? undefined
-      : Object.freeze(
-          check.fileIndices.flatMap((idx) => (cell.files[idx] === undefined ? [] : [cell.files[idx]])),
-        );
-  return {
-    publicTask: Object.freeze({
-      taskId: textOf(rawTask?.taskId),
-      family: textOf(rawTask?.family),
-      publicInput: rawTask?.publicInput ?? null,
-    }),
-    artifact: load(check.inputs.answer),
-    hidden: load(check.inputs.hidden),
-    ...keyIfDefined("files", files),
-    dir: check.dir,
-  };
-}
-
 async function runTarget(
   cell: CellInput,
   program: ReturnType<typeof asRecord>,
   check: CheckInput,
   kind: RunKind,
-  request: EvaluationRequest,
 ): Promise<CheckResult | Measure> {
   const named = targetName(kind, check.checkId);
   const container =
@@ -272,7 +232,7 @@ async function runTarget(
     try {
       markRunning(port);
       // SAFETY: a check program exports each target as a CheckFn; its return value is narrowed below.
-      returned = await (found as CheckFn)({ ...request, runtime }, runtime);
+      returned = await (found as CheckFn)({ ...cell.request, runtime }, runtime);
     } catch (error) {
       threw = errorMessage(error);
     }
@@ -292,32 +252,29 @@ async function runTarget(
 }
 
 const cell = parseJsonAs<CellInput>(await Bun.stdin.text());
+closeSync(0);
+openSync("/dev/null", "r");
 lockJsonGlobals();
-deepFreeze(cell.files);
-const jsonCache = new Map<string, JsonValue>();
-const checkPairs = cell.checks.map((check) => [check, requestOf(cell, check, jsonCache)] as const);
-const objectiveRequest = cell.objective === null ? null : requestOf(cell, cell.objective, jsonCache);
+deepFreeze(cell.request);
 const loaded = await import(cell.program).then(
   (module) => ({ program: asRecord(module), unloaded: null }),
   (error: unknown) => ({ program: null, unloaded: `the check program did not load: ${errorMessage(error)}` }),
 );
-const invoke = (check: CheckInput, kind: RunKind, request: EvaluationRequest) =>
+const invoke = (check: CheckInput, kind: RunKind) =>
   loaded.unloaded === null
-    ? runTarget(cell, loaded.program, check, kind, request)
+    ? runTarget(cell, loaded.program, check, kind)
     : Promise.resolve({ nonResult: loaded.unloaded });
 
 // SAFETY: `invoke` returns `CheckResult` when `kind` is `"check"`.
-const results = (await pooled(checkPairs, cell.width, ([check, request]) =>
-  invoke(check, "check", request),
-)) as CheckResult[];
+const results = (await pooled(cell.checks, cell.width, (check) => invoke(check, "check"))) as CheckResult[];
 let measured: Measure | { readonly scores: Readonly<Record<string, number>> } | null = null;
-if (results.every((r) => "passed" in r && r.passed) && cell.objective !== null && objectiveRequest !== null) {
+if (results.every((r) => "passed" in r && r.passed) && cell.objective !== null) {
   const items = cell.rubricItems;
   if (items.length > 0) {
     const { objective } = cell;
     const ran = await pooled(items, cell.width, async ({ id }) => {
       // SAFETY: `invoke` returns `Measure` when `kind` is `"score"`.
-      const outcome = (await invoke({ ...objective, checkId: id }, "score", objectiveRequest)) as Measure;
+      const outcome = (await invoke({ ...objective, checkId: id }, "score")) as Measure;
       return { id, outcome };
     });
     const scores = ran.flatMap(({ id, outcome }) =>
@@ -328,7 +285,7 @@ if (results.every((r) => "passed" in r && r.passed) && cell.objective !== null &
     };
   } else {
     // SAFETY: `invoke` returns `Measure` when `kind` is `"objective"`.
-    measured = (await invoke(cell.objective, "objective", objectiveRequest)) as Measure;
+    measured = (await invoke(cell.objective, "objective")) as Measure;
   }
 }
 

@@ -227,6 +227,8 @@ function bar(id: string, setting: string | null, tasks: number, outcomes: Outcom
     level: 0.05,
     tasks,
     tally: null,
+    practised: null,
+    dearer: false,
     reading: null,
     p: null,
     outcomes,

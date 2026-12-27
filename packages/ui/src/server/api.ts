@@ -124,7 +124,12 @@ const checkerLine = (d: LogEvent["data"], kind: string) =>
 
 const FORMATTERS: Record<string, (d: LogEvent["data"], kind: string) => string> = {
   "referee.practice": (d) =>
-    joined("Practice audit", when(asString(d.to), (to) => `To ${to}`) ?? "No handover", asString(d.crash)),
+    joined(
+      "Practice audit",
+      when(asString(d.to), (to) => `To ${to}`),
+      when(asNumber(d.turns), (n) => plural(n, "turn")),
+      asString(d.crash),
+    ),
   "referee.batch": (d) =>
     joined(
       "New tasks attacked",

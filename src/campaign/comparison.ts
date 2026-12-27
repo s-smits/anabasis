@@ -67,7 +67,11 @@ import { mean, median, pushTo } from "../meta/text.ts";
 import type { PassLabel, Ruling } from "../audit/agreement.ts";
 
 type Reading = "step" | "no-step" | "not-scored" | "check-defects" | "no-change";
-type Tested = ReturnType<typeof scored> & { readonly test?: StepTest; readonly vetoed?: true };
+type Tested = ReturnType<typeof scored> & {
+  readonly test?: StepTest;
+  readonly vetoed?: true;
+  readonly dearer?: true;
+};
 type Entered = Tested & {
   readonly tasks: readonly string[];
   readonly aside: readonly string[];
@@ -142,6 +146,7 @@ export interface ComparisonSpec {
   readonly judge?: JudgeWeights | undefined;
   readonly screen?: number | undefined;
   readonly test?: StepTest | undefined;
+  readonly priced?: true | undefined;
   readonly defects?: number | undefined;
 }
 
@@ -448,13 +453,11 @@ function unjudged(comparisonId: string, pair: Paired): Unjudged[] {
   const { task, fresh, old, solves, judged, marked } = pair;
   if (solves === undefined) return [];
   if (marked !== undefined)
-    return !validTied(pair)
-      ? []
-      : (["fresh", "old"] as const).flatMap((side) =>
-          solves[side].flatMap((solve, at) =>
-            pair[side][at] === true && marked.shares[side][at] === null ? [{ task, solve }] : [],
-          ),
-        );
+    return (["fresh", "old"] as const).flatMap((side) =>
+      solves[side].flatMap((solve, at) =>
+        pair[side][at] === true && marked.shares[side][at] === null ? [{ task, solve }] : [],
+      ),
+    );
   if (judged === undefined || !(judged.weights.tieBreak === true ? needsTieBreak(pair) : validTied(pair)))
     return [];
   const cast = new Set(judged.votes.map((vote) => `${String(vote.fresh)}:${String(vote.old)}`));
@@ -468,32 +471,47 @@ function unjudged(comparisonId: string, pair: Paired): Unjudged[] {
 export function judgingLeft(
   all: readonly LogEvent[],
   fixed: ComparisonSpec,
-  labels: Labels | "cross-only" = NO_LABELS,
+  labels: Labels = NO_LABELS,
 ): Map<string, Unjudged> {
-  const { pairs, halves } = scoredPairs(all, fixed, labels === "cross-only" ? NO_LABELS : labels);
-  const crossOnly = labels === "cross-only" || isScreenedReport(all, fixed.id);
+  const { pairs, halves } = scoredPairs(all, fixed, labels);
   return new Map(
-    (crossOnly ? pairs : [...pairs, ...halves])
+    (isScreenedReport(all, fixed.id) ? pairs : [...pairs, ...halves])
       .flatMap((pair) => unjudged(fixed.id, pair))
       .map((one) => [`${one.solve}:${one.against ?? ""}`, one] as const),
   );
+}
+
+function billedIn(pairs: readonly Paired[]) {
+  const meanOf = (side: "old" | "fresh") => {
+    const bills = pairs.flatMap((p) => (p.used?.[side] ?? []).map(({ billed }) => billed));
+    const known = bills.filter(isNumber);
+    return known.length === bills.length ? mean(known) : null;
+  };
+  return { old: meanOf("old"), fresh: meanOf("fresh") };
+}
+
+function costsMore(pairs: readonly Paired[]): boolean {
+  const billed = billedIn(pairs);
+  if (billed.old === null || billed.fresh === null) return false;
+  const [old, fresh] = [validCount(pairs.flatMap((p) => p.old)), validCount(pairs.flatMap((p) => p.fresh))];
+  return fresh > old ? billed.fresh * old > billed.old * fresh : billed.fresh > billed.old;
 }
 
 export function compared(all: readonly LogEvent[], fixed: ComparisonSpec, labels: Labels) {
   const { upTo, coverage, scorable, first, pairs, halves } = scoredPairs(all, fixed, labels);
   const aside = coverage.aside.filter(scorable);
   const method = fixed.test ?? "wilcoxon";
-  const evaluate = (list: readonly Paired[]) => ({
-    ...scored(list, method),
-    ...keyIfDefined("test", method === "sign" ? ("sign" as const) : undefined),
-    ...keyIfDefined(
-      "vetoed",
-      method === "sign" && fixed.judge !== undefined && hasMaterialRegression(list)
-        ? (true as const)
-        : undefined,
-    ),
-  });
-  const tested = evaluate(pairs);
+  const evaluate = (list: readonly Paired[], priced = false) => {
+    const regressed = method === "sign" && fixed.judge !== undefined && hasMaterialRegression(list);
+    const dearer = !regressed && priced && costsMore(list);
+    return {
+      ...scored(list, method),
+      ...keyIfDefined("test", method === "sign" ? ("sign" as const) : undefined),
+      ...keyIfDefined("vetoed", regressed || dearer ? (true as const) : undefined),
+      ...keyIfDefined("dearer", dearer ? (true as const) : undefined),
+    };
+  };
+  const tested = evaluate(pairs, fixed.priced);
   const aa = fixed.solves % 2 === 0 ? evaluate(halves) : null;
   const noise =
     aa === null
@@ -531,8 +549,6 @@ export function compared(all: readonly LogEvent[], fixed: ComparisonSpec, labels
     objectiveSum += pts.objective;
     pushTo(familyDiffs, familyOf(p.task), differenceOf(p));
   }
-  const billedMean = (side: "old" | "fresh") =>
-    mean(pairs.flatMap((p) => (p.used?.[side] ?? []).flatMap((u) => u.billed ?? [])));
   const reading: Reading =
     pairs.length === 0
       ? "not-scored"
@@ -556,9 +572,9 @@ export function compared(all: readonly LogEvent[], fixed: ComparisonSpec, labels
     ),
     overlap: null,
     valid: validOf(all, fixed, { coverage, pairs, scorable }),
-    billed: { old: billedMean("old"), fresh: billedMean("fresh") },
+    billed: billedIn(pairs),
     noise,
-    counted: pairs.length === first.length ? null : evaluate(first),
+    counted: pairs.length === first.length ? null : evaluate(first, fixed.priced),
     versions: pairs.map(({ task }) => task),
     aside,
     short: coverage.short.filter(scorable),
@@ -647,6 +663,7 @@ export function fixedIn(events: readonly LogEvent[], id: string): ComparisonSpec
         judge: judgeIn(start),
         ...keyIfNotNull("screen", asNumber(start.screen)),
         ...keyIfDefined("test", start.test === "sign" ? ("sign" as const) : undefined),
+        ...keyIfDefined("priced", start.priced === true ? (true as const) : undefined),
         ...keyIfNotNull("defects", asNumber(start.defects)),
       }
     : null;

@@ -428,7 +428,8 @@ describe("scheduler decision boundaries", () => {
       ev("task.proposed", { version, family: "closed" }),
       ev("task.gate", { version, gate: 1, outcome: "passed" }),
     ];
-    const closed = [...sibling("practised"), released("practised")];
+    const [early, returning] = [sibling("early"), sibling("late")];
+    const closing = [...sibling("practised"), released("practised")];
     const stopsOn = { move: "end", ending: "exam", code: "decision" };
     const goesOn = { move: "examine", code: "decision" };
     for (const [log, expected] of [
@@ -438,7 +439,8 @@ describe("scheduler decision boundaries", () => {
       [[...pair, examFin("x-1"), ...held("n-1"), examFin("x-2", ["n-1"]), examFin("x-3")], goesOn],
       [[...pair, examFin("x-1"), ...held("n-2"), repaired("n-1", "n-2"), examFin("x-2", ["n-1"])], goesOn],
       [[...pair, examFin("x-1", [], "killed"), examFin("x-2", [], "killed")], goesOn],
-      [[...pair, ...closed, ...["r-1", "r-2"].flatMap((id) => [...sibling(id), examFin(id, [id])])], stopsOn],
+      [[...pair, ...early, ...closing, examFin("x-1", ["early"]), examFin("x-2")], stopsOn],
+      [[...pair, ...closing, ...returning, examFin("x-1", ["late"]), examFin("x-2")], goesOn],
       [[CHECKED, FROZEN, examFin("x-1")], { move: "examine", code: "tasks" }],
       [[CHECKED, FROZEN, examFin("x-1"), examFin("x-2")], { move: "end", ending: "exam", code: "tasks" }],
     ] as const)
@@ -497,6 +499,7 @@ describe("scheduler decision boundaries", () => {
       [first("no-step", tally(0, 0)), "h-1"],
       [first("no-step", tally(4, 5)), STARTER],
       [first("no-step", { scored: { wins: 9, losses: 8, ties: 3, vetoed: true } }), STARTER],
+      [first("no-step", { ...tally(5, 2), screened: true }), STARTER],
       [first("not-scored", {}), STARTER],
       [first("check-defects", {}), STARTER],
       [first("step", tally(9, 2)), STARTER],

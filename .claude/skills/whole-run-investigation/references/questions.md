@@ -6,7 +6,7 @@ Each question has one lead lane. The synthesis tests how the answers fit togethe
 
 | id | lanes | question | read with |
 | --- | --- | --- | --- |
-| Q1 | 1 | Did the promoted harness beat the starter on work written afterwards, and did later revisions sustain the gain at comparable cost and active hours? | `climb.txt`, `starter-reads.txt`, `history.txt`, `epoch-spend.txt` |
+| Q1 | 1 | Did each promoted harness beat its opponent on tasks written after it was frozen, and did later versions improve on it at comparable cost and active hours? In older logs, did it beat the starter on work written afterwards? | `climb.txt`, `starter-reads.txt`, `history.txt`, `epoch-spend.txt` |
 | Q2 | 1 | Did the same improvement survive a blind external comparison with `bareSolver`? Which gains or losses recur outside the campaign? | `wri check`, `regressions.txt`, `transfer.txt` |
 | Q3 | 2 | Did the exam and its Auditors distinguish a consequential mistake from a defensible alternative, including among answers that passed? | `drafted.txt`, `draft-audit.txt`, `checks.txt`, `grounding.txt`, `rejections.txt`, `wri grade` |
 | Q4 | 3 | Could the registered test have detected a gain on the work that ran? In each round, including early stops, did the differences exceed the variation between repeats of the same harness? | `readings.txt`, `scores.txt`, `pairs.txt`, `replay.txt` |

@@ -2,9 +2,7 @@ import { CHECK_BRIEF, EVALUATOR_FILE, EVALUATOR_PY_FILE } from "../meta/bundle-l
 import { boundText } from "../meta/text.ts";
 import {
   containsPath,
-  copyFileSync,
   existsSync,
-  linkSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -12,18 +10,11 @@ import {
   writeFileSync,
 } from "../meta/filesystem.ts";
 import { compareCodeUnits, hashJsonValue, sha256, sha256OfFile, treeContent } from "../meta/digest.ts";
+import { capturedJsonParse, capturedJsonStringify, parseJsonAs } from "../meta/json-runtime.ts";
 import {
-  capturedJsonParse,
-  capturedJsonStringify,
-  jsonPathTokens,
-  parseJsonAs,
-} from "../meta/json-runtime.ts";
-import {
-  asArray,
   asRecord,
   isBoolean,
   isNumber,
-  isRecord,
   isString,
   type JsonValue,
   keyIfDefined,
@@ -48,19 +39,10 @@ import type { CellInput, CellResult, CheckInput, CheckResult } from "./check-chi
 import { codeObjective, type Objective, rubricFaults, type RubricItem } from "./contract.ts";
 import { type AnswerFile, publicInputFiles } from "./answer-files.ts";
 
-interface CheckExecution {
-  families: "all" | string[];
-  artifactPaths: string[];
-  publicInputPaths: string[];
-  filePaths?: string[];
-  hidden: "none" | "required" | "whole";
-  requiredToolIds?: readonly string[];
-  evidence: { kind: "authored" } | { kind: "external"; requiredToolIds: readonly string[] };
-}
 interface BriefTruthCheck {
   id: string;
   citedDecisionIds: string[];
-  execution: CheckExecution;
+  execution: { requiredToolIds?: readonly string[] };
 }
 type SubmittedDir = "submitted" | "deliverables";
 
@@ -127,18 +109,7 @@ interface VerifySandbox {
   readonly submittedDir: SubmittedDir;
 }
 
-export const OBJECTIVE: BriefTruthCheck = {
-  id: "objective",
-  citedDecisionIds: [],
-  execution: {
-    families: "all",
-    artifactPaths: ["$"],
-    filePaths: ["$"],
-    publicInputPaths: ["$"],
-    hidden: "whole",
-    evidence: { kind: "authored" },
-  },
-};
+export const OBJECTIVE: BriefTruthCheck = { id: "objective", citedDecisionIds: [], execution: {} };
 export const [HOST_TOOLS_FILE, PER_CHECK_MS] = ["host-tools.json", 120_000] as const;
 const [CHECK_CHILD, PYTHON_CHILD, REPO, CHECKS_AT_ONCE, DETAIL_MAX_BYTES] = [
   join(import.meta.dir, "check-child.ts"),
@@ -223,16 +194,11 @@ export function resolveVerifierTool(
       };
 }
 
-export const requiredToolsOf = (execution: CheckExecution): readonly string[] =>
-  execution.evidence.kind === "external"
-    ? execution.evidence.requiredToolIds
-    : (execution.requiredToolIds ?? []);
-
 export function pinnedEngines({ checks, tools }: VerifierTree, brief = readBrief(checks)): Engine[] {
   const lookup = toolLookup(tools);
   const toolsReal = existsSync(tools) ? realpathSync(tools) : null;
   const names = new Set([
-    ...brief.truthChecks.flatMap(({ execution }) => requiredToolsOf(execution)),
+    ...brief.truthChecks.flatMap(({ execution }) => execution.requiredToolIds ?? []),
     ...(brief.objectiveTools ?? []),
   ]);
   return [...names].flatMap((name) => {
@@ -253,72 +219,6 @@ function toolsDigestOf(tools: string, engines: readonly Engine[]): string {
 export const verifierToolsDigest = (tree: VerifierTree): string =>
   toolsDigestOf(tree.tools, pinnedEngines(tree));
 
-export function applicableTruthChecks(brief: Brief, task: { family: string }): BriefTruthCheck[] {
-  if (brief.correctnessContract !== CHECK_PROGRAM_CONTRACT)
-    throw new Error("unsupported-correctness-contract");
-  return brief.truthChecks.filter(
-    (check) => check.execution.families === "all" || check.execution.families.includes(task.family),
-  );
-}
-
-const matchesFilePaths = (paths: readonly string[], path: string): boolean =>
-  paths.some((p) => p === "$" || p === path);
-
-function projectJsonPaths(value: JsonValue, rawPaths: readonly string[]): JsonValue {
-  const walk = (node: JsonValue, paths: readonly string[][]): JsonValue => {
-    if (paths.some((p) => p.length === 0)) return node;
-    const below = (key: string) => paths.flatMap((p) => (p[0] === key ? [p.slice(1)] : []));
-    if (Array.isArray(node)) {
-      return node.map((child, i) => {
-        const next = below(`[${i}]`);
-        return next.length === 0 ? null : walk(child, next);
-      });
-    }
-    if (!isRecord(node)) return null;
-    return Object.fromEntries(
-      Object.entries(node).flatMap(([k, child]) => {
-        const next = below(`.${k}`);
-        return next.length === 0 ? [] : [[k, walk(child, next)]];
-      }),
-    );
-  };
-  return walk(
-    value,
-    rawPaths.map((p) => {
-      const segs = jsonPathTokens(p);
-      if (segs === null) throw new Error(`invalid declared JSON path: ${p}`);
-      return segs;
-    }),
-  );
-}
-
-export function checkEvaluationRequest(
-  check: BriefTruthCheck,
-  request: EvaluationRequest,
-): EvaluationRequest {
-  const { execution } = check;
-  const { filePaths, hidden } = execution;
-  const own = asArray(request.hidden).filter((row) => isRecord(row) && row.checkId === check.id);
-  const operands = own.filter((row) => isRecord(row) && Object.hasOwn(row, "expectation"));
-  if (hidden === "required" && (own.length !== 1 || operands.length !== 1))
-    throw new Error(`check-hidden-operand-missing: ${check.id}`);
-  return {
-    ...keyIfDefined(
-      "files",
-      filePaths === undefined
-        ? undefined
-        : (request.files ?? []).filter((f) => matchesFilePaths(filePaths, f.path)),
-    ),
-    artifact: projectJsonPaths(request.artifact, execution.artifactPaths),
-    publicTask: {
-      taskId: request.publicTask.taskId,
-      family: request.publicTask.family,
-      publicInput: projectJsonPaths(request.publicTask.publicInput, execution.publicInputPaths),
-    },
-    hidden: hidden === "whole" ? request.hidden : hidden === "none" ? [] : own,
-  };
-}
-
 export function checkProgramFiles(checks: string): string[] {
   const walk = (under: string): string[] =>
     readdirSync(join(checks, under), { withFileTypes: true })
@@ -337,6 +237,8 @@ export const checkProgramVersion = (checks: string): Record<string, string> =>
 
 function parseBrief(raw: string): Brief {
   const brief = parseJsonAs<Brief>(raw);
+  if (brief.correctnessContract !== CHECK_PROGRAM_CONTRACT)
+    throw new Error("unsupported-correctness-contract");
   if (
     brief.submittedDir !== undefined &&
     brief.submittedDir !== "submitted" &&
@@ -367,8 +269,9 @@ export function engineReadRoots(tools: string, paths: readonly string[], home: s
         if (!containsPath(real, home) || (canonicalTools !== null && containsPath(real, canonicalTools)))
           return [];
         return [
-          [dirname(dirname(real)), dirname(real)].find((dir) => dir !== home && containsPath(dir, home)) ??
-            real,
+          [dirname(dirname(real)), dirname(real)].find(
+            (dir) => dir !== home && dir !== join(home, ".local") && containsPath(dir, home),
+          ) ?? real,
         ];
       }),
     ),
@@ -396,10 +299,7 @@ export function openVerifier(given: VerifierTree & Closed): Verifier {
   const objective: BriefTruthCheck | null =
     scored === undefined
       ? null
-      : {
-          ...OBJECTIVE,
-          execution: { ...OBJECTIVE.execution, ...keyIfDefined("requiredToolIds", brief.objectiveTools) },
-        };
+      : { ...OBJECTIVE, execution: keyIfDefined("requiredToolIds", brief.objectiveTools) };
   const engines = pinnedEngines(tree, brief);
   const toolsDigest = toolsDigestOf(tree.tools, engines);
   const sandbox: VerifySandbox = {
@@ -427,19 +327,19 @@ export function openVerifier(given: VerifierTree & Closed): Verifier {
   };
   const verifyFn: Verifier = async (task, answer, signal, files) => {
     if (answer === undefined) return { kind: "fail", blocking: [] };
-    const checks = applicableTruthChecks(brief, task);
-    if (checks.length === 0)
-      return { kind: "faulty", check: "brief", reason: `no check applies to family ${task.family}` };
+    const { truthChecks: checks } = brief;
+    if (checks.length === 0) return { kind: "faulty", check: "brief", reason: "the brief names no check" };
+    const { taskId, family, publicInput } = task;
     const ran = await runCell(sandbox, {
       checks,
       objective,
       ...keyIfDefined("objectiveScale", scored?.scale),
       rubricItems: scored?.items ?? [],
       request: {
-        publicTask: task,
+        publicTask: { taskId, family, publicInput },
         artifact: answer,
-        hidden: withoutPoints(task.hidden),
-        ...keyIfDefined("files", files),
+        hidden: withoutPoints(task.hidden) ?? [],
+        files: files ?? [],
       },
       signal,
     });
@@ -507,106 +407,19 @@ export async function decided(
   return verdict;
 }
 
-const jsonBuf = (data: JsonValue | PublicTask<JsonValue>): Buffer =>
-  Buffer.from(`${capturedJsonStringify(data)}\n`, "utf8");
-
-function stageTree(
-  root: string,
-  entries: readonly (readonly [string, Buffer | string])[],
-): Map<string, string> {
-  const staged = new Map<string, string>();
+function stageTree(root: string, entries: readonly (readonly [string, Buffer])[]): void {
   for (const [rel, data] of entries) {
     const target = resolve(root, rel);
     if (!containsPath(target, root)) continue;
     mkdirSync(dirname(target), { recursive: true });
-    if (isString(data)) {
-      try {
-        linkSync(data, target);
-      } catch {
-        copyFileSync(data, target);
-      }
-    } else {
-      writeFileSync(target, data);
-      staged.set(rel, target);
-    }
+    writeFileSync(target, data);
   }
-  return staged;
 }
 
-function stageSharedFiles(evalRoot: string, req: EvaluationRequest, submittedDir: SubmittedDir) {
-  const dir = join(evalRoot, "shared");
-  const { taskId, family, publicInput } = req.publicTask;
-  return {
-    dir,
-    json: stageTree(dir, [
-      ["input.json", jsonBuf({ taskId, family, publicInput })],
-      ["answer.json", jsonBuf(req.artifact ?? null)],
-      ["hidden.json", jsonBuf(req.hidden ?? null)],
-    ]),
-    workspace: stageTree(join(dir, "workspace"), publicInputFiles(publicInput)),
-    submitted: stageTree(
-      join(dir, submittedDir),
-      (req.files ?? []).map((f): readonly [string, Buffer] => [f.path, Buffer.from(f.base64, "base64")]),
-    ),
-    submittedDir,
-  };
-}
-
-function inputOf(
-  check: BriefTruthCheck,
-  request: EvaluationRequest,
-  dir: string,
-  shared: ReturnType<typeof stageSharedFiles>,
-): CheckInput {
-  const { execution } = check;
-  const whole = {
-    input: execution.publicInputPaths.includes("$"),
-    answer: execution.artifactPaths.includes("$"),
-    hidden: execution.hidden === "whole",
-  };
-  const projected = Object.values(whole).every(Boolean) ? request : checkEvaluationRequest(check, request);
-  const link = (sub: string, rels: Iterable<string>, sources: ReadonlyMap<string, string>) =>
-    [...rels].flatMap((r): (readonly [string, string])[] => {
-      const src = sources.get(r);
-      return src === undefined ? [] : [[`${sub}/${r}`, src]];
-    });
-  const ws = publicInputFiles(projected.publicTask.publicInput).map(([r]) => r);
-  const { filePaths } = execution;
-  const files =
-    filePaths === undefined
-      ? null
-      : (request.files ?? []).flatMap((f, i) =>
-          matchesFilePaths(filePaths, f.path) ? [[i, f.path] as const] : [],
-        );
-  const jsonEntry = (
-    name: keyof typeof whole,
-    val: JsonValue | PublicTask<JsonValue>,
-  ): readonly [string, Buffer | string] => [
-    `${name}.json`,
-    (whole[name] ? shared.json.get(`${name}.json`) : undefined) ?? jsonBuf(val),
-  ];
-  const inputAt = (name: keyof typeof whole) => join(whole[name] ? shared.dir : dir, `${name}.json`);
-  stageTree(dir, [
-    jsonEntry("input", projected.publicTask),
-    jsonEntry("answer", projected.artifact),
-    jsonEntry("hidden", projected.hidden),
-    ...link("workspace", ws, shared.workspace),
-    ...(files === null
-      ? []
-      : link(
-          shared.submittedDir,
-          files.map(([, p]) => p),
-          shared.submitted,
-        )),
-  ]);
-  return {
-    checkId: check.id,
-    dir,
-    tools: requiredToolsOf(execution),
-    fileIndices: files === null ? null : files.map(([i]) => i),
-    inputs: { input: inputAt("input"), answer: inputAt("answer"), hidden: inputAt("hidden") },
-  };
-}
+const inputOf = ({ id, execution }: BriefTruthCheck): CheckInput => ({
+  checkId: id,
+  tools: execution.requiredToolIds ?? [],
+});
 
 function heldCheck(running: string): string | null {
   const read = (existsSync(running) ? readdirSync(running) : []).flatMap((name) => {
@@ -654,14 +467,18 @@ async function runCell(
   const { root } = dirs;
   let child: Bun.Subprocess | null = null;
   try {
-    const [runningDir, copy, evalRoot] = [
+    const [runningDir, copy, dir] = [
       join(dirs.temp, ".ana-running"),
       join(dirs.staged, "program"),
-      join(dirs.staged, "eval"),
+      join(dirs.staged, "task"),
     ];
-    for (const dir of [dirs.home, runningDir, dirs.host]) mkdirSync(dir, { recursive: true });
+    for (const each of [dirs.home, runningDir, dirs.host, dir]) mkdirSync(each, { recursive: true });
     stageTree(copy, sandbox.program);
-    const shared = stageSharedFiles(evalRoot, request, sandbox.submittedDir);
+    stageTree(join(dir, "workspace"), publicInputFiles(request.publicTask.publicInput));
+    stageTree(
+      join(dir, sandbox.submittedDir),
+      (request.files ?? []).map(({ path, base64 }) => [path, Buffer.from(base64, "base64")] as const),
+    );
     const sentinel = `ANA_CELL_${crypto.randomUUID()}_${crypto.randomUUID()}`;
     const isPython = sandbox.program.some(([f]) => f === EVALUATOR_PY_FILE);
     const input: CellInput = {
@@ -671,9 +488,9 @@ async function runCell(
       toolCeilingMs: sandbox.checkMs,
       checkMs: sandbox.checkMs,
       width: CHECKS_AT_ONCE,
-      files: request.files ?? [],
-      checks: checks.map((check, i) => inputOf(check, request, join(evalRoot, `c-${String(i)}`), shared)),
-      objective: objective === null ? null : inputOf(objective, request, join(evalRoot, "objective"), shared),
+      request: { ...request, dir },
+      checks: checks.map(inputOf),
+      objective: objective === null ? null : inputOf(objective),
       ...keyIfDefined("objectiveScale", objectiveScale),
       rubricItems,
       running: runningDir,

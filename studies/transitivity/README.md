@@ -1,5 +1,7 @@
 # Transitivity: do buffer's later promotions carry over?
 
+A closed protocol of October 2026, kept as written. Its programs are at `v0.17.0:studies/transitivity/`, its result in [studies/runs/transitivity/README.md](../runs/transitivity/README.md).
+
 **Question.** Buffer campaign `buffer-fresh-opus-v065-a` promoted seven harnesses in a row, each on
 one comparison against the one before it. Each of those comparisons scored tasks the Examiner had
 written against the reference of the day. Do the later promotions add ability that shows on tasks

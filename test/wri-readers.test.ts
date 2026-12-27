@@ -445,8 +445,7 @@ describe("a lane's report, as the synthesis collects it", () => {
         return [each, [...fault.matchAll(/Q\d+/gu)].map(([id]) => id)];
       }),
     );
-    const open = lanes.filter((each) => !each.blind && !each.isolated);
-    expect(open.filter((each) => (owedBy.get(each) ?? []).length === 0).map(({ number }) => number)).toEqual(
+    expect(lanes.filter((each) => (owedBy.get(each) ?? []).length === 0).map(({ number }) => number)).toEqual(
       [],
     );
     expect(new Set([...owedBy.values()].flat())).toEqual(new Set([...ids, "Q99", "Q98"]));
@@ -479,13 +478,11 @@ describe("a lane's report, as the synthesis collects it", () => {
     );
     expect(invalid6.state).toBe("invalid");
 
-    const unframed = new Set(lanes.filter((each) => each.blind || each.isolated).map(({ number }) => number));
     const index = reportIndex(
       [answered4, answered5, invalid6],
       (number) => `/r/${String(number)}.md`,
       [],
       text,
-      unframed,
     );
     expect(index).toContain("- p1: confirmed by lane 4");
     const scorecardLine = index.split("\n").find((line) => line.includes("Scorecard:")) ?? "";
@@ -2956,10 +2953,6 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
       const wriRead = spawn("tools/wri/wri.ts", "read", "--log", examLogPath);
       expect(wriRead.exitCode).toBe(0);
       expect(wriRead.stdout.toString()).toContain("A. campaign and log");
-      const drafts = ["--siblings", "--public"].map((flag) =>
-        spawn("tools/wri/drafted.ts", examLogPath, flag),
-      );
-      expect(drafts.map(({ exitCode }) => exitCode)).toEqual([0, 2]);
       const rejOut = spawn("tools/wri/rejections.ts", examLogPath, "--solve", "s-grade");
       expect(rejOut.exitCode).toBe(0);
       expect(rejOut.stdout.toString()).toContain("probe 1 (cited):");

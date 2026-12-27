@@ -33,6 +33,7 @@ import {
 } from "#src/kernel/solves.ts";
 import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import {
+  canonicalFamily,
   type ComparisonReport,
   lastReports,
   pairsReported,
@@ -690,7 +691,7 @@ function reportedScoreLines(
       recorded.filter((_, i) => {
         const t = tested[i]?.task ?? "";
         const fam = ctx.family.get(t) ?? null;
-        return keep(t) && (fam !== null && practised.has(fam)) === w;
+        return keep(t) && (fam !== null && practised.has(canonicalFamily(fam))) === w;
       }),
     );
     return `a task of the family was practice before the start ${talliedScores(kin ?? [], method)}; none was ${talliedScores(none ?? [], method)}`;

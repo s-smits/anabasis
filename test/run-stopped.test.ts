@@ -23,7 +23,7 @@ function copy(
   mkdirSync(join(dir, name), { recursive: true });
   writeFileSync(join(dir, name, "log.jsonl"), "");
   if (observation !== null) writeFileSync(join(dir, name, "observation.json"), JSON.stringify(observation));
-  const run: Run = { name, tree: dir, path: join(dir, name, "log.jsonl"), end: "comparison.reported" };
+  const run: Run = { name, tree: dir, path: join(dir, name, "log.jsonl") };
   return archived === undefined ? run : { ...run, archived };
 }
 
@@ -69,12 +69,7 @@ describe("whether a campaign may still write its log", () => {
 });
 
 it("shows a closed campaign for a day and a closed test run never", () => {
-  const run = (name: string): Run => ({
-    name,
-    tree: "/t",
-    path: `/t/${name}/log.jsonl`,
-    end: "comparison.reported",
-  });
+  const run = (name: string): Run => ({ name, tree: "/t", path: `/t/${name}/log.jsonl` });
   const day = 24 * 60 * 60_000;
   expect(onStatus(run("jobstat-r1"), "closed", day)).toBe(true);
   expect(onStatus(run("jobstat-r1"), "closed", day + 1)).toBe(false);

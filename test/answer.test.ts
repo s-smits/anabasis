@@ -13,6 +13,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
+import type { JsonValue } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
 import { ending, text, tool } from "../src/tools/answer.ts";
@@ -63,6 +64,42 @@ function shown(result: ToolExecutionResult | ToolPark): string {
   if (part?.type !== "text") throw new Error("missing text result");
   return part.text;
 }
+
+describe("a seat tool's arguments", () => {
+  it("reads a list or an object that arrives as its JSON text, and leaves every other text alone", () => {
+    const takes = tool({
+      name: "takes_all",
+      description: "One argument of each shape.",
+      parameters: Type.Object({
+        list: Type.Optional(Type.Array(Type.Unknown())),
+        object: Type.Optional(Type.Object({})),
+        said: Type.Optional(Type.String()),
+        loose: Type.Optional(Type.Unknown()),
+      }),
+      execute: async () => text("done"),
+    });
+    const rows: readonly [JsonValue, JsonValue][] = [
+      [{ list: '[{"point":1}]' }, { list: [{ point: 1 }] }],
+      [{ list: ' {"point":1} ' }, { list: { point: 1 } }],
+      [{ object: '{"a":[1]}' }, { object: { a: [1] } }],
+      ...["[1", "12", "null", "plain"].map((said): [JsonValue, JsonValue] => [
+        { list: said },
+        { list: said },
+      ]),
+      [
+        { list: [1], object: { a: 1 } },
+        { list: [1], object: { a: 1 } },
+      ],
+      [
+        { said: "[1]", loose: "[1]", extra: "[1]" },
+        { said: "[1]", loose: "[1]", extra: "[1]" },
+      ],
+      ["[1]", "[1]"],
+      [null, null],
+    ];
+    for (const [given, read] of rows) expect(takes.prepareArguments?.(given)).toEqual(read);
+  });
+});
 
 describe("a seat tool's automatic result cap", () => {
   it("shows an 80 KB result's head, notice and tail, keeps its whole file in the seat, and separates calls", async () => {

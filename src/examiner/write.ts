@@ -17,7 +17,7 @@ import {
   readCompact,
   TRACE_KINDS,
 } from "../kernel/log.ts";
-import { canonicalFamily, poolOf, releasedFamiliesOf, requireBetweenDraws } from "../kernel/reports.ts";
+import { canonicalFamily, poolOf, requireBetweenDraws } from "../kernel/reports.ts";
 import {
   packageGate as checkPackage,
   publicInputIdentity,
@@ -106,7 +106,7 @@ const CHECKED_AT_ONCE = 4;
 const SPELLED = {
   family: Type.String({ minLength: 1 }),
   public_input: Type.Unknown(),
-  hidden: Type.Unknown({ description: "Null when the task has none." }),
+  hidden: Type.Unknown({ description: "What this task is scored from. No Solver sees it." }),
 };
 const NAMED = Type.String({ description: "The instance reference returned by try_answer in this session." });
 const INLINE_WITNESS = {
@@ -179,21 +179,7 @@ const tried = (verdict: VerifyResult): string =>
 const combinedSignal = (stop: AbortSignal, inner?: AbortSignal) =>
   inner === undefined ? stop : AbortSignal.any([stop, inner]);
 
-const releasedFamilyFault = (family: string, released: ReadonlySet<string>): string | null => {
-  const key = canonicalFamily(family);
-  return key !== "" && [...released].some((name) => canonicalFamily(name) === key)
-    ? `family "${family}" was already released for practice; a held-out task needs a new family with its own data and decision`
-    : null;
-};
-
-function refusalOf(
-  contract: Contract,
-  task: TaskPackage,
-  planted: ReadonlySet<string>,
-  releasedFamilies: ReadonlySet<string>,
-): string | null {
-  const released = releasedFamilyFault(task.family, releasedFamilies);
-  if (released !== null) return released;
+function refusalOf(contract: Contract, task: TaskPackage, planted: ReadonlySet<string>): string | null {
   if (carries([task.publicInput, task.hidden], planted)) return PLANTED;
   const packaged = checkPackage(contract, task);
   return packaged.outcome === "refused" ? packaged.reason : null;
@@ -235,7 +221,6 @@ function recordBestWitness(
 async function evaluateDraft(
   desk: Desk,
   entry: { readonly instance: Task; readonly witness?: Witness },
-  releasedFamilies: ReadonlySet<string>,
   signal: AbortSignal,
 ): Promise<EvaluatedDraft> {
   const { request } = desk;
@@ -249,7 +234,7 @@ async function evaluateDraft(
     version,
     reason,
   });
-  const reason = refusalOf(request.contract, packed, desk.planted, releasedFamilies);
+  const reason = refusalOf(request.contract, packed, desk.planted);
   if (reason !== null) return refused(reason);
   if (request.verify === null || witness === undefined) return { kind: "passed", content, instance, version };
   const verifyFn = request.verify;
@@ -429,8 +414,7 @@ function chooseTasks({ log, tasks }: Terms, remove: readonly string[], practice:
         `${dup.taskId ?? dup.version} has the same public input. Remove or release it in this call.`,
       );
   }
-  const releasedFamilies = new Set(published.map(family).filter(Boolean));
-  return { removed, released, releasedFamilies, releasedInputs };
+  return { removed, released, leaving: new Set(released.map(family).filter(Boolean)), releasedInputs };
 }
 
 function updateTaskset(desk: Desk): AgentTool {
@@ -438,7 +422,7 @@ function updateTaskset(desk: Desk): AgentTool {
   return tool(
     fromHome(desk.home, {
       name: "update_taskset",
-      description: `Edit the exam. add takes tasks with inline witnesses or try_answer references. remove discards task IDs privately. practice takes task IDs and shares their families' public inputs except those in remove. The whole family leaves evaluation. If additions fail, accepted ones stand and existing tasks stay unchanged. See metrics.json for IDs and reference outcomes. Tasks are added without a solve.`,
+      description: `Edit the exam. add takes tasks with inline witnesses or try_answer references. remove discards task IDs privately. practice takes task IDs and shares their families' public inputs except those in remove. Everything held in the family leaves evaluation, and a task written later may return to it. If additions fail, accepted ones stand and existing tasks stay unchanged. See metrics.json for IDs and reference outcomes.`,
       parameters: Type.Object(
         { add: Type.Optional(Type.Array(GIVEN, { minItems: 1 })), remove: ids, practice: ids },
         { minProperties: 1, additionalProperties: false },
@@ -447,20 +431,22 @@ function updateTaskset(desk: Desk): AgentTool {
         const signal = combinedSignal(desk.stop, context.abortSignal);
         signal.throwIfAborted();
         const { log, id: session } = desk.request;
-        const { removed, released, releasedFamilies, releasedInputs } = chooseTasks(
-          desk.request,
-          remove,
-          practice,
-        );
+        const { removed, released, leaving, releasedInputs } = chooseTasks(desk.request, remove, practice);
+        for (const given of add) {
+          const { family = "" } =
+            "reference" in given ? (desk.tried.get(given.reference)?.instance ?? {}) : given;
+          if (leaving.has(canonicalFamily(family)))
+            throw new Error(
+              `This call releases "${family}" for practice. Add its new task in the next call.`,
+            );
+        }
         let evaluated: EvaluatedDraft[];
         const priorPending = new Set(desk.pending.keys());
         const instances = add.map((given) => takeProposed(desk, given, releasedInputs));
         try {
           evaluated = await desk.within(() =>
             pooled(instances, CHECKED_AT_ONCE, async (entry): Promise<EvaluatedDraft> =>
-              isString(entry)
-                ? { kind: "skip", line: entry }
-                : evaluateDraft(desk, entry, releasedFamilies, signal),
+              isString(entry) ? { kind: "skip", line: entry } : evaluateDraft(desk, entry, signal),
             ),
           );
           signal.throwIfAborted();
@@ -518,7 +504,7 @@ function tryTool(desk: Desk): AgentTool {
     fromHome(desk.home, {
       name: "try_answer",
       description:
-        "Run the checks on a candidate instance with your answer, returning check verdicts and an instance reference for update_taskset (you may call try_answer multiple times in one turn). A try enters no task in the exam; passing answers are kept for the Referee.",
+        "Run the checks on a candidate instance with your answer, returning check verdicts and an instance reference for update_taskset (you may call try_answer multiple times in one turn). A try enters no task in the exam; passing answers are kept for the Auditor.",
       parameters: Type.Object({
         ...SPELLED,
         answer: Type.Optional(
@@ -538,12 +524,7 @@ function tryTool(desk: Desk): AgentTool {
         const matches = (task: Task) => contentOf(task) === content;
         const instance = writtenTasks(events).find(matches) ?? tasks.find(matches) ?? candidate;
         const admission = () => {
-          const refused = refusalOf(
-            contract,
-            desk.request.pack(instance),
-            desk.planted,
-            releasedFamiliesOf(events),
-          );
+          const refused = refusalOf(contract, desk.request.pack(instance), desk.planted);
           return refused === null ? "" : `The gate would refuse this instance: ${refused}\n`;
         };
         if (!prepared.ok) return text(`${admission()}${prepared.reason}`);
@@ -688,7 +669,7 @@ export function writing(
     enters: "Nothing in your home enters the exam: a task enters it through update_taskset alone",
     nudge: "Update the task set",
     finish:
-      "Finish when the target is met or you cannot write another sound task. In the private note to the operator, give the task ID and reproduction for any defect in admitted work.",
+      "Finish when the target is met and you would sign every held task, or when you cannot write another sound one. In the private note to the operator, give the task ID and reproduction for any defect in admitted work.",
     done: () => null,
     supplied: () => desk.request.wanted > 0 && desk.held.length >= desk.request.wanted,
     counted: () => ({ proposed: desk.proposed, held: desk.held, refused: desk.refused }),

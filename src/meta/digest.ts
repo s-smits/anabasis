@@ -62,6 +62,13 @@ export const entryContent = ({ path, full, stat }: ReturnType<typeof statEntries
 export const treeContent = (dir: string): { path: string; mode: number; content: string | null }[] =>
   statEntries(dir).map(entryContent);
 
+export const carriedTreeDigest = (dir: string): string =>
+  hashJsonValue(
+    treeContent(dir).map((entry) =>
+      (entry.mode & 0o17_0000) === 0o12_0000 ? { ...entry, mode: 0o12_0777 } : entry,
+    ),
+  );
+
 export const treeStamp = (real: string): string => stampOf(statEntries(real));
 
 const { isArray } = Array;

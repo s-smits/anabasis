@@ -41,7 +41,6 @@ import {
 import { deliverableAnomalies } from "./extract.ts";
 import { eventsOf, type LogEvent } from "./log.ts";
 import {
-  applicableTruthChecks,
   type Brief,
   checkProgramVersion,
   decided,
@@ -51,7 +50,6 @@ import {
   OBJECTIVE,
   objectiveOf,
   remembering,
-  requiredToolsOf,
   scoresOf,
   spelled,
   type Task,
@@ -257,26 +255,25 @@ function rubricSensitivity(
   const pairs = baselines.flatMap((base) =>
     (acceptsByTask.get(base.taskId) ?? []).map((specialist) => ({ specialist, base })),
   );
-  const faults = [
-    ...pairs.flatMap(({ specialist, base }) => {
-      const [acceptObj, baseObj] = [objectiveOf(firstVerdict(specialist)), objectiveOf(firstVerdict(base))];
-      return when(
-        objectiveScoreDelta(coded, acceptObj, baseObj) < TIE_TOLERANCE,
-        `[baseline:${base.taskId}] Baseline control for ${base.taskId} scored within ${FLOOR} of (or above) the accept control (${String(baseObj)} vs ${String(acceptObj)}). Fix: leave the solver a decision on which specialist work clearly beats it, never a weaker baseline.`,
-      );
-    }),
-    ...(coded.scale === "unit" && coded.direction === "higher"
+  const faults = pairs.flatMap(({ specialist, base }) => {
+    const [acceptObj, baseObj] = [objectiveOf(firstVerdict(specialist)), objectiveOf(firstVerdict(base))];
+    return when(
+      objectiveScoreDelta(coded, acceptObj, baseObj) < TIE_TOLERANCE,
+      `[baseline:${base.taskId}] Baseline control for ${base.taskId} scored within ${FLOOR} of (or above) the accept control (${String(baseObj)} vs ${String(acceptObj)}). Fix: leave the solver a decision on which specialist work clearly beats it, never a weaker baseline.`,
+    );
+  });
+  const interior =
+    coded.scale === "unit" && coded.direction === "higher"
       ? [...baselinesByTask].flatMap(([taskId, candidates]) => {
           const vals = candidates.map((run) => objectiveOf(firstVerdict(run)));
           return when(
             !vals.some((v) => v !== null && v > 0.05 && v < 0.95),
-            `[baseline-interior:${taskId}] Baseline control for ${taskId} scored ${String(vals[0])}, outside 0.05 to 0.95. Above it, the strongest ordinary answer already solves the example: keep that answer and leave the solver a harder decision. Below it, replace tight cutoffs with smooth linear spans.`,
+            `[baseline-interior:${taskId}] Baseline control for ${taskId} scored ${String(vals[0])}, outside 0.05 to 0.95. Above it, the strongest ordinary answer already solves the example by code. Below it, a tight cutoff may hide how good the work is: consider a smooth linear span.`,
           );
         })
-      : []),
-  ];
+      : [];
   const items = coded.items ?? [];
-  if (items.length === 0 || accepted.length === 0) return { faults, notes: [] };
+  if (items.length === 0 || accepted.length === 0) return { faults, notes: interior };
   const unprobed = pairs.length === 0 && !verdicts.some(({ kind }) => kind === "pass");
   const pool = [...accepted.map(firstVerdict), ...baselines.map(firstVerdict), ...verdicts];
   const notes = items.flatMap(({ id }) => {
@@ -294,7 +291,7 @@ function rubricSensitivity(
     });
     return itemSensitivityNotes(id, seen, drops, pairs.length > 0, acceptScores);
   });
-  return { faults, notes };
+  return { faults, notes: [...interior, ...notes] };
 }
 
 type BaseProbe = {
@@ -368,9 +365,9 @@ export async function probeWitnessFiles(input: {
   const stillPasses = (other: VerifyResult) => withinGap(coded, objectiveOf(verdict), other);
   const empty = await verify(task, { files: [] }, signal, []);
   if (empty.kind === "non-result") return { fault: null, retry: empty.reason, notes: [] };
-  if (stillPasses(empty))
+  if (empty.kind === "pass")
     return {
-      fault: `[files:${task.taskId}] Removing all deliverable files left checks passing within ${FLOOR}.`,
+      fault: `[files:${task.taskId}] A submission without any file passes the checks. They are frozen, so give the hidden value the required files in the form they read.`,
       retry: null,
       notes: [],
     };
@@ -556,11 +553,11 @@ async function probeReading(
           )),
       ...when(
         !judged && hiddenBlind,
-        `[hidden] Swapping hidden values across examples left every accept control passing within ${FLOOR} of its objective. Fix: read request.hidden in checks or code objective, or set hidden: null if unused.`,
+        `[hidden] Swapping hidden values across examples left every accept control passing within ${FLOOR} of its objective. Fix: read request.hidden in checks or code objective.`,
       ),
       ...when(
         blind(stripped),
-        `[files] Removing all deliverable files left every accept control passing within ${FLOOR} of its objective. Fix: verify required request.files in checks/objective, or drop deliverable files from the contract.`,
+        `[files] Removing all deliverable files left every accept control passing within ${FLOOR} of its objective. Fix: verify required request.files in checks/objective.`,
       ),
     ],
     notes: [
@@ -610,11 +607,10 @@ function controlFault({
 // Acceptance Rule 2: every check passes and refuses controls, catches its named rejects, and resolves declared tools.
 function acceptance(
   brief: Brief,
-  byId: ReadonlyMap<string, Task>,
   runs: readonly ControlAnswerRun[],
   found: (toolId: string) => ToolAvailability,
 ): { readonly checks: readonly CheckReading[]; readonly faults: readonly string[] } {
-  const graded = runs.map(({ task, verdicts: [verdict] }) => ({ task, verdict }));
+  const graded = runs.map(firstVerdict);
   const toolInfo = (tools: readonly string[]) => {
     const missing: string[] = [];
     const byKind: Record<"pack" | "draft" | "host", string[]> = { pack: [], draft: [], host: [] };
@@ -632,22 +628,14 @@ function acceptance(
   const blocked = (verdict: VerifyResult, id: string) =>
     verdict.kind === "fail" && verdict.blocking.includes(id);
   const zero = { refused: 0, named: 0, caught: 0 } as const;
-  const applicable = new Map(
-    [...byId.values()].map((task) => [
-      task.taskId,
-      new Set(applicableTruthChecks(brief, task).map(({ id }) => id)),
-    ]),
-  );
   const checks: CheckReading[] = [
     ...brief.truthChecks.map(({ id, execution }) => {
-      const seen = graded.filter(
-        ({ task, verdict }) => decides(verdict) && applicable.get(task.taskId)?.has(id) === true,
-      );
-      const refused = seen.filter(({ verdict }) => blocked(verdict, id));
+      const seen = graded.filter((verdict) => decides(verdict));
+      const refused = seen.filter((verdict) => blocked(verdict, id));
       const naming = runs.filter((run) => run.refusedBy === id);
       return {
         id,
-        ...toolInfo(requiredToolsOf(execution)),
+        ...toolInfo(execution.requiredToolIds ?? []),
         passed: seen.length - refused.length,
         refused: refused.length,
         named: naming.length,
@@ -657,12 +645,12 @@ function acceptance(
     ...when(codeObjective(brief.objective) !== undefined, {
       id: OBJECTIVE.id,
       ...toolInfo(brief.objectiveTools ?? []),
-      passed: graded.filter(({ verdict }) => objectiveOf(verdict) !== null).length,
+      passed: graded.filter((verdict) => objectiveOf(verdict) !== null).length,
       ...zero,
     }),
   ];
   const unrun = new Map<string, string>();
-  for (const { verdict } of graded) {
+  for (const verdict of graded) {
     const fault = faultyOf(verdict);
     if (fault !== null && !unrun.has(fault.check)) unrun.set(fault.check, fault.reason);
   }
@@ -723,7 +711,7 @@ export async function readChecker(given: Read) {
       `Minimal schema-valid answer was not rejected on ${taskId} (${spelled(verdict)}). Fix: tighten checks so a trivial/empty answer fails every task.`,
     ),
   );
-  const { checks, faults } = acceptance(brief, byId, runs, given.found);
+  const { checks, faults } = acceptance(brief, runs, given.found);
   const probed = given.probes === false ? { faults: [], notes: [] } : await probeReading(given, runs);
   // Acceptance Rule 6: inspect specialist accept deliverables for mechanical anomalies.
   const deliverableNotes = runs

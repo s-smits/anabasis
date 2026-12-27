@@ -10,6 +10,7 @@ import { gitText } from "#src/meta/git.ts";
 import { parseJsonAs } from "#src/meta/json-runtime.ts";
 import {
   asNumber,
+  asRecord,
   asStrings,
   isNumber,
   isString,
@@ -52,6 +53,7 @@ export interface Comparison {
   readonly level: number;
   readonly test?: StepTest;
   readonly screened?: true;
+  readonly dearer?: true;
   readonly reading: string;
   readonly tasks: readonly Task[];
   readonly aa: readonly Task[];
@@ -153,6 +155,8 @@ export const swapped = (task: Task): Task => ({
   ),
 });
 
+export const isDearer = (report: JsonObject): boolean => asRecord(report.scored)?.dearer === true;
+
 function comparisonsIn(name: string, events: readonly LogEvent[]): Comparison[] {
   const finished = new Map(solvesIn(events).map(({ id, end }) => [id, end]));
   const opened = Date.parse(events[0]?.at ?? "");
@@ -183,6 +187,7 @@ function comparisonsIn(name: string, events: readonly LogEvent[]): Comparison[] 
         level: numberOf(level),
         ...keyIfDefined("test", test === "sign" ? ("sign" as const) : undefined),
         ...keyIfDefined("screened", report.data.screened === true ? (true as const) : undefined),
+        ...keyIfDefined("dearer", isDearer(report.data) ? (true as const) : undefined),
         reading: textOf(reading),
         tasks: pairs.map(of),
         aa: pairsReported(events, report, "old").map(of),

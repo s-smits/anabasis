@@ -80,7 +80,6 @@ import {
   flagOf,
   hostOf,
   installAt,
-  isCampaign,
   keeperLogPath,
   keepers,
   KEEPING,
@@ -523,7 +522,7 @@ async function launchRunKeeper(
 ): Promise<void> {
   const started = await start(run, flags, { login, at, guard: null });
   if (started === "writing") throw new Error(`${run.name} is already being written in ${run.tree}`);
-  if (started === "running" && keepsItself(runtimeProcess.env, login))
+  if (started === "running" && keepsItself(runtimeProcess.env, login, flags))
     leaveKeeper(run, undefined, WAIT_HOURS);
 }
 
@@ -545,7 +544,7 @@ export async function launch(args: readonly string[]): Promise<void> {
   const [name, ...flags] = positionals;
   if (name === undefined || flags.some((flag) => flag === "--name" || flag.startsWith("--name=")))
     throw new Misused();
-  const held = everyRun().find((run) => run.name.toLowerCase() === name.toLowerCase() && isCampaign(run));
+  const held = everyRun().find((run) => run.name.toLowerCase() === name.toLowerCase());
   if (held !== undefined)
     throw new Error(`${name} names a campaign in ${dirname(held.path)}: go on with it by runs continue`);
   const run = campaignOf(runtimeProcess.cwd(), name);

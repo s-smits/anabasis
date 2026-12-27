@@ -28,13 +28,13 @@ import {
 import { lastReports } from "#src/kernel/reports.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { traced } from "#src/kernel/trace.ts";
-import { HOUR_MS, MINUTE_MS, plural } from "#src/meta/text.ts";
+import { HOUR_MS, MINUTE_MS, plural, tallyText } from "#src/meta/text.ts";
 import { gitText } from "#src/meta/git.ts";
 import { isString, numberOf } from "#src/meta/json-shape.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
 import { errorMessage, parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { askedIn, lastLaunch, lifeOf, ranWith, runReason, runState, sources } from "./receipt.ts";
-import { isCampaign, processes } from "./registry.ts";
+import { processes } from "./registry.ts";
 import { readableAcross, readAcross } from "./snapshots.ts";
 import { dollars } from "./summary.ts";
 import { Misused } from "./host-config.ts";
@@ -91,7 +91,7 @@ function stepLine(step: CampaignStep, now: number, called: Called): string {
   const outcome =
     step.reading === null
       ? `no report yet (${step.cut ? "interrupted" : "in progress"}): ${plural(step.solved, "solve")} finished, ${String(step.begun - step.solved)} ${step.cut ? "cut" : "open"}`
-      : `${tally === null ? "no tasks scored" : `${String(tally.wins)} won, ${String(tally.losses)} lost, ${String(tally.ties)} tied for ${called(step.fresh)}`} (outcome: ${step.reading})`;
+      : `${tally === null ? "no tasks scored" : `${String(tally.wins)} won, ${String(tally.losses)} lost, ${String(tally.ties)} tied for ${called(step.fresh)}`} (outcome: ${step.reading}${step.dearer ? ", blocked by its cost" : ""})`;
   const ruled = (["solver-fail", "check-defect", "unclear"] as const).flatMap((r) =>
     rulings[r] > 0 ? [`${plural(rulings[r], "rejection")} ruled ${r}`] : [],
   );
@@ -102,6 +102,8 @@ function stepLine(step: CampaignStep, now: number, called: Called): string {
       grain !== null &&
         grain.largest >= 2 &&
         `${String(grain.largest)} of ${plural(grain.of, "tallied frontier task")} in one family`,
+      step.practised !== null &&
+        `practised kinds ${tallyText(step.practised.returning)}, new kinds ${tallyText(step.practised.fresh)}`,
       valid !== null &&
         `valid answers per task (${valid.old.map((_, i) => String(i)).join("/")}): reference ${valid.old.join("/")}, candidate ${valid.fresh.join("/")}`,
       step.points !== null &&
@@ -293,9 +295,7 @@ function replayed(path: string): string {
 export async function replay(args: readonly string[]): Promise<void> {
   const { asked: filter, names } = askedIn(args);
   const asks = filter.holds.length + filter.has.length > 0;
-  const logs = (await readableAcross(names)).filter(
-    (run) => isCampaign(run) && (!asks || ranWith(run.path, run.tree, filter)),
-  );
+  const logs = (await readableAcross(names)).filter((run) => !asks || ranWith(run.path, run.tree, filter));
   let refused = 0;
   for (const run of logs) {
     try {
@@ -322,9 +322,7 @@ export async function source(args: readonly string[]): Promise<void> {
     return;
   }
   if (!asks) throw new Misused();
-  for (const run of (await readableAcross()).filter(
-    (one) => isCampaign(one) && ranWith(one.path, one.tree, query),
-  )) {
+  for (const run of (await readableAcross()).filter((one) => ranWith(one.path, one.tree, query))) {
     console.log(run.name);
   }
 }

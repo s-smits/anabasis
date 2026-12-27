@@ -27,9 +27,9 @@ Write down the intended effect, the strongest objection and the side effects you
 
 Run these on macOS and Linux (`ANA_CHECK_HOST=<linux-runner> ANA_RUNNER_SPARE_HELD=1 bun run test -- <files>`) after touching `src/kernel/{check-child,verify,extract}.ts`, `src/tools/answer.ts`, `src/audit/` or `src/examiner/`.
 
-- **Checks in Python** (`test/plain-workspace-and-hooks.test.ts`, `test/verify.test.ts`): stray `print` output and a patched `json.dumps` cannot forge a verdict. NumPy and Pandas values serialise. A killed, slow or missing external tool gives a non-result, never a failed answer.
-- **Workspaces and hooks** (`test/plain-workspace-and-hooks.test.ts`, `test/review.test.ts`): submitting files needs no `answer.json`. Deleted files, links and size limits are tracked. A `before_submit` hook that cannot run is ignored during a solve and reported by `check_harness`. A harness with a withdrawn hook is refused. Audits running at once do not share folders.
-- **Judge and scoring** (`test/judge.test.ts`, `test/judge-rubric.test.ts`, `test/round.test.ts`, `promotion-tuner/scripts/simulate-scoring.ts`): swapping the order cancels a preference for one position. No preference on the first call ends the pair. Mixed exams call the Judge only when the code scores tie. False steps stay at or below the level.
+- **Checks in Python** (`test/plain-workspace.test.ts`, `test/verify.test.ts`): stray `print` output and a patched `json.dumps` cannot forge a verdict. NumPy and Pandas values serialise. A killed, slow or missing external tool gives a non-result, never a failed answer.
+- **Workspaces** (`test/plain-workspace.test.ts`, `test/review.test.ts`): submitting files needs no `answer.json`. Deleted files, links and size limits are tracked. A harness with a hook is refused, because no solve runs hooks any more. Audits running at once do not share folders.
+- **Judge and scoring** (`test/judge.test.ts`, `test/judge-rubric.test.ts`, `test/round.test.ts`, `promotion-tuner/scripts/simulate-scoring.ts`): each valid answer is marked alone against every point, equal answers get equal marks, and a solve without marks leaves its task open. A lead that costs finished work is vetoed. False steps stay at or below the level. Older logs with votes still replay.
 
 ## 3. Finish
 

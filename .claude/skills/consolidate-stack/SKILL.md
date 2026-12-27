@@ -45,7 +45,7 @@ Target 5–10 groups (`I0`/`I1` -> `I2` -> `I3`), enforcing four hard ordering e
 
 ## 5. Review, assemble & republish
 
-1. Run read-only per-group reviews on the operator's named backend (2 for `I0`–`I2`, 1 for `I3`), verifying every finding at source.
+1. Run one read-only review per rewritten compartment (Mode B) on the operator's reviewer and verify every finding at source. A pure fold (Mode A) with an empty diff against its published top needs none.
 2. Rebase/autosquash (`git branch consolidate/pre HEAD`; confirm `git diff consolidate/pre HEAD` empty) and run `git rebase --exec 'bun run typecheck && bun tools/loc/source-policy.ts' origin/main`.
 3. Pick the central survivor per group (prefer group-top PR in Mode A so `push.length === 0`), update title/labels/absorbed links/`"Not done"`, and replay higher sibling branches.
 4. Dry-run then publish atomically:

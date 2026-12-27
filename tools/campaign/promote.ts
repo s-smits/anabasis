@@ -29,7 +29,7 @@ export async function runPromote(
   const names = namesOf(events);
   const said = (digest: string) =>
     digest === least.digest ? "the starter" : `${names.get(digest) ?? "harness"} ${digest}`;
-  if (kept.digest === (promoted(events) ?? least.digest)) {
+  if (kept.digest === now && now === (promoted(events) ?? least.digest)) {
     console.log(`${said(kept.digest)} stands already: no other harness is promoted over it`);
     return 0;
   }
@@ -60,10 +60,11 @@ export async function runPromote(
     );
     return 1;
   }
+  const from = kept.digest === now ? (rests.at(-1)?.against ?? least.digest) : now;
   append(log, "harness.promoted", {
     harness: kept.digest,
-    from: kept.digest === now ? (rests.at(-1)?.against ?? least.digest) : now,
-    rests,
+    from,
+    rests: rests.filter(({ against }) => against === from),
     ...keyIfDefined("despite", why === null ? undefined : despite),
   });
   console.log(

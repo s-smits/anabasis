@@ -43,7 +43,6 @@ export interface FileManifest {
 
 const SHOWN_BYTES = 4096;
 export const ANSWER_FORMAT_FILE = "public/answer-format.json";
-export const BEFORE_SUBMIT_NUDGE_PREFIX = "Submit paused by harness before_submit hook";
 const NAME_BYTES = 255;
 
 export const ANSWER_FILE = "answer.json";

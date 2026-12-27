@@ -16,11 +16,11 @@ Anabasis runs four agent seats across multiple backends (Claude Code OAuth, Clau
    - `codexLogin` reads Codex CLI's `auth.json` afresh per request and never refreshes tokens, because Codex rotates refresh tokens on use and refreshing would sign out the interactive CLI session.
    - `openrouter()` pins `deepseek/deepseek-v4.1-flash-1017` exclusively to DeepInfra FP8 with fallbacks disabled so paired comparisons are not confounded by cross-provider quantisation variance.
 
-2. **Clean Claude Code shutdown and hung-query detection (`src/agent/backends/claude.ts`, `close`, `heard`, `QUIET_MS`)**
+2. **Clean Claude Code shutdown and hung-query detection (`src/agent/backends/claude.ts`, `close`; `src/agent/backends/common.ts`, `QUIET_MS`)**
    - `close` sends an SDK `interrupt()` before aborting. Aborting directly leaves Claude Code up to two seconds on a parked tool call (`submit` or `finish`), during which it can issue an unbilled follow-up model request.
    - `QUIET_MS` (30 minutes) terminates queries that stop emitting messages on idle pipes so a stalled backend does not hang until a 24-hour Builder deadline.
    - `claudeSpendNow` validates that every returned usage count is finite before updating spend so an upstream schema change never injects `NaN` into campaign billing.
-   - `FINAL_STOPS` maps only terminal completion reasons (`end_turn`, `max_tokens`, `model_context_window_exceeded`, `tool_use` with pi calls); `refusal`, unfinished server pauses, and unknown stop reasons fail the turn as provider non-results.
+   - `FINAL_STOPS` maps only terminal completion reasons (`end_turn`, `stop_sequence`, `max_tokens`, `model_context_window_exceeded`); `refusal`, unfinished server pauses, and unknown stop reasons fail the turn as provider non-results.
 
 3. **Context compaction window and cost accounting (`src/agent/backends/models.ts`, `src/agent/session.ts`)**
    - `compactionPolicy` expands `reserveTokens` on large-window models so `pi-durable` compacts at the 300K campaign window; because `pi-durable` also uses `reserveTokens` as the summary output cap, the solve condition records it explicitly.

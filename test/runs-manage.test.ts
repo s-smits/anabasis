@@ -271,8 +271,9 @@ describe("going on with a run that may already be written or kept", () => {
     readonly writer?: boolean;
     readonly kept?: boolean;
     readonly lives?: boolean;
+    readonly moves?: boolean;
   }
-  async function goOn({ login = true, writer = false, kept = false, lives = true }: Given) {
+  async function goOn({ login = true, writer = false, kept = false, lives = true, moves = false }: Given) {
     const made = fakeHosts();
     fixtures.push(made.root);
     const folder = join(made.main, ".ana", "d2", "held");
@@ -284,7 +285,15 @@ describe("going on with a run that may already be written or kept", () => {
       ...(writer ? [`99998 ${capturedExecPath} tools/campaign/harness-builder.ts --name held`] : []),
       ...(kept ? [`99999 ${capturedExecPath} tools/runs/cli.ts keep held --here`] : []),
     ];
-    const words = ["held", ...(login ? ["--login", "2"] : []), "--yes", "--", "--target", "8"];
+    const words = [
+      "held",
+      ...(login ? ["--login", "2"] : []),
+      "--yes",
+      "--",
+      "--target",
+      "8",
+      ...(moves ? ["--moves", "2"] : []),
+    ];
     const result = await made.runAsync(
       [
         "const sleep = Bun.sleep; Bun.sleep = (ms) => sleep(Math.min(Number(ms), 500));",
@@ -303,13 +312,14 @@ describe("going on with a run that may already be written or kept", () => {
     return { code: result.code, starts: startsOf(made.recorded()), keepers: reapKeepers(result.out) };
   }
 
-  it("starts no second writer, and leaves one keeper only on a live run that names a login with another to move to", async () => {
+  it("starts no second writer, and leaves one keeper only on a live run without a last move that names a login with another to move to", async () => {
     const cases: [Given, { code: number; starts: number; keepers: number }][] = [
       [{ writer: true }, { code: 1, starts: 0, keepers: 0 }],
       [{}, { code: 0, starts: 1, keepers: 1 }],
       [{ kept: true }, { code: 0, starts: 1, keepers: 0 }],
       [{ lives: false }, { code: 1, starts: 1, keepers: 0 }],
       [{ login: false }, { code: 0, starts: 1, keepers: 0 }],
+      [{ moves: true }, { code: 0, starts: 1, keepers: 0 }],
     ];
     const results = await Promise.all(cases.map(([given]) => goOn(given)));
     expect(results).toEqual(cases.map(([, outcome]) => outcome));

@@ -338,7 +338,7 @@ describe("the Judge", () => {
       expect(shown).not.toContain(part);
     for (const part of [
       "- 00_executive_summary.md — case/",
-      "--- model.xlsx (sheet summary) ---",
+      "--- model.xlsx (cell values, formulas are in the file) ---",
       "## RawData",
       "## Summary",
       "DECISION_METRIC_42",
@@ -384,7 +384,7 @@ describe("the Judge", () => {
       const answer = fencedIn(shown);
       const named = answer.match(/- out\/\d+\.txt — case/gu)?.length ?? 0;
       expect(named + Number(rest)).toBe(listed.length + 1);
-      expect(answer).not.toContain("sheet summary");
+      expect(answer).not.toContain("cell values");
       expect(bytesOf(answer)).toBeWithin(15_900, 16_001);
       expect(answer).toContain("(truncated; full copy in case/answer/answer.json)");
       expect(data?.extracts).toEqual({

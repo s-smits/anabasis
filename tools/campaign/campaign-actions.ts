@@ -46,7 +46,6 @@ import { deliverablesSummary, ended as endedSolves, practiceRan, solvesIn } from
 import { taskSets } from "#src/kernel/task.ts";
 import { comparisonToolErrors, isHighToolErrorRate } from "#src/kernel/trace.ts";
 import { asString, isString, keyIfDefined } from "#src/meta/json-shape.ts";
-import { join } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/process.ts";
 import { plural } from "#src/meta/text.ts";
 import { waitOut } from "#src/solver/run.ts";
@@ -413,7 +412,6 @@ async function review(c: CampaignContext, b: Bench, place: "before" | "after", c
       contract,
       reviewer,
       sharedDir: b.sharedDir,
-      tests: join(b.home, "tests"),
       trace: (solves) => traceTool(b, solves),
       signal: b.kill,
     }),
@@ -656,7 +654,7 @@ export function formatCampaignStatus(
     examinedLine(ev, writing, now),
     last &&
       `Comparison ${last.id} ${last.reported === null ? "has run" : "took"} ${elapsed(last)} and billed ${billedParts(ev, last.id).comparison.toFixed(2)} dollars.`,
-    `Moves without a gain since the last step: ${String(stopRule(ev).sinceStep)} of the patience's ${String(maxStalledRoundsOf(ev))}. A move here is a candidate harness compared with room left to gain, counted once however often it is compared.`,
+    `Moves without a gain since the last step: ${String(stopRule(ev).sinceStep)} of the patience's ${String(maxStalledRoundsOf(ev))}. A move here is a candidate harness compared with room left to gain.`,
     count > 0 &&
       `Sessions the provider failed in a row: ${String(count)} of the ${String(CRASHES_IN_A_ROW)} that end the campaign.`,
   ]

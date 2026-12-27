@@ -42,7 +42,7 @@ import {
   readCompact,
   TRACE_KINDS,
 } from "#src/kernel/log.ts";
-import { type Cap, chained, MAX_STALLED_ROUNDS } from "#src/kernel/reports.ts";
+import { type Cap, chained, MAX_STALLED_ROUNDS, opponentOf } from "#src/kernel/reports.ts";
 import { SIZE } from "#src/kernel/compare.ts";
 import { heldAtGate } from "#src/kernel/task.ts";
 import { mkdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
@@ -334,6 +334,8 @@ export async function promoteMade(
 ): Promise<void> {
   moved(log, owed, { harness: owed.harness });
   await runPromote(log, owed.harness, "record");
+  if (opponentOf(readCompact(log, TRACE_KINDS)) !== owed.harness)
+    throw new Error(`harness ${short(owed.harness)} won its comparison and did not become the reference`);
 }
 
 export const flagsOf = (args: readonly string[]) =>
@@ -536,7 +538,8 @@ type CompareMove = Extract<ScheduledAction, { move: "compare" }>;
 
 export const readAgainst = (events: readonly LogEvent[], fresh: string, reference: string): boolean =>
   comparisonsOf(events).some(
-    (each) => each.fresh === fresh && each.old === reference && each.report?.scored !== null,
+    ({ fresh: compared, old, report }) =>
+      compared === fresh && old === reference && report !== null && report.scored !== null,
   );
 
 export function notComparable(
@@ -547,7 +550,7 @@ export function notComparable(
   if (working === reference)
     return "harness/ is the reference harness: there is nothing to compare until it changes.";
   if (working === starterIn(events))
-    return "The Starter Pack is the original baseline. Change harness/ before comparing.";
+    return "harness/ is still the harness you started with. Change it before comparing.";
   return readAgainst(events, working, reference)
     ? `harness/ is harness ${short(working)}, which a comparison has read against the reference, and nothing in it has changed since: there is nothing new to compare. Between equal harnesses one comparison reads a step as often as its level, and a harness changed in little draws that chance again.`
     : null;

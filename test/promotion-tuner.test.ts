@@ -526,6 +526,24 @@ it("enforces the sign-test material regression veto on judged comparisons and A/
   expect([vetoTotals.added, vetoTotals.toStep, vetoTotals.fromStep, vetoTotals.aaSteps]).toEqual([
     0, 0, 0, 0,
   ]);
+  const lead = judgedPairs.slice(0, 16);
+  for (const dearer of [true, false]) {
+    const totals = emptyTotals();
+    const events = vetoEvents.map((event) =>
+      event.kind === "comparison.reported"
+        ? {
+            ...event,
+            data: { ...event.data, scored: { ...scored(lead, "sign"), ...(dearer && { dearer }) } },
+          }
+        : event,
+    );
+    campaignLines(
+      { ...tree, read: () => events, pairsReported: () => [...lead], pairsOf: () => [...lead] },
+      { name: "priced-run", path: "unused" },
+      totals,
+    );
+    expect(totals.toStep).toBe(dearer ? 0 : 1);
+  }
   const panelTasks: Task[] = judgedPairs.map((pair) => ({
     task: pair.task,
     family: "fam",

@@ -128,11 +128,11 @@ function rowOf(session: string, data: JsonObject, level: number | null, start?: 
     margin:
       scores.length === 0
         ? null
-        : scoredVetoed
-          ? { vetoed: true as const }
-          : isStepResult(scores, at, method)
-            ? { spare: spareOf(scores, at, method) }
-            : { short: shortOf(scores, at, method) },
+        : !isStepResult(scores, at, method)
+          ? { short: shortOf(scores, at, method) }
+          : scoredVetoed
+            ? { vetoed: scored?.dearer === true ? "its cost" : "material regression" }
+            : { spare: spareOf(scores, at, method) },
     need:
       scores.length === 0
         ? null
@@ -216,7 +216,7 @@ function rowLines(row: Row, called: Called): string[] {
     margin === null
       ? ""
       : "vetoed" in margin
-        ? "no step (vetoed by material regression)"
+        ? `no step (vetoed by ${margin.vetoed})`
         : "spare" in margin
           ? `a step with ${String(margin.spare)} of its largest wins to spare`
           : margin.short === null

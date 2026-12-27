@@ -78,9 +78,11 @@ describe("notComparable, readAgainst, and formatCampaignStatus", () => {
         : event,
     );
     expect(notComparable(base, STARTER, STARTER)).toContain("is the reference harness");
-    expect(notComparable(read, STARTER, H1)).toContain("original baseline");
+    expect(notComparable(read, STARTER, H1)).toContain("still the harness you started with");
     expect([H1, H2].map((harness) => readAgainst(read, harness, STARTER))).toEqual([true, false]);
     expect(notComparable(read, H1, STARTER)).toContain("read against the reference");
+    const unfinished = read.filter(({ kind }) => kind !== "comparison.reported");
+    expect(readAgainst(unfinished, H1, STARTER)).toBe(false);
     for (const [events, harness] of [
       [base, H1],
       [read, H2],

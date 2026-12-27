@@ -1,6 +1,6 @@
 import { testsBySession } from "#src/campaign/climb.ts";
 import { isAblationPaused, PAUSE, pausePointReached, reachedPausesSince } from "#src/campaign/opening.ts";
-import { hasSubmitHook, installedDocs, installedPrograms } from "#src/harness/programs.ts";
+import { installedDocs, installedPrograms } from "#src/harness/programs.ts";
 import {
   type EventKind,
   eventsOf,
@@ -44,7 +44,6 @@ import {
   everyRun,
   fileStat,
   HERE,
-  isCampaign,
   logEvents,
   openComparisons,
   processes,
@@ -94,7 +93,6 @@ interface Memory {
   readonly freeGiB: number | null;
   readonly logs: Record<string, Seen>;
   readonly acks?: Readonly<Record<string, string>>;
-  readonly down?: readonly string[];
 }
 
 const RECENT_MS = DAY_MS;
@@ -117,7 +115,11 @@ function standing(run: Run, log: readonly LogEvent[]) {
   const start = eventsOf(log, START_KINDS).at(-1)?.index ?? 0;
   const workStart = Math.max(start, eventsOf(log, "solve.started").at(-1)?.index ?? 0);
   const led = eventsOf(log, "campaign.opened").length > 0;
-  const end: EventKind = led ? ENDED : log[start]?.kind === "exam.started" ? "exam.finished" : run.end;
+  const end: EventKind = led
+    ? ENDED
+    : log[start]?.kind === "exam.started"
+      ? "exam.finished"
+      : "comparison.reported";
   const active = (list: readonly Solve[]) =>
     list.filter(({ finished, started }) => finished === null && started >= begun).length;
   const [running, runningCal] = [active(solves), active(calSolves)];
@@ -326,9 +328,9 @@ function harnessFootprintLines(runPath: string, log: readonly LogEvent[], from: 
     const tree = join(statesDir, digest, TOOL_TREE_DIR);
     if (!existsSync(tree)) return [];
     try {
-      const [programs, hook, docs] = [installedPrograms(tree), hasSubmitHook(tree), installedDocs(tree)];
+      const [programs, docs] = [installedPrograms(tree), installedDocs(tree)];
       return [
-        `◆ harness ${digest.slice(0, 8)} footprint: ${plural(programs.length, "program")}${hook ? ", before_submit" : ""}${docs.length > 0 ? `, ${plural(docs.length, "doc")}` : ""}`,
+        `◆ harness ${digest.slice(0, 8)} footprint: ${plural(programs.length, "program")}${docs.length > 0 ? `, ${plural(docs.length, "doc")}` : ""}`,
       ];
     } catch {
       return [];
@@ -435,7 +437,7 @@ export function pulse(
         ]
       : []),
   ];
-  const read = isCampaign(run) && run.seed !== true;
+  const read = run.seed !== true;
   const due = read ? dueNotice(open || life.kept, log, before, now) : null;
   if (due?.line != null) lines.push(due.line);
   const waits = read && open && before?.heldOff !== true && eventsOf(log, BEGAN).length === 0;
@@ -507,10 +509,9 @@ function settle(state: string, ack: string): void {
 async function pollPeerHosts(
   away: readonly { name: string; ask: ReturnType<typeof asked> }[],
   started: number,
-  { acks = {}, down = [] }: Pick<Memory, "acks" | "down">,
-): Promise<{ acks: Record<string, string>; down: string[]; unanswered: boolean }> {
+  acks: Memory["acks"] = {},
+): Promise<{ acks: Record<string, string>; unanswered: boolean }> {
   const tokens = new Map(Object.entries(acks));
-  const silent: string[] = [];
   let unanswered = false;
   for (const { name, ask } of away) {
     const [answer] = (await withinDeadline(ask, PEERS_MS - (performance.now() - started))) ?? [];
@@ -518,19 +519,15 @@ async function pollPeerHosts(
     const lines = answer?.lines ?? null;
     if (lines === null) {
       unanswered = answer === undefined || unanswered;
-      silent.push(name);
-      if (!down.includes(name))
-        console.log(`⚠ ${name} is offline: no answer in ${elapsed} s, said again once it answers`);
       continue;
     }
-    if (down.includes(name)) console.log(`⚠ ${name} is online again`);
     const token = ACK_LINE.exec(lines.at(-1) ?? "")?.[1];
     const said = token === undefined ? lines : lines.slice(0, -1);
     if (token === undefined) tokens.delete(name);
     else tokens.set(name, token);
     if (said.some((l) => l.trim() !== "")) console.log(`── ${name} (${elapsed} s)\n${said.join("\n")}`);
   }
-  return { acks: Object.fromEntries(tokens), down: silent, unanswered };
+  return { acks: Object.fromEntries(tokens), unanswered };
 }
 
 export async function watch(args: readonly string[]): Promise<void> {
@@ -585,7 +582,7 @@ export async function watch(args: readonly string[]): Promise<void> {
       }
       remember(state, capturedJsonStringify(here.memory));
     }
-    const { unanswered, ...peers } = await pollPeerHosts(away, started, memory);
+    const { unanswered, ...peers } = await pollPeerHosts(away, started, memory.acks);
     if (away.length > 0) remember(state, capturedJsonStringify({ ...here.memory, ...peers }));
     if (every === null && unanswered) runtimeProcess.exit(0);
     if (every === null) break;
@@ -601,7 +598,7 @@ export async function closedOnStatus(live: readonly { readonly name: string }[])
   const closed = await Promise.all(
     everyRun()
       .map((run) => ({ run, age: now - (fileStat(run.path)?.mtimeMs ?? 0) }))
-      .filter(({ run, age }) => isCampaign(run) && !names.has(run.name) && onStatus(run, "closed", age))
+      .filter(({ run, age }) => !names.has(run.name) && onStatus(run, "closed", age))
       .toSorted((a, b) => a.age - b.age)
       .map(async ({ run, age }) => {
         const log = logEvents(run.path);

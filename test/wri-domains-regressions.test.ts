@@ -9,7 +9,6 @@ import { type JsonObject, type JsonValue, keyIfDefined } from "../src/meta/json-
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
-import { BEFORE_SUBMIT_NUDGE_PREFIX } from "../src/kernel/answer-files.ts";
 import { placeHarness, sourceNamed } from "../studies/shared/bundle.ts";
 import { JOBBENCH_CANONICAL_MAX } from "../tools/runs/bench-store.ts";
 import { benchesOf } from "../tools/runs/host-config.ts";
@@ -1072,14 +1071,7 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
   it("reads tool use, served tasks, pauses and own scripts per harness, held-out work apart from practice", () => {
     const statesDir = tempDir("wri-toolset-");
     const tree = join(statesDir, PROMO_1, ".toolchain");
-    for (const name of [
-      "bin/active",
-      "bin/broken",
-      "bin/flaky",
-      "bin/probe",
-      "bin/dead",
-      "hooks/before_submit",
-    ]) {
+    for (const name of ["bin/active", "bin/broken", "bin/flaky", "bin/probe", "bin/dead"]) {
       const file = join(tree, name);
       mkdirSync(join(file, ".."), { recursive: true });
       writeFileSync(file, "#!/bin/sh\nexit 0\n");
@@ -1107,7 +1099,6 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
         : [logged(AT, "solve.finished", { solve: id, ending: { outcome: "pass" }, ...end })]),
     ];
     const held = (task: string) => ({ task, comparison: "g-1" });
-    const figures = { before_submit: { ran: 2, spoke: 1, failed: 0, seconds: 1.5 } };
     const events: LogEvent[] = [
       logged(AT, "condition.recorded", { id: condition, condition: requireJsonValue(cond) }),
       logged(AT, "comparison.started", { session: "g-1", old: STARTER, fresh: PROMO_1, tasks: ["t-1"] }),
@@ -1116,18 +1107,18 @@ describe("deterministic regression evals analyzer and lane-guard", () => {
         bash("flaky a && false", "Command exited with code 1"),
         bash("flaky b"),
         bash("broken run", "Command exited with code 2", true),
-        submit(`${BEFORE_SUBMIT_NUDGE_PREFIX}:\nmissing column`),
+        submit("Submit paused by harness before_submit hook:\nmissing column"),
       ]),
       ...solve("s-2", held("t-2"), [bash("python3 own/util.py")]),
       ...solve("s-3", held("t-3"), [bash("dead run")], null),
-      ...solve("p-1", { task: "t-1" }, [{ ...bash(""), tool: "active" }], { hooks: figures }),
+      ...solve("p-1", { task: "t-1" }, [{ ...bash(""), tool: "active" }]),
       ...solve("p-2", { task: "t-4" }, [submit("Submitted.")], null),
     ];
     const rows = callRows(events, statesDir);
     const digest = PROMO_1.slice(0, 8);
     expect(rows.slice(rows.findIndex((row) => row.startsWith("toolset:")) + 1)).toEqual([
       `  ${digest} (held-out, 2 of 3 solves measured): programs run: active 1/2, broken 1/2 (1 failed call), flaky 1/2 (1 multi-cmd failed call). Help-only: probe 1/2. No direct call observed: dead 0/2. tasks: 1/2 without an ok program (t-2), 0/2 with one that served under half of them, 1.0 programs per task. Submits paused: 1/2. Solves with a script of their own: 1/2.`,
-      `  ${digest} (practice, 1 of 2 solves measured): programs run: active 1/1. No direct call observed: broken 0/1, dead 0/1, flaky 0/1, probe 0/1. tasks: 0/1 without an ok program, 0/1 with one that served under half of them, 1.0 programs per task. Hooks: before_submit ran 2 times, spoke 1, failed 0, 1.5 s in all. Solves with a script of their own: 0/1.`,
+      `  ${digest} (practice, 1 of 2 solves measured): programs run: active 1/1. No direct call observed: broken 0/1, dead 0/1, flaky 0/1, probe 0/1. tasks: 0/1 without an ok program, 0/1 with one that served under half of them, 1.0 programs per task. Submits paused: 0/1. Solves with a script of their own: 0/1.`,
     ]);
     const unread = callRows([...events.slice(0, 2), ...solve("s-3", held("t-3"), [], null)], statesDir);
     expect(unread.at(-1)).toBe(`  ${digest} (held-out, 0 of 1 solve measured): none to read`);

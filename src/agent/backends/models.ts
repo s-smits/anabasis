@@ -112,7 +112,6 @@ export function backends(options: BackendOptions): MutableModels {
         codexModels,
         (hooks) => codex.stream<Api>(model, context, { ...timed(request), ...hooks }),
         request,
-        asString(asRecord(request)?.serviceTier) ?? undefined,
       ),
     streamSimple: (model, context, request) =>
       codexStream(
@@ -120,7 +119,6 @@ export function backends(options: BackendOptions): MutableModels {
         codexModels,
         (hooks) => codex.streamSimple(model, context, { ...timed(request), ...hooks }),
         request,
-        undefined,
       ),
   });
   models.setProvider(googleProvider());
@@ -229,19 +227,6 @@ function codexServiceTierMultiplier(modelId: string, tier: string | undefined): 
   }
 }
 
-function resolveCodexTier(
-  responseTier: string | undefined,
-  requestTier: string | undefined,
-): string | undefined {
-  if (
-    responseTier === "default" &&
-    (requestTier === "flex" || requestTier === "priority" || requestTier === "fast")
-  ) {
-    return requestTier;
-  }
-  return responseTier ?? requestTier;
-}
-
 function resolveCodexServed(
   catalog: readonly Model<Api>[],
   requested: Model<Api>,
@@ -260,7 +245,6 @@ function billCodexMessage(
   requested: Model<Api>,
   catalog: readonly Model<Api>[],
   wire: { readonly cacheWrite: number | undefined; readonly serviceTier: string | undefined },
-  requestTier: string | undefined,
 ): void {
   const served = resolveCodexServed(catalog, requested, message.responseModel);
   const servedId = priceKey(served);
@@ -283,7 +267,7 @@ function billCodexMessage(
     return;
   }
   calculateCost(served, usage);
-  const multiplier = codexServiceTierMultiplier(served.id, resolveCodexTier(wire.serviceTier, requestTier));
+  const multiplier = codexServiceTierMultiplier(served.id, wire.serviceTier);
   usage.cost = scaleCost(usage.cost, multiplier);
   markServedCost(servedId, usage);
 }
@@ -295,9 +279,9 @@ function codexStream(
     hooks: Pick<StreamOptions, "onProviderStreamEvent" | "onResponse" | "signal">,
   ) => AssistantMessageEventStream,
   request: StreamOptions | undefined,
-  requestTier: string | undefined,
 ): AssistantMessageEventStream {
   const timeoutMs = request?.timeoutMs ?? CODEX_STREAM_TIMEOUT_MS;
+  const totalMs = timeoutMs * 2;
   return lazyStream(
     model,
     async () => {
@@ -338,17 +322,26 @@ function codexStream(
       return {
         async *[Symbol.asyncIterator]() {
           const iterator = stream[Symbol.asyncIterator]();
-          const idleError = new Error(`Codex stream idle timeout after ${String(timeoutMs)}ms`);
-          const advance = () =>
-            raceTimed(iterator.next(), {
-              ms: timeoutMs,
+          const deadlineAt = performance.now() + totalMs;
+          const advance = () => {
+            const leftMs = deadlineAt - performance.now();
+            const expire = () => {
+              const reason = new Error(
+                leftMs <= timeoutMs
+                  ? `Codex stream total timeout after ${String(totalMs)}ms`
+                  : `Codex stream idle timeout after ${String(timeoutMs)}ms`,
+              );
+              idle.abort(reason);
+              return reason;
+            };
+            if (leftMs <= 0) return Promise.reject(expire());
+            return raceTimed(iterator.next(), {
+              ms: Math.min(timeoutMs, leftMs),
               signal: null,
               onAbort: "",
-              onTimeout: () => {
-                idle.abort(idleError);
-                return idleError;
-              },
+              onTimeout: expire,
             });
+          };
           try {
             for (let next = await advance(); next.done !== true; next = await advance()) {
               const event = next.value;
@@ -356,13 +349,7 @@ function codexStream(
                 event.type === "done" ? event.message : event.type === "error" ? event.error : undefined;
               if (message !== undefined) {
                 if (responseModel !== undefined) message.responseModel = responseModel;
-                billCodexMessage(
-                  message,
-                  model,
-                  catalog,
-                  { cacheWrite: wireCacheWrite, serviceTier },
-                  requestTier,
-                );
+                billCodexMessage(message, model, catalog, { cacheWrite: wireCacheWrite, serviceTier });
               }
               if (event.type !== "error" || request?.signal?.aborted === true) {
                 yield event;
@@ -370,7 +357,9 @@ function codexStream(
               }
               const errorMessage = codexError(
                 event.error.errorMessage ?? "",
-                idle.signal.aborted ? idleError.message : null,
+                idle.signal.aborted && idle.signal.reason instanceof Error
+                  ? idle.signal.reason.message
+                  : null,
                 resetsAt,
               );
               yield {

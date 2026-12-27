@@ -232,21 +232,43 @@ describe.concurrent("a solve's walled commands", () => {
 
   it("tell uv that no project lies above the home, and keep the rest of that folder closed", async () => {
     const repoRoot = toolchainTemp("ana-command-uv-repo");
+    const tmpCanary = join(tmpdir(), `ana-uv-canary-${crypto.randomUUID()}`);
+    writeFileSync(tmpCanary, "tmp-canary");
     try {
       await inSeat(repoRoot, async (wall) => {
         writeFileSync(join(wall.dirs.root, "host-note"), "host-canary");
         for (const path of [".venv", "pyproject.toml", "uv.toml"].flatMap((name) => [
           `../${name}`,
           `../../${name}`,
+          `../../../${name}`,
         ])) {
           expect((await run(wall, `ls -ld ${path}`)).output, path).toContain("No such file or directory");
         }
-        const closed = await run(wall, "cat ../host-note; echo x > ../uv.toml");
-        expect(closed.exitCode).not.toBe(0);
-        if (runtimeProcess.platform === "darwin") expect(closed.output).not.toContain("host-canary");
+        expect((await run(wall, "cat ../../../pyproject.toml")).output).toContain(
+          "No such file or directory",
+        );
+        const closed = await run(
+          wall,
+          [
+            `cat ../host-note; echo "host:$?"`,
+            `cat ${JSON.stringify(tmpCanary)}; echo "tmp:$?"`,
+            `echo x > ../uv.toml; echo "parent:$?"`,
+            `echo x > ../../../uv.toml; echo "top:$?"`,
+          ].join("; "),
+        );
+        expect(closed.output).not.toContain("tmp-canary");
+        expect(closed.output).not.toContain("tmp:0");
+        if (runtimeProcess.platform === "darwin") {
+          expect(closed.output).not.toContain("host-canary");
+          expect(closed.output).not.toContain("host:0");
+          expect(closed.output).not.toContain("parent:0");
+          expect(closed.output).not.toContain("top:0");
+        }
         expect(existsSync(join(wall.dirs.root, "uv.toml"))).toBe(false);
+        expect(existsSync(join(tmpdir(), "uv.toml"))).toBe(false);
       });
     } finally {
+      rmSync(tmpCanary, { force: true });
       rmSync(repoRoot, { recursive: true, force: true });
     }
   });

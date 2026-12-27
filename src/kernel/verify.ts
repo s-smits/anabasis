@@ -36,7 +36,7 @@ import {
 import { hostScratch, releaseRoot, solveDirsAt } from "../sandbox/policy.ts";
 import { closedHome, toolchainPathDirs } from "../sandbox/toolchain.ts";
 import { codeObjective, type Objective, rubricFaults, type RubricItem } from "./contract.ts";
-import { type AnswerFile, publicInputFiles } from "./answer-files.ts";
+import { type AnswerFile, taskFiles } from "./answer-files.ts";
 
 interface BriefTruthCheck {
   id: string;
@@ -477,7 +477,7 @@ async function runCell(
     const [copy, dir] = [join(dirs.staged, "program"), join(dirs.staged, "task")];
     for (const each of [dirs.home, dirs.temp, dirs.host, dir]) mkdirSync(each, { recursive: true });
     stageTree(copy, sandbox.program);
-    stageTree(join(dir, "workspace"), publicInputFiles(request.publicTask.publicInput));
+    stageTree(join(dir, "workspace"), [...taskFiles(request.publicTask.publicInput)]);
     stageTree(
       join(dir, sandbox.submittedDir),
       (request.files ?? []).map(({ path, base64 }) => [path, Buffer.from(base64, "base64")] as const),

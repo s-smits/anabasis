@@ -52,6 +52,7 @@ export interface CommandSandbox {
   readonly toolBuild?: string | null | undefined;
   readonly limits: ShellLimits;
   readonly clock?: SolveClock | undefined;
+  readonly cpus?: number | undefined;
 }
 
 interface SandboxPolicy {
@@ -183,10 +184,11 @@ export async function inExamSandbox<T>(
     readonly sandbox: ExaminerSandboxPolicy;
     readonly who: string;
     readonly limits: ShellLimits;
+    readonly cpus?: number | undefined;
   },
   run: (runtime: { readonly shell: CommandSandbox; readonly pinned: readonly Engine[] }) => Promise<T>,
 ): Promise<T> {
-  const { dirs, sandbox, who, limits } = given;
+  const { dirs, sandbox, who, limits, cpus } = given;
   const { engines } = sandbox;
   const pinned = engines === undefined ? [] : pinnedEngines(engines);
   const reopened =
@@ -210,7 +212,13 @@ export async function inExamSandbox<T>(
       await Bun.write(runs, `#!/bin/sh\nexec ${shellQuote(path)} "$@"\n`);
       chmodSync(runs, 0o755);
     }
-    const shell: CommandSandbox = { base, dirs, toolTree: pinned.length === 0 ? null : tree, limits };
+    const shell: CommandSandbox = {
+      base,
+      dirs,
+      toolTree: pinned.length === 0 ? null : tree,
+      limits,
+      ...keyIfDefined("cpus", cpus),
+    };
     return await run({ shell, pinned });
   } finally {
     await release();
@@ -340,6 +348,7 @@ export async function runSandboxed(
       ...basePolicy,
       environment: {
         ...basePolicy.environment,
+        ...(sandbox.cpus === undefined ? {} : { ANA_SOLVE_CPUS: String(sandbox.cpus) }),
         ...(options.envScript === false
           ? {}
           : keyIfDefined("BASH_ENV", toolTreeEnv(sandbox.toolTree, dirs.overlay?.lower))),
@@ -375,7 +384,7 @@ export async function runSandboxed(
     running.delete(own);
     const group = existsSync(leader) ? Number.parseInt(readFileSync(leader, "utf8"), 10) : Number.NaN;
     if (![...running].some((other) => dirname(other) === dirs.host))
-      endHolders(dirs.root, { group, spareOwn: true });
+      endHolders([dirs.root, dirs.home], { group, spareOwn: true });
     killProcessGroupId(group, "SIGKILL");
     for (const path of [own, into]) rmSync(path, { recursive: true, force: true });
   }

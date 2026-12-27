@@ -55,7 +55,7 @@ import {
   type Step,
   supplying,
 } from "./helpers/fixture-pack.ts";
-import type { TranscriptContext } from "@earendil-works/pi-ai";
+import { getCurrentSystemPrompt, type TranscriptContext } from "@earendil-works/pi-ai";
 import { containing, present } from "./helpers/matchers.ts";
 import { waitFor } from "./helpers/processes.ts";
 
@@ -433,13 +433,16 @@ describe.concurrent("live Builder and Examiner coordination", () => {
           const answers = ctx.messages.slice(asked).filter(({ role }) => role === "toolResult").length;
           if (answers > 1) {
             const last = capturedJsonStringify(ctx.messages.slice(asked));
-            if (last.includes("Comparison g-1 is over")) throw new Error("the reviewer is gone");
+            if (last.includes("Comparison g-1 is over") && last.includes("shapes the next harness"))
+              throw new Error("the reviewer is gone");
             return null;
           }
           if (answers === 1) {
             warned += 1;
-            const open = capturedJsonStringify(ctx.messages.slice(asked)).includes("Now the exam opens");
-            const to = open ? "examiner" : (["both", "builder", "examiner"][warned % 3] ?? "both");
+            const open = capturedJsonStringify(getCurrentSystemPrompt(ctx.messages)).includes(
+              "Practice Auditor for the exam",
+            );
+            const to = open ? "examiner" : "builder";
             return ["send_message", { to, message: `Warning ${String(warned)}.` }];
           }
           openings.push(capturedJsonStringify(ctx));
@@ -534,22 +537,20 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     ]);
     const told = said(name, "compare").join("\n");
     const heard = { builder: told, examiner: examiner.join("\n") };
-    expect(new Set(sent.map(({ to }) => to))).toEqual(new Set(["both", "builder", "examiner"]));
+    expect(new Set(sent.map(({ to }) => to))).toEqual(new Set(["builder", "examiner"]));
     for (const { to, message } of sent)
       for (const seat of ["builder", "examiner"] as const)
-        expect([message, seat, heard[seat].includes(textOf(message))]).toEqual([
-          message,
-          seat,
-          to === "both" || to === seat,
-        ]);
+        expect([message, seat, heard[seat].includes(textOf(message))]).toEqual([message, seat, to === seat]);
     expect(openings.join("\n")).toContain("compared, result withheld");
     const continued = openings.filter((seen) => seen.includes("Continue the audit session."));
     expect([openings.length, continued.length]).toEqual([5, 2]);
-    for (const seen of continued) {
-      expect(seen).toContain("Warning ");
-      expect(seen).toContain("kept-program");
-      expect(seen).not.toContain("scorer\\nkept");
-    }
+    const [workContinued = "", examContinued = ""] = continued;
+    expect(workContinued).toContain("Warning ");
+    expect(workContinued).toContain("kept-program");
+    expect(workContinued).not.toContain("scorer\\nkept");
+    expect(examContinued).toContain("Warning ");
+    expect(examContinued).toContain("scorer");
+    expect(examContinued).not.toContain("kept-program");
     expect(openings.join("\n")).not.toContain(" won, ");
     const idle = builderScript(winning(), IDLE);
     await harnessBuilder([...flags, "--moves", "2"], {

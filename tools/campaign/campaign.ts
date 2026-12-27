@@ -331,10 +331,8 @@ export async function openCampaign(args: CampaignArgs) {
   const tools = join(bundle, ".toolchain");
   const { verify, pack, packages, brief, tasks, contract, checker } = taskCheckers({
     log,
-    draft,
     bundle,
     checks,
-    events,
     otherTrees: trees,
   });
   const moved = departure(events, checker);
@@ -511,7 +509,7 @@ let awake = false;
 
 export function stayAwake(): void {
   if (awake || runtimeProcess.platform !== "darwin") return;
-  capturedSpawn(["caffeinate", "-s", "-w", String(runtimeProcess.pid)]).unref();
+  capturedSpawn(["caffeinate", "-s", "-w", String(runtimeProcess.pid)], { env: {} }).unref();
   awake = true;
 }
 

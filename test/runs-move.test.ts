@@ -210,6 +210,57 @@ describe.concurrent("recovering interrupted moves", () => {
     expect(made.recorded().filter(({ tool }) => tool === "rsync")).toHaveLength(1);
   });
 
+  it("holds an ablation-paused run on move even without --hold", async () => {
+    const made = seedMove();
+    writeReceipt(join(made.folder, "log.jsonl"), "run-1", {
+      at: new Date().toISOString(),
+      pid: 42,
+      flags: ["--project", "kept-project"],
+      envFile: null,
+      commit: made.commit,
+      dirty: false,
+      load: 0,
+      cores: 2,
+    });
+    const at = new Date().toISOString();
+    writeFileSync(
+      join(made.folder, "log.jsonl"),
+      `${JSON.stringify({ at, kind: "campaign.word", data: { word: "pause", after: "ablation", why: "ablation" } })}\n`,
+    );
+    const moved = await made.move([]);
+    expect(moved.code).toBe(0);
+    expect(moved.out).toContain("held (reached --ablation pause)");
+    expect(existsSync(made.folder)).toBe(false);
+    expect(existsSync(join(made.into, "log.jsonl"))).toBe(true);
+
+    const resumed = seedMove();
+    writeReceipt(join(resumed.folder, "log.jsonl"), "run-2", {
+      at,
+      pid: 42,
+      flags: ["--project", "kept-project"],
+      envFile: null,
+      commit: resumed.commit,
+      dirty: false,
+      load: 0,
+      cores: 2,
+    });
+    writeFileSync(
+      join(resumed.folder, "log.jsonl"),
+      `${[
+        { at, kind: "campaign.word", data: { word: "pause", after: "ablation", why: "ablation" } },
+        { at, kind: "build.turn", data: { session: "b-1", turn: 2 } },
+      ]
+        .map((e) => JSON.stringify(e))
+        .join("\n")}\n`,
+    );
+    const continued = await resumed.move([], { FAKE_RUN_CLI: "0" });
+    expect(continued.code).toBe(0);
+    expect(continued.out).not.toContain("held (reached --ablation pause)");
+    expect(
+      resumed.recorded().some(({ tool, args }) => tool === "host-bun" && args.includes("continue")),
+    ).toBe(true);
+  });
+
   it("refuses a move to where the campaign is, asking no host", async () => {
     const own = hostname().split(".")[0] ?? "";
     for (const flags of [["--to", "here"], ["--to", own], ["--from", own, "--to", "here"], []]) {

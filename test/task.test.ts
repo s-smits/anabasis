@@ -1,10 +1,10 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import type { Contract } from "../src/kernel/contract.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
+import { opened } from "../src/kernel/answer-files.ts";
 import {
   admissionsOf,
   INLINE_INPUT_BYTES,
-  opened,
   packageGate,
   publicInputIdentity,
   releasedVersions,

@@ -108,7 +108,7 @@ type TailEntry = {
 };
 
 const [NL, QUOTE, CHUNK, TAIL] = [0x0a, 0x22, 1_048_576, 65_536];
-const [AT_END, FP_BYTES, MAX_CACHE] = [31, 64, 2];
+const [AT_END, FP_BYTES, MAX_CACHE] = [31, 64, 4];
 const KIND_START = `","kind":"`;
 const KIND_AT = new Map<string, EventKind>(EVENT_KINDS.map((kind) => [`${KIND_START}${kind}`, kind]));
 function kindOf(line: Buffer): EventKind | undefined {

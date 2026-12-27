@@ -1,4 +1,4 @@
-import { removeWhole, type SolveDirs } from "#src/sandbox/policy.ts";
+import { endHolders, removeWhole, type SolveDirs } from "#src/sandbox/policy.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { type AssistantMessage, createModels, type ThinkingLevel } from "@earendil-works/pi-ai";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
@@ -218,7 +218,6 @@ async function rollout(ask: Asked, root: string) {
   const selected = selectedCodingTools(harness.presets);
   const visiblePrograms = capabilities.programs;
   const prompt = promptEnvelope({
-    home: cwd,
     guide: harness.guide,
     capabilities: ask.sandbox ? capabilities : { ...capabilities, editable: false },
     addendum: duty(ask, harness.guide),
@@ -382,6 +381,7 @@ async function rollout(ask: Asked, root: string) {
   } finally {
     deadline.stop();
     await env.cleanup?.(BACKGROUND_CONTEXT).catch(() => undefined);
+    if (ask.sandbox) endHolders([dirs.root, dirs.home]);
   }
   const endingKind: Ending =
     crash !== null

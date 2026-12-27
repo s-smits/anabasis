@@ -13,7 +13,8 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { homedir, tmpdir } from "../src/meta/os.ts";
-import { runtimeProcess } from "../src/meta/process.ts";
+import { capturedExecPath, processAnswers, runtimeProcess } from "../src/meta/process.ts";
+import { spawnWithSecretFd } from "../src/meta/subprocess.ts";
 import { join } from "../src/meta/path.ts";
 import {
   type CommandSandbox,
@@ -270,18 +271,22 @@ describe("the solve isolation's policy", () => {
             `cat ${other}/secret.txt 2>/dev/null || echo other-unread`,
             `{ echo x > ${other}/planted; } 2>/dev/null || echo other-unwritten`,
             `mkdir ${named} 2>/dev/null || echo unnamed`,
-            `cat ${left}`,
+            `cat ${left} 2>/dev/null || echo left-unread`,
+            `{ echo x > ${left}.new; } 2>/dev/null || echo left-unwritten`,
+            `f=$(mktemp -p ${shared} tmp.XXXXXXXXXX) && rm -f "$f" && echo mktemp-file-ok`,
             'made=$(mktemp -d) && echo kept > "$made/f" && cat "$made/f" && rm -r "$made"',
             'echo "$TMPDIR"',
           ].join("; "),
         );
-        expect(said.split("\n").slice(0, 8)).toEqual([
+        expect(said.split("\n").slice(0, 10)).toEqual([
           "unlisted",
           "other-unlisted",
           "other-unread",
           "other-unwritten",
           "unnamed",
-          "LEFT",
+          "left-unread",
+          "left-unwritten",
+          "mktemp-file-ok",
           "kept",
           wall.dirs.temp,
         ]);
@@ -478,17 +483,74 @@ describe.skipIf(!onDarwin)("the Darwin wall's edges", () => {
     });
   }, 60_000);
 
-  it("keeps another process's command line out of reach", async () => {
-    const marker = `ARGV-CANARY-${String(runtimeProcess.pid)}`;
-    const other = Bun.spawn(["/bin/sh", "-c", `sleep 30; : ${marker}`]);
+  it("delivers secrets via fd 3 out of KERN_PROCARGS2 and reaps detached children in an external home", async () => {
+    const envCanary = `ENV-CANARY-${String(runtimeProcess.pid)}`;
+    const fdCanary = `FD3-CANARY-${String(runtimeProcess.pid)}`;
+    const envChild = Bun.spawn(
+      [capturedExecPath, "-e", 'console.log("ready"); setTimeout(() => {}, 30000)'],
+      { env: { PATH: "/usr/bin:/bin", LEAKED_ENV_CANARY: envCanary }, stdout: "pipe" },
+    );
+    const fdChild = spawnWithSecretFd(
+      capturedExecPath,
+      ["-e", 'console.log(require("node:fs").readFileSync(3, "utf8").trim()); setTimeout(() => {}, 30000)'],
+      { env: { PATH: "/usr/bin:/bin", CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR: "3" }, secret: fdCanary },
+    );
+    const envReady = envChild.stdout.getReader().read();
+    const received = new Promise<string>((resolve) => {
+      fdChild.stdout.once("data", (chunk: Buffer) => resolve(chunk.toString("utf8").trim()));
+    });
+    const externalHome = mkdtempSync(join(tmpdir(), "ana-ext-home-"));
+    const externalRoot = mkdtempSync(join(tmpdir(), "ana-ext-root-"));
+    made.push(externalHome, externalRoot);
     try {
+      await envReady;
+      expect(await received).toBe(fdCanary);
+      const sysctlProbe = `python3 -I -c '
+import ctypes, sys
+libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+for pid in map(int, sys.argv[1:]):
+    mib = (ctypes.c_int * 3)(1, 49, pid)
+    buf = ctypes.create_string_buffer(65536)
+    sz = ctypes.c_size_t(65536)
+    rc = libc.sysctl(mib, 3, buf, ctypes.byref(sz), None, 0)
+    print(pid, rc, buf.raw[:sz.value].decode("latin1", "replace"))
+' ${String(envChild.pid)} ${String(fdChild.pid)}`;
       await inSeat(workRepo(), [], async (_wall, run) => {
-        const output = await run(`echo started; pgrep -lf ${marker} 2>/dev/null; true`);
-        expect(output).toStartWith("started\n");
-        expect(output).not.toContain(`: ${marker}`);
+        const out = await run(sysctlProbe);
+        expect(out).toContain(envCanary);
+        expect(out).not.toContain(fdCanary);
       });
+
+      const extDirs = {
+        root: join(externalRoot, "solve"),
+        home: externalHome,
+        temp: join(externalRoot, "solve", "tmp"),
+        staged: join(externalRoot, "solve", "staged"),
+        host: join(externalRoot, "host"),
+      };
+      makeSolveDirs(extDirs);
+      const extWall: CommandSandbox = {
+        base: await sandboxBase(extDirs, { repoRoot: workRepo() }, "ext-home-test"),
+        dirs: extDirs,
+        toolTree: null,
+        limits: { shellDefaultSeconds: 30, shellMaxSeconds: 30 },
+      };
+      let pidOut = "";
+      await runSandboxed(
+        extWall,
+        `python3 -I -c 'import os, subprocess; p = subprocess.Popen(["/bin/sleep", "30"], start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); print(p.pid)'`,
+        {
+          onData: (chunk) => {
+            pidOut += chunk.toString("utf8");
+          },
+        },
+      );
+      const detachedPid = Number.parseInt(pidOut.trim(), 10);
+      expect(Number.isSafeInteger(detachedPid) && detachedPid > 1).toBe(true);
+      expect(processAnswers(detachedPid)).toBe(false);
     } finally {
-      other.kill();
+      envChild.kill();
+      fdChild.kill("SIGKILL");
     }
   }, 60_000);
 

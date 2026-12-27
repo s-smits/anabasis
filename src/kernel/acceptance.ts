@@ -7,7 +7,7 @@
 //   Rule 4  Task-swap binding (`probeReading` -> `[unbound:<taskId>]`)
 //   Rule 5  Hidden-value sensitivity (`probeReading` -> `[hidden]`)
 //   Rule 6  Deliverable binding & integrity (`probeReading` -> `[files]`, `[unchecked-file:*]`, `readChecker` -> `[deliverable:*]`)
-//   Rule 7  Baseline validity & rubric sensitivity (`rubricSensitivity` -> `[baseline:*]`, `[flat:*]`, `[binary:*]`, `[ceiling:*]`, `[unprobed:*]`)
+//   Rule 7  Baseline validity & rubric sensitivity (`rubricSensitivity` -> `[baseline:*]`, `[flat:*]`, `[binary:*]`, `[unprobed:*]`)
 //   Rule 8  Instrument & judge admission (`authoredFaults`, `unadmitted`)
 //   Rule 9  Frozen contract & checker continuity (`frozenChecker`, `departure`)
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
@@ -128,23 +128,10 @@ const IDLE = { files: [] };
 const when = <T>(holds: boolean, one: T): T[] => (holds ? [one] : []);
 
 const UNIT_HIGHER = { direction: "higher", scale: "unit" } as const;
-const SPECIALIST_CEILING = 0.8;
 const PROBES_AT_ONCE = 4;
 const firstVerdict = ({ verdicts: [first] }: ControlAnswerRun) => first;
 
-const ceilingNote = (id: string, acceptScores: readonly number[]): string[] => {
-  const peak = acceptScores.length === 0 ? null : Math.max(...acceptScores);
-  return when(
-    peak !== null && peak < SPECIALIST_CEILING,
-    `[ceiling:${id}] Code rubric item ${id} peaked at ${String(peak)} across specialist accept controls (< ${String(SPECIALIST_CEILING)} on [0, 1]). Verify that nonlinear scaling (such as 1/(1+r)) or irreducible single-draw noise is not compressing reachable headroom.`,
-  );
-};
-
-function itemSensitivityNotes(
-  id: string,
-  seen: readonly number[],
-  acceptScores: readonly number[],
-): string[] {
+function itemSensitivityNotes(id: string, seen: readonly number[]): string[] {
   const span = objectiveScoreDelta(UNIT_HIGHER, Math.max(...seen), Math.min(...seen));
   const binaryOnly =
     seen.length >= 4 &&
@@ -159,13 +146,11 @@ function itemSensitivityNotes(
       binaryOnly,
       `[binary:${id}] Code rubric item ${id} stayed within ${FLOOR} of 0 or 1 across ${String(seen.length)} probes. Fix: use smooth partial credit on [0, 1] instead of a binary cliff.`,
     ),
-    ...ceilingNote(id, acceptScores),
   ];
 }
 
 // Acceptance Rule 7: enforce aggregate baseline separation (allowing per-item trade-offs) and flag
-// code rubric items that stay flat, collapse to 0/1 cliffs,
-// cap specialist controls below SPECIALIST_CEILING, or go unprobed.
+// code rubric items that stay flat, collapse to 0/1 cliffs, or go unprobed.
 function rubricSensitivity(
   brief: Brief,
   accepted: readonly ControlAnswerRun[],
@@ -190,15 +175,13 @@ function rubricSensitivity(
   const unprobed = pairs.length === 0 && !verdicts.some(({ kind }) => kind === "pass");
   const pool = [...accepted.map(firstVerdict), ...baselines.map(firstVerdict), ...verdicts];
   const notes = items.flatMap(({ id }) => {
-    const acceptScores = accepted.flatMap((run) => scoresOf(firstVerdict(run))?.[id] ?? []);
     if (unprobed) {
       return [
         `[unprobed:${id}] No perturbation probe passed validity to test whether code rubric item ${id} varies across valid answers. Supply a baseline control or probe realistic within-tolerance variations before freezing.`,
-        ...ceilingNote(id, acceptScores),
       ];
     }
     const seen = pool.flatMap((verdict) => scoresOf(verdict)?.[id] ?? []);
-    return itemSensitivityNotes(id, seen, acceptScores);
+    return itemSensitivityNotes(id, seen);
   });
   return { faults, notes };
 }
@@ -259,24 +242,34 @@ export async function probeWitnessFiles(input: {
   if ((witness.files ?? []).length === 0) return { fault: null, retry: null, notes: [] };
   const coded = codeObjective(contract.objective);
   const stillPasses = (other: VerifyResult) => withinGap(coded, objectiveOf(verdict), other);
-  const empty = await verify(task, IDLE, signal, []);
-  if (empty.kind === "non-result") return { fault: null, retry: empty.reason, notes: [] };
-  if (empty.kind === "pass")
+  const omissions = singleFileOmissions(witness);
+  const emptyFiles: readonly AnswerFile[] = [];
+  const results = await pooled(
+    [
+      { omittedPath: null, answer: IDLE, files: emptyFiles },
+      ...omissions.map((probe) => ({
+        omittedPath: probe.omittedPath,
+        answer: probe.answer ?? witness.answer,
+        files: probe.files,
+      })),
+    ],
+    PROBES_AT_ONCE,
+    async (probe) => ({ probe, res: await verify(task, probe.answer, signal, probe.files) }),
+  );
+  const [empty, ...probed] = results;
+  if (empty?.res.kind === "non-result") return { fault: null, retry: empty.res.reason, notes: [] };
+  if (empty?.res.kind === "pass")
     return {
       fault: `[files:${task.taskId}] A submission without any file passes the checks. They are frozen, so give the hidden value the required files in the form they read.`,
       retry: null,
       notes: [],
     };
-  const probed = await pooled(singleFileOmissions(witness), PROBES_AT_ONCE, async (probe) => ({
-    probe,
-    res: await verify(task, probe.answer ?? witness.answer, signal, probe.files),
-  }));
   const nonResult = probed.find(({ res }) => res.kind === "non-result");
   if (nonResult?.res.kind === "non-result") return { fault: null, retry: nonResult.res.reason, notes: [] };
   const notes = probed.flatMap(({ probe, res }) =>
     when(
-      stillPasses(res),
-      `[unchecked-file:${task.taskId}:${probe.omittedPath}] Removing ${probe.omittedPath} left checks passing without losing ${FLOOR}; if this file is required, check its presence and non-empty content.`,
+      probe.omittedPath !== null && stillPasses(res),
+      `[unchecked-file:${task.taskId}:${probe.omittedPath ?? ""}] Removing ${probe.omittedPath ?? ""} left checks passing without losing ${FLOOR}; if this file is required, check its presence and non-empty content.`,
     ),
   );
   return { fault: null, retry: null, notes };

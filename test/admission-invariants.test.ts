@@ -6,13 +6,15 @@ import {
   comparisonsOf,
   JUDGING_PRIOR_DOLLARS,
   judgingCost,
+  type Plan,
   refusals,
   Refused,
   stopRule,
   supplyOf,
 } from "../src/campaign/admission.ts";
-import type { EventKind, LogEvent } from "../src/kernel/log.ts";
-import { ended, solvesIn } from "../src/kernel/solves.ts";
+import { nextAction } from "../src/campaign/scheduler.ts";
+import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
+import { type Condition, ended, recordCondition, settingId, solvesIn } from "../src/kernel/solves.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
@@ -328,5 +330,164 @@ describe("admission invariants", () => {
       logs += 1;
     }
     expect(logs).toBe(1 + 4 + 16 + 64 + 256);
+  });
+
+  it("prices a fresh round from prior pre-comparison spend and poweredFloor, pads code-only reserves, and resumes marks-only comparisons under reserve", () => {
+    const plan: Plan = {
+      patience: 6,
+      unprepared: false,
+      practice: null,
+      wanted: { target: 20, level: 0.15, solves: 2, judged: true },
+      prompted: false,
+      admits: [],
+      left: { dollars: 46, reserve: 3 },
+      promotions: null,
+    };
+    const round1: LogEvent[] = [
+      ev("campaign.opened", { starter: STARTER, freshIncumbent: true }),
+      checked(),
+      frozen(),
+      ...heldTasks(16),
+      ev("build.finished", { session: "b-1", ended: "finished", billed: 20, changed: true, harness: "h-1" }),
+      ev("exam.finished", { session: "x-1", ended: "finished", billed: 20, held: ["t-0"] }),
+      ev(COMP_STARTED, {
+        session: "g-1",
+        old: STARTER,
+        fresh: "h-1",
+        starter: STARTER,
+        solves: 2,
+        level: 0.15,
+      }),
+      ev(SOLVE_STARTED, { solve: "s-1", condition: "c" }),
+      ev(SOLVE_FINISHED, { solve: "s-1", billed: 0.5, ending: { outcome: "pass" } }),
+      ev(COMP_REPORTED, {
+        session: "g-1",
+        old: STARTER,
+        fresh: "h-1",
+        reading: "no-step",
+        versions: Array.from({ length: 16 }, (_, i) => `t-${String(i)}`),
+        scored: { wins: 6, losses: 5, ties: 5 },
+        valid: { old: [0, 0, 16], fresh: [0, 0, 16], informative: { old: 1, fresh: 1 } },
+      }),
+    ];
+    expect(supplyOf(round1).roundSetup).toBe(40);
+    expect(
+      refusals(supplyOf(round1), { ...plan.wanted, cap: { dollars: 83, reserve: 3 }, freshRound: true }),
+    ).toEqual([]);
+    expect(nextAction(round1, plan)).toMatchObject({ move: "end", ending: "budget" });
+    expect(nextAction(round1, { ...plan, left: { dollars: 83, reserve: 3 } })).toMatchObject({
+      move: "build",
+    });
+    const midRound: LogEvent[] = [
+      ...round1,
+      ev("build.started", { session: "b-2", durable: true }),
+      ev("build.turn", { session: "b-2", turn: 1, usage: { cost: { total: 2 } } }),
+    ];
+    expect(supplyOf(midRound).roundSetup).toBe(38);
+    expect(nextAction(midRound, { ...plan, left: { dollars: 81, reserve: 3 } })).toMatchObject({
+      move: "build",
+    });
+    const codeSupply = { ...supplyOf([checked(), frozen(), ...heldTasks(6)]), billed: 1 };
+    const codeWanted = {
+      target: 6,
+      level: 0.125,
+      solves: 2,
+      judged: false,
+      cap: { dollars: 24, reserve: 3 },
+    };
+    expect(refusals(codeSupply, codeWanted).map(({ code }) => code)).toEqual(["cap-short"]);
+    expect(refusals(codeSupply, { ...codeWanted, cap: { dollars: 26, reserve: 3 } })).toEqual([]);
+
+    const baseCondition: Omit<Condition, "harness"> = {
+      contract: "c",
+      task: "t-0",
+      model: "m",
+      effort: "medium",
+      prices: { m: { input: 1, output: 1, cacheRead: 0.1, cacheWrite: 1.25 } },
+      runtime: { bun: "1" },
+      compaction: "c",
+      solverTools: "s",
+      verifierTools: "v",
+      sandbox: "none",
+      limits: { wallSeconds: 60, turns: 10, shellDefaultSeconds: 10, shellMaxSeconds: 30, concurrency: 1 },
+      host: "h",
+      side: "test",
+    };
+    const marksLog = writeLog("marks-only", [
+      ev("campaign.opened", { starter: STARTER, freshIncumbent: true }),
+      checked(),
+      frozen(),
+      ...heldTasks(1),
+    ]);
+    const condOld = recordCondition(marksLog, { ...baseCondition, harness: STARTER });
+    const condFresh = recordCondition(marksLog, { ...baseCondition, harness: "h-1" });
+    const setting = settingId(baseCondition);
+    append(marksLog, COMP_STARTED, {
+      session: "g-open",
+      old: STARTER,
+      fresh: "h-1",
+      starter: STARTER,
+      setting,
+      solves: 1,
+      level: 0.15,
+      tasks: ["t-0"],
+      judge: { weights: { code: 0, judge: 1, marks: true } },
+    });
+    append(marksLog, SOLVE_STARTED, { solve: "so-1", comparison: "g-open", task: "t-0", condition: condOld });
+    append(marksLog, SOLVE_FINISHED, { solve: "so-1", billed: 0.5, ending: { outcome: "pass" } });
+    append(marksLog, "verdict", {
+      solve: "so-1",
+      task: "t-0",
+      kind: "pass",
+      answer: { ok: true },
+      files: [],
+    });
+    append(marksLog, SOLVE_STARTED, {
+      solve: "sf-1",
+      comparison: "g-open",
+      task: "t-0",
+      condition: condFresh,
+    });
+    append(marksLog, SOLVE_FINISHED, { solve: "sf-1", billed: 0.5, ending: { outcome: "pass" } });
+    append(marksLog, "verdict", {
+      solve: "sf-1",
+      task: "t-0",
+      kind: "pass",
+      answer: { ok: true },
+      files: [],
+    });
+    const marksOnly = read(marksLog);
+    expect(nextAction(marksOnly, { ...plan, left: { dollars: 0.5, reserve: 3 } })).toMatchObject({
+      move: "compare",
+      id: "g-open",
+      code: "unfinished",
+    });
+    expect(nextAction(marksOnly, { ...plan, left: { dollars: 0.3, reserve: 3 } })).toMatchObject({
+      move: "end",
+      ending: "budget",
+    });
+    const unruledEvents = [
+      ...marksOnly,
+      ev(SOLVE_STARTED, { solve: "sr-1", comparison: "g-open", task: "t-0", condition: condOld }),
+      ev(SOLVE_FINISHED, {
+        solve: "sr-1",
+        billed: 0.5,
+        ending: { outcome: "fail", kind: "rejected", reason: "bad" },
+      }),
+    ];
+    expect(nextAction(unruledEvents, { ...plan, left: { dollars: 1.5, reserve: 3 } })).toMatchObject({
+      move: "end",
+      ending: "budget",
+    });
+    const zeroCostFinalize = [
+      ...marksOnly,
+      ev("referee.marks", { comparison: "g-open", solve: "so-1", share: 1, billed: 0.2 }),
+      ev("referee.marks", { comparison: "g-open", solve: "sf-1", share: 1, billed: 0.2 }),
+    ];
+    expect(nextAction(zeroCostFinalize, { ...plan, left: { dollars: 0, reserve: 3 } })).toMatchObject({
+      move: "compare",
+      id: "g-open",
+      code: "unfinished",
+    });
   });
 });

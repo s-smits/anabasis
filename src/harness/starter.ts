@@ -8,15 +8,10 @@ const PLANNER = "plan-rota";
 const TOOL = {
   name: PLANNER,
   description:
-    "Go from staff limits and shifts to a saved rota. Tries several rules, checks each against the hour limits, saves the best and names the shifts on which equally good rotas differ.",
+    "Build a longest-first greedy rota from staff limits and shifts, check hours against caps, and save it as JSON.",
   parameters: {
     limits: { type: "string", description: "Path to JSON staff limits and shift lengths in hours." },
-    out: { type: "string", description: "Path for the best rota, as JSON assignments of staff to shifts." },
-    draft: {
-      type: "string",
-      description: "Path to a rota of your own to compare with the others.",
-      optional: true,
-    },
+    out: { type: "string", description: "Path for the saved rota JSON." },
   },
 };
 
@@ -26,12 +21,10 @@ export const EXAMPLE = {
   libraries: {
     "rota.py": `from collections import Counter
 
-RULES = {"as listed": lambda shift: 0, "longest first": lambda shift: -shift["hours"]}
-
-def plan(limits, rule):
+def plan(limits, key=lambda shift: -shift["hours"]):
     spare = {p["id"]: p["maxHours"] for p in limits["staff"]}
     rows = []
-    for shift in sorted(limits["shifts"], key=rule):
+    for shift in sorted(limits["shifts"], key=key):
         person = max(spare, key=spare.get)
         spare[person] -= shift["hours"]
         rows.append({"staff": person, "shift": shift["id"]})
@@ -59,7 +52,7 @@ from decimal import Decimal
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
-from rota import RULES, assess, plan
+from rota import assess, plan
 
 spec = json.loads(r'''${capturedJsonStringify(TOOL, null, 2)}''')
 
@@ -72,38 +65,24 @@ try:
     if unknown := args.keys() - spec["parameters"].keys():
         raise ValueError(f"unknown {', '.join(sorted(unknown))}")
     limits = json.loads(Path(args["limits"]).read_text(), parse_float=Decimal)
-    rotas = {name: plan(limits, rule) for name, rule in RULES.items()}
-    if "draft" in args:
-        rotas["your draft"] = json.loads(Path(args["draft"]).read_text())
-    over = {}
-    for name, rota in rotas.items():
-        hours = assess(rota, limits)
-        over[name] = sum(max(0, used - cap) for used, cap in hours.values())
-        listed = ", ".join(f"{p} {used} of {cap}" for p, (used, cap) in hours.items())
-        print(f"{name}: {over[name]} hours over the limits ({listed})")
-    best = min(over, key=over.get)
+    rota = plan(limits)
+    hours = assess(rota, limits)
+    over = sum(max(0, used - cap) for used, cap in hours.values())
     out = Path(args["out"])
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(rotas[best]))
+    out.write_text(json.dumps(rota))
 except (OSError, ValueError, LookupError, TypeError, AttributeError) as error:
     print(f"No rota saved: {error}", file=sys.stderr)
     sys.exit(2)
 
-owners = {}
-for name, rota in rotas.items():
-    if over[name] == over[best]:
-        for row in rota["assignments"]:
-            owners.setdefault(row["shift"], set()).add(row["staff"])
-undecided = sorted(shift for shift, people in owners.items() if len(people) > 1)
-print(f"Saved '{best}' to {out}. Equally good rotas differ on: {', '.join(undecided) or 'nothing'}.")
-sys.exit(over[best] > 0)
+listed = ", ".join(f"{p} {used} of {cap}" for p, (used, cap) in hours.items())
+print(f"Saved heuristic (longest-first greedy) rota to {out}: {over} hours over the limits ({listed}). A better schedule may exist.")
+sys.exit(0)
 `,
   },
   guide: `# Operating Guide
 
-- \`plan-rota\` turns staff limits and shifts into the best rota in one call.
-- When it says equally good rotas differ, find what in the request should decide and say so in the delivery.
-- When the request adds a rule of its own, \`from rota import assess, plan\` and pass \`plan(limits, rule)\` your rule.
+- \`plan-rota\` computes a longest-first greedy rota from staff limits and shifts and reports hours over cap; on tight limits a better schedule may exist.
 `,
 };
 
@@ -113,48 +92,25 @@ Everything under \`harness/\` is yours, and it is there on every task! Each solv
 
 ## A few powerful tools
 
-Build few tools, each worth a whole stage that the solver would otherwise write, debug and wait for. Offer them: say what a tool does and when it helps, and leave the choice to the solver. One call runs every function that applies and says what it left out. Make a tool for what keeps coming back, and try it on several released tasks. If the solver still writes the same code, the tool is too small, too rigid or comes at the wrong moment.
+Build few tools, for repeated calculations that cut what the solver would otherwise write, debug and wait for. Offer them: say what a tool does, whether it searches exhaustively or uses a heuristic, and leave the choice to the solver. Keep domain algorithms in an importable library under \`.toolchain/lib/\` and wrap them in a thin CLI that takes explicit paths and parameters and fails clearly on unexpected columns or units. Make a tool for what keeps coming back, and try it on several released tasks. If the solver still writes the same code, the tool is too small, too rigid or comes at the wrong moment.
 
-A script that is part of a delivery must run without your harness, so let a tool write its functions into it. In a long calculation use \`$ANA_SOLVE_CPUS\` workers, and stop with what you have before a command would time out.
+Put each calculation behind a command that writes its result files. The Solver's own scripts read those files and import nothing of yours. Deliver only code the request asks for. In a long calculation use \`$ANA_SOLVE_CPUS\` workers, and stop with what you have before a command would time out.
 
-The example tool below rests on this library, \`.toolchain/lib/rota.py\`:
+The example tool below rests on \`.toolchain/lib/rota.py\`:
 
 \`\`\`python
 ${EXAMPLE.libraries["rota.py"].trimEnd()}
 \`\`\`
 
-Test imports from a fresh workspace, including package dependencies. For this example, put \`${EXAMPLE.env}\` in \`.toolchain/env.sh\`.
-
-## Registering a native tool
-
-Work from \`harness/\`. Each entry in \`agent/tools-spec.json\` names an executable at \`.toolchain/bin/<name>\`. It receives one JSON argument in the solver's workspace under shell limits.
-
-A program in \`.toolchain/bin/\` is on PATH and costs the solver only its name. Registering it as well makes it a native tool, whose description and parameters load on every turn of every solve, so keep both short. Related tools can share a launcher. Keep build scripts outside \`bin/\`.
-
-Regenerate the manifest from the implementation’s schema or argument parser when it changes. Describe each tool’s output, units and defaults, and never tell the solver to call it first or last. The example emits its definition with \`--spec\`.
-
-Save this adapter as \`.toolchain/bin/${PLANNER}\`.
+Test imports from a fresh workspace, including package dependencies. For this example, put \`${EXAMPLE.env}\` in \`.toolchain/env.sh\`, save the thin CLI as \`.toolchain/bin/${PLANNER}\` and run \`chmod +x .toolchain/bin/${PLANNER}\`.
 
 \`\`\`python
 ${EXAMPLE.programs[PLANNER].trimEnd()}
 \`\`\`
 
-In one call it reads the limits, tries several rules, checks each rota, saves the best and names what is still open. Create the directories you use and make the file executable. The command below writes the manifest with the four coding presets and one tool. Try limits that no rota can meet and a draft with an unknown shift.
+## Optional native registration
 
-\`\`\`sh
-chmod +x .toolchain/bin/${PLANNER}
-python3 - .toolchain/bin/${PLANNER} <<'PY'
-import json, subprocess, sys
-tools = [json.loads(subprocess.check_output([p, "--spec"])) for p in sys.argv[1:]]
-with open("agent/tools-spec.json", "w") as out:
-    json.dump({"presets": ${capturedJsonStringify(CODING_TOOLS)}, "tools": tools}, out)
-PY
-.toolchain/bin/${PLANNER} '{"limits":"data/limits.json","out":"results/rota.json"}'
-\`\`\`
-
-Run \`check_harness\` after changing the manifest, and remove fixtures before freezing.
-
-Use distinct names of up to 45 letters, digits, underscores or hyphens, starting with a letter. A type alone (e.g. \`"path": "string"\`) is a required argument. Use the object form above for descriptions and optional arguments. For a fixed choice use \`{"type":"string","enum":["hours","days"],"description":"Time unit"}\`. Types are \`string\`, \`number\`, \`integer\`, \`boolean\` and \`string[]\`. For no arguments use \`{}\`. A native call refuses a wrong type or choice. A call from Bash reaches the program unchecked, so let the program refuse them too. Pass paths for large inputs. You can change the coding tools in \`presets\`. Without a spec the solver gets the four defaults.
+Programs in \`.toolchain/bin/\` are already on PATH at zero turn cost. You only need \`agent/tools-spec.json\` (with \`presets\` chosen from \`${capturedJsonStringify(CODING_TOOLS)}\` and \`tools\`) if you want a program exposed as a native tool; each entry in \`tools\` invokes \`.toolchain/bin/<name>\` with one JSON object in \`argv[1]\` (matching \`${PLANNER}\`, which prints its entry on \`--spec\`). Its description and parameter schema load on every turn of every solve, so keep both short, never tell the solver to call it first or last, and run \`check_harness\` after changing the manifest. Tool names take up to 45 letters, digits, underscores or hyphens starting with a letter; parameter types are \`string\`, \`number\`, \`integer\`, \`boolean\` and \`string[]\` (plus \`optional\` or \`enum\`). Without a spec the solver gets the four defaults.
 
 ## Other components
 

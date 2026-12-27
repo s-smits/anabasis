@@ -15,20 +15,19 @@ hidden values. Held-out feedback stays one tally, never which tasks a candidate 
 into practised and new kinds is for the operator, because it changes with the task that was won.
 
 The Examiner has no channel to the Builder. Older versions offered one, and the five campaigns read
-for this on 24 December 2026 never used it. The Practice Auditor has `send_message` and one
-conversation in two parts. In the first it may write to the Builder, the Examiner or both. It opens
-both harnesses, the listed solves on released tasks with their delivered files, the Builder’s practice
-deliveries, never the scorer, points or hidden values. `read_trace` leaves out the
-outcome of a compared solve. The comparison’s tally stays out as well: beside the delivered files it
-would show what the Judge prefers.
+for this on 24 December 2026 never used it. The Practice Auditor has `send_message` across two
+isolated persistent conversations: `auditor/work` and `auditor/exam`. The work part writes to the
+Builder alone. It opens both harnesses, the listed solves on released tasks with their delivered
+files, and `read_trace` (with compared solve outcomes withheld), never the scorer, points or hidden
+values. The comparison’s tally stays out as well: beside the delivered files it would show what the
+Judge prefers.
 
-In the second part the exam opens, and every message goes to the Examiner. It sees the starter’s
-solves only, with the scorer, points and hidden values, which the Examiner already owns. This part
-continues in a copy under `auditor/exam`. The next review goes on from `auditor/work`, which was saved
-before the exam opened, so no hidden value can return to a part that may write to the Builder. Neither
-part reads Examiner deliberations, private rulings or unreleased tasks. The Examiner may get advice
-from an Auditor that has seen the harness, so the text forbids saying what a harness holds or lacks:
-its tasks have to measure every harness alike. Treat a message as advice, never as a ruling.
+The exam part writes to the Examiner alone and has its own conversation history under `auditor/exam`,
+never inheriting the work part’s transcript or messages. It sees the reference’s delivered work and
+scores (`plain-answers/`), the scorer, points and hidden values of released tasks (which the Examiner
+already owns), and no harnesses, `solveLines` or `read_trace`. Neither part reads Examiner
+deliberations, private rulings or unreleased tasks, and `practiceAdvice` rejects cross-part senders.
+Treat a message as advice, never as a ruling.
 
 Hold message text and budget fixed in Rule 3 tests. Varying a hidden value, check, Judge criterion
 or held-out winner must leave every Builder and Solver message byte-identical. The Solver receives

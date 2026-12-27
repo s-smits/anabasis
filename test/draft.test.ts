@@ -20,8 +20,15 @@ import { taskHistory } from "../src/examiner/record.ts";
 import { examine, type Session } from "../src/examiner/session.ts";
 import { authoredFaults, departure, frozenChecker } from "../src/kernel/acceptance.ts";
 import { TIE_TOLERANCE } from "../src/kernel/compare.ts";
-import { codeObjective, type Objective, objectiveLine, publicObjective } from "../src/kernel/contract.ts";
+import {
+  codeObjective,
+  contractHash,
+  type Objective,
+  objectiveLine,
+  publicObjective,
+} from "../src/kernel/contract.ts";
 import { append, read } from "../src/kernel/log.ts";
+import { taskVersion } from "../src/kernel/task.ts";
 import { billedAll } from "../src/kernel/meter.ts";
 import { HOST_TOOLS_FILE, pinnedEngines, readBrief, verifierToolsDigest } from "../src/kernel/verify.ts";
 import { TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
@@ -46,7 +53,9 @@ import { campaignLog, openCampaign, packNamed } from "../tools/campaign/campaign
 import {
   contractOf,
   draftReading,
+  packageOf,
   packControls,
+  plainAnswers,
   readPack,
   stagedExamOf,
   stageExam,
@@ -1289,5 +1298,73 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
         ({ kind, data }) => kind === "condition.recorded" && asRecord(data.condition)?.side === "calibrate",
       ),
     ).toBe(false);
+  });
+
+  it("isolates recovered trial answers by draft contract/task version and keeps each solve's own summary line", async () => {
+    const name = `${STEM}-recover-plain-version`;
+    opened(name, false, REVIEWER);
+    const log = campaignLog(name);
+    const seenV1 = present((await draftReading(dirname(log), SOUND, 1)).read);
+    const revisedDraft: Draft = {
+      ...SOUND,
+      tasks: SOUND.tasks.map((t, i) => ({
+        ...t,
+        publicInput: { ...asRecord(t.publicInput), revision: i + 2 },
+      })),
+    };
+    const seenV2 = present((await draftReading(dirname(log), revisedDraft, 1)).read);
+    const addCal = (
+      solve: string,
+      seen: typeof seenV1,
+      idx: number,
+      outcome: "pass" | "fail" | "non-result",
+    ) => {
+      const task = present(seen.tasks[idx]);
+      const cond = {
+        ...conditionOf(taskVersion(packageOf(seen.checks, task)), "h-starter"),
+        contract: contractHash(seen.contract),
+        side: "calibrate" as const,
+      };
+      const cid = hashJsonValue(cond);
+      append(log, "condition.recorded", {
+        id: cid,
+        condition: parseJsonAs<JsonObject>(capturedJsonStringify(cond)),
+      });
+      append(log, "solve.started", { solve, condition: cid, comparison: "d-1", task: task.taskId });
+      if (outcome !== "non-result") {
+        append(log, "verdict", {
+          solve,
+          task: task.taskId,
+          kind: outcome,
+          answer: { files: [HANDED] },
+          files: [],
+        });
+      }
+      append(log, "solve.finished", {
+        solve,
+        condition: cid,
+        ending:
+          outcome === "pass" ? { outcome } : { outcome, kind: outcome === "fail" ? "rejected" : "provider" },
+        turns: 2,
+      });
+    };
+    addCal("c-v1-pass", seenV1, 0, "pass");
+    addCal("c-v1-fail", seenV1, 1, "fail");
+    addCal("c-v2-nr", seenV2, 1, "non-result");
+
+    const onV2 = plainAnswers(log);
+    onV2.keep(seenV2, 0);
+    const shownV2 = onV2.of(seenV2);
+    expect(shownV2.map(({ taskId }) => taskId)).toEqual(["ex-002"]);
+    expect(shownV2[0]?.said).toContain("when tried on an earlier version of these files");
+    expect(shownV2[0]?.said).toContain("no valid answer");
+    expect(shownV2[0]?.said).not.toContain("no result");
+
+    const onV1 = plainAnswers(log);
+    onV1.keep(seenV1, 0);
+    expect(onV1.of(seenV1).map(({ taskId, said }) => [taskId, said?.includes("by the keys")])).toEqual([
+      ["ex-001", true],
+      ["ex-002", true],
+    ]);
   });
 });

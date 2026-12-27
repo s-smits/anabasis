@@ -99,9 +99,26 @@ describe("a marked pair", () => {
         const expected = total(code?.[1] ?? null, shares[1]) - total(code?.[0] ?? null, shares[0]);
         expect(Math.sign(gain)).toBe(Math.sign(Number(expected.toFixed(9))));
         const by = decidedBy(pairOf(code, shares));
-        const byCode = code !== null && Math.sign(code[1] - code[0]) === Math.sign(expected);
+        const byCode =
+          code !== null &&
+          Math.sign(code[1] - code[0]) === Math.sign(expected) &&
+          Math.abs(code[1] - code[0]) >= Math.abs(shares[1] - shares[0]);
         expect(by).toBe(gain === 0 ? null : byCode ? "code" : "judge");
       }
+    expect(decidedBy(pairOf([0.989, 1], [0.5, 0.9]))).toBe("judge");
+    expect(decidedBy(pairOf([0.5, 0.9], [0.989, 1]))).toBe("code");
+    const opposedJudge: Paired = {
+      task: "t1",
+      old: [true, true],
+      fresh: [true, true],
+      marked: {
+        code: { old: [0.5, 0.5], fresh: [0.52, 0.509] },
+        shares: { old: [0.5, 0.5], fresh: [0.5, 0.472] },
+      },
+      objective: { ...MARKED, old: [0.5, 0.5], fresh: [0.51, 0.4905] },
+    };
+    expect(differenceOf(opposedJudge)).toBeGreaterThan(0);
+    expect(decidedBy(opposedJudge)).toBe("code");
     const uneven = { ...pairOf(null, [0, 0]), old: [true, true], fresh: [true, true] };
     const of = (old: number[], fresh: number[]) => ({ ...uneven, objective: { ...MARKED, old, fresh } });
     const clear = [...Array<Paired>(18).fill(of([0.4, 0.6], [0.55, 0.85])), of([0.52, 0.52], [0.5, 0.5])];

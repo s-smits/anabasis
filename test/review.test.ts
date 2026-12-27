@@ -27,6 +27,7 @@ import {
 import {
   type DraftProbeRow,
   inAuditWorkspace,
+  insideAuditRoot,
   type PriorDraftSnapshot,
   type ProbeRow,
   verifyDirTool,
@@ -52,6 +53,7 @@ import {
   readFileSync,
   rmSync,
   storedZip,
+  symlinkSync,
   writeFileSync,
   zipMembers,
 } from "../src/meta/filesystem.ts";
@@ -299,6 +301,23 @@ describe("verify_dir workspace probes", () => {
         }
         await expect(invoke(tool, { dir: "missing" })).rejects.toThrow("does not exist under probes/");
 
+        const outside = mkdtempSync(join(scratch, "outside-symlink-"));
+        mkdirSync(join(outside, TASK.taskId), { recursive: true });
+        writeFileSync(join(outside, "secret.txt"), "OUTSIDE_SECRET");
+        writeFileSync(join(outside, TASK.taskId, "keep.txt"), "KEEP_ME");
+        writeFileSync(join(outside, "task.json"), '{"hidden":{"outside":true}}');
+        symlinkSync(outside, join(ws.cwd, "probes/escape"));
+        await expect(invoke(tool, { dir: "escape" })).rejects.toThrow("must lie inside probes/");
+        rmSync(join(ws.cwd, "work"), { recursive: true, force: true });
+        symlinkSync(outside, join(ws.cwd, "work"));
+        await expect(invoke(tool, {})).rejects.toThrow("links outside the audit workspace");
+        rmSync(join(ws.cwd, "case/task.json"), { force: true });
+        symlinkSync(join(outside, "task.json"), join(ws.cwd, "case/task.json"));
+        ws.resetWork();
+        expect(readFileSync(join(outside, "secret.txt"), "utf8")).toBe("OUTSIDE_SECRET");
+        expect(readFileSync(join(outside, TASK.taskId, "keep.txt"), "utf8")).toBe("KEEP_ME");
+        expect(readFileSync(join(outside, "task.json"), "utf8")).toBe('{"hidden":{"outside":true}}');
+
         while (rows.length < 15) {
           writeFileSync(
             join(ws.cwd, "work", REPORT),
@@ -365,6 +384,45 @@ describe("verify_dir workspace probes", () => {
           ["t-1", "pass"],
           ["t-1", "fail"],
         ]);
+
+        const outsideMulti = mkdtempSync(join(scratch, "outside-multi-"));
+        mkdirSync(join(outsideMulti, "t-1"), { recursive: true });
+        writeFileSync(join(outsideMulti, "t-1", "keep.txt"), "MULTI_KEEP");
+        writeFileSync(join(outsideMulti, "task.json"), '{"hidden":{"outside":true}}');
+        rmSync(join(ws.cwd, "work"), { recursive: true, force: true });
+        symlinkSync(outsideMulti, join(ws.cwd, "work"));
+        await expect(invoke(tool, { task: "t-1" })).rejects.toThrow("links outside the audit workspace");
+        rmSync(join(ws.cwd, "case/t-1"), { recursive: true, force: true });
+        symlinkSync(outsideMulti, join(ws.cwd, "case/t-1"));
+        expect(() => insideAuditRoot(ws.cwd, "case/t-1/task.json", "case/t-1/task.json")).toThrow(
+          "links outside the audit workspace",
+        );
+        ws.resetWork();
+        expect(readFileSync(join(outsideMulti, "t-1", "keep.txt"), "utf8")).toBe("MULTI_KEEP");
+        expect(readFileSync(join(outsideMulti, "task.json"), "utf8")).toBe('{"hidden":{"outside":true}}');
+        expect(insideAuditRoot(ws.cwd, "case/t-1/task.json", "case/t-1/task.json")).toContain("task.json");
+
+        rmSync(join(ws.cwd, "work"), { recursive: true, force: true });
+        symlinkSync(join(outsideMulti, "missing-leaf"), join(ws.cwd, "work"));
+        await expect(invoke(tool, { task: "t-1" })).rejects.toThrow("links outside the audit workspace");
+
+        rmSync(join(ws.cwd, "work"), { recursive: true, force: true });
+        writeFileSync(join(ws.cwd, "work"), "regular-file");
+        await expect(invoke(tool, { task: "t-1" })).rejects.toThrow("not a directory");
+        rmSync(join(ws.cwd, "case/t-1/task.json"), { force: true });
+        mkdirSync(join(ws.cwd, "case/t-1/task.json"));
+        ws.resetWork();
+        expect(insideAuditRoot(ws.cwd, "case/t-1/task.json", "case/t-1/task.json")).toContain("task.json");
+
+        symlinkSync(join(outsideMulti, "t-1", "keep.txt"), join(ws.cwd, "work/t-1/inner-link.txt"));
+        expect(JSON.stringify((await invoke(tool, { task: "t-1" })).output)).toContain(
+          "baseline (work/ unchanged",
+        );
+        rmSync(join(ws.cwd, "probes"), { recursive: true, force: true });
+        symlinkSync(outsideMulti, join(ws.cwd, "probes"));
+        await expect(invoke(tool, { task: "t-1", dir: "t-1" })).rejects.toThrow(
+          "links outside the audit workspace",
+        );
       },
     );
 
@@ -485,6 +543,61 @@ describe("rejection adjudication and host shortcuts", () => {
     expect(peer.sent[1]).toContain(", case/accepted/");
     expect(peer.sent[2]).toContain(String.raw`\"span\":9`);
     expect(peer.sent[2]).not.toContain(String.raw`\"span\":1`);
+
+    const isolated = setup([callTool("read", { path: `case/accepted/${REPORT}` }), ruling(UNSETTLED)]);
+    const recordCond = (harness: string) => {
+      const cond = conditionOf("v-1", harness);
+      const id = hashJsonValue(cond);
+      isolated.record("condition.recorded", { id, condition: requireJsonValue(cond) });
+      return id;
+    };
+    const [refCond, candCond] = [recordCond("h-ref"), recordCond("h-cand")];
+    isolated.record("solve.started", { solve: "s-1", condition: refCond, comparison: "g-1" });
+    isolated.record("solve.started", { solve: "s-cand", condition: candCond, comparison: "g-1" });
+    isolated.record("task.feasible", {
+      version: "v-1",
+      session: "x-1",
+      answer: ANSWER,
+      files: storedFiles(isolated.log, filed({ span: 8, note: "AUTHOR_WITNESS" })),
+    });
+    isolated.recordFileVerdict(filed({ span: 7, note: "CAND_DELIV" }), { solve: "s-cand", kind: "pass" });
+    await auditRejection(isolated.reader, isolated.fail());
+    expect(isolated.sent[1]).toContain("AUTHOR_WITNESS");
+    expect(isolated.sent[1]).not.toContain("CAND_DELIV");
+
+    const noWitness = setup([
+      ruling(UNSETTLED),
+      callTool("read", { path: `case/accepted/${REPORT}` }),
+      ruling(UNSETTLED),
+    ]);
+    const [nwRef, nwCand] = [
+      (() => {
+        const c = conditionOf("v-1", "h-ref");
+        const id = hashJsonValue(c);
+        noWitness.record("condition.recorded", { id, condition: requireJsonValue(c) });
+        return id;
+      })(),
+      (() => {
+        const c = conditionOf("v-1", "h-cand");
+        const id = hashJsonValue(c);
+        noWitness.record("condition.recorded", { id, condition: requireJsonValue(c) });
+        return id;
+      })(),
+    ];
+    noWitness.record("solve.started", { solve: "s-1", condition: nwRef, comparison: "g-1" });
+    noWitness.record("solve.started", { solve: "s-cand", condition: nwCand, comparison: "g-1" });
+    noWitness.recordFileVerdict(filed({ span: 7, note: "CAND_ONLY" }), { solve: "s-cand", kind: "pass" });
+    noWitness.recordFileVerdict(filed({ span: 5, note: "UNRECORDED_SOLVE" }), {
+      solve: "s-orphan",
+      kind: "pass",
+    });
+    await auditRejection(noWitness.reader, noWitness.fail());
+    expect(noWitness.sent[0]).not.toContain(", case/accepted/");
+    noWitness.record("solve.started", { solve: "s-ref-ok", condition: nwRef, comparison: "g-1" });
+    noWitness.recordFileVerdict(filed({ span: 6, note: "REF_PASS" }), { solve: "s-ref-ok", kind: "pass" });
+    await auditRejection(noWitness.reader, noWitness.fail());
+    expect(noWitness.sent[2]).toContain("REF_PASS");
+    expect(noWitness.sent[2]).not.toContain("CAND_ONLY");
 
     const ws = setup([ruling(UNSETTLED)]);
     ws.recordFileVerdict(

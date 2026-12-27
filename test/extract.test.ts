@@ -87,11 +87,11 @@ describe("the offline file extractor", () => {
     expect(extract(workbook(wide)).text.length).toBeLessThan(120_000);
   });
 
-  it("classifies uncached and error formula cells while accepting evaluated table, column-range, and constant formulas cleanly", () => {
+  it("classifies formula error cells while leaving unevaluated formulas unflagged and accepting valid formulas cleanly", () => {
     const cases: [string, string[]][] = [
       [cell("A1", "<f>SUM(B1:B3)</f><v>6</v>"), []],
-      [cell("A2", "<f>SUM(B1:B3)</f>"), ["uncachedFormula"]],
-      [cell("A2", "<f>A1+1</f><v/>"), ["uncachedFormula"]],
+      [cell("A2", "<f>SUM(B1:B3)</f>"), []],
+      [cell("A2", "<f>A1+1</f><v/>"), []],
       [cell("A2", '<f>""</f><v/>', "str"), []],
       [cell("A3", "<f>1/0</f><v>#DIV/0!</v>", "e"), ["formulaError"]],
       [cell("A4", "<f>Sheet2!A1</f><v>#REF!</v>", "str"), ["formulaError"]],
@@ -112,13 +112,13 @@ describe("the offline file extractor", () => {
         [cell("A1", "<f>SUM(Sales[Amount])</f><v>42.17</v>"), cell("B1", "<f>SUM(B:B)</f><v>2</v>")],
       ]),
     );
-    expect(evaluated.formulas).toEqual({ uncachedFormula: 0, formulaError: 0 });
+    expect(evaluated.formulas).toEqual({ formulaError: 0 });
     expect(deliverableAnomalies(workbook([[cell("A1", "<f>SUM(Sales[Amount])</f><v>42</v>")]]))).toEqual([]);
     expect(
       deliverableAnomalies(
         workbook([[cell("A1", "<f>1/0</f><v>#DIV/0!</v>", "e"), cell("A2", "<f>SUM(B1:B3)</f>")]]),
       ),
-    ).toEqual(["1 formula error", "1 uncached formula"]);
+    ).toEqual(["1 formula error"]);
     expect(deliverableAnomalies(workbook([[cell("A1", "<f>SUM(B1:B3)</f><v>6</v>")]]))).toEqual([]);
     expect(deliverableAnomalies(plain("bad.ipynb", "{not json"))).toEqual(["extract fault"]);
     expect(deliverableAnomalies(plain("empty.md", "  "))).toEqual(["empty extract"]);
@@ -159,14 +159,20 @@ describe("the offline file extractor", () => {
     ]);
     const cut = extract(workbook([...blank, [cell("A9999", "<v>late</v>")]]));
     expect(cut.text).not.toContain("late");
+    expect(cut.text).toEndWith("\n[truncated]");
+    const cellCut = extract(
+      workbook([[cell("A1", "<v>1</v>"), cell("B1", "<v>2</v>")], [cell("A2", "<v>3</v>")]]),
+      { ...EXTRACT, cellsPerSheet: 2 },
+    );
+    expect(cellCut.text).toBe("## sheet1.xml\n1\t2\n[truncated]");
   });
 
   it("reads a document's paragraphs, a deck's slides in order, a notebook's cells and outputs, and plain text", () => {
     const doc = zipped("memo.docx", {
       "word/document.xml":
-        '<w:document><w:p><w:r><w:t>First</w:t></w:r><w:r><w:t xml:space="preserve"> line</w:t></w:r></w:p><w:p><w:r><w:t>Second</w:t></w:r></w:p></w:document>',
+        "<w:document><w:p><w:r><w:t>First</w:t><w:tab/><w:t>£1.9m</w:t><w:br/><w:t>2027</w:t></w:r></w:p><w:p><w:r><w:t>Second</w:t></w:r></w:p></w:document>",
     });
-    expect(extract(doc)).toMatchObject({ kind: "document", text: "First line\nSecond", fault: null });
+    expect(extract(doc)).toMatchObject({ kind: "document", text: "First £1.9m 2027\nSecond", fault: null });
     const p = (text: string) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`;
     const cellOf = (text: string) => `<w:tc>${p(text)}</w:tc>`;
     const box = `<w:txbxContent>${p("Box 1")}${p("Box 2")}</w:txbxContent>`;
@@ -264,7 +270,7 @@ describe("the offline file extractor", () => {
     const sheet = extract(nsSheet);
     expect(sheet.fault).toBeNull();
     expect(sheet.text).toBe("## Summary\n42\t²\n\n## Detail\nok");
-    expect(sheet.formulas).toEqual({ uncachedFormula: 0, formulaError: 0 });
+    expect(sheet.formulas).toEqual({ formulaError: 0 });
     expect(extract({ path: nsSheet.path, base64: nsSheet.base64 })).toMatchObject({
       kind: "sheet",
       text: "## Summary\n42\t²\n\n## Detail\nok",
@@ -323,6 +329,25 @@ describe("the offline file extractor", () => {
     expect(extract({ path: "spoof.db", base64: spoofDb }).text).toBe(
       "## notes\nbody\nfirst  ## FakeTable\n ## FakeRow",
     );
+    const manyRowsDb = sqliteBytes((db) => {
+      db.run("CREATE TABLE items (n INTEGER)");
+      for (let i = 1; i <= 55; i += 1) db.run("INSERT INTO items (n) VALUES (?)", [i]);
+      db.run("CREATE VIEW top_items AS SELECT n FROM items WHERE n <= 2");
+      db.run("CREATE TABLE gone (x INTEGER)");
+      db.run("CREATE VIEW stale_view AS SELECT x FROM gone");
+      db.run("DROP TABLE gone");
+      db.run("CREATE TABLE bombed (x INTEGER, big BLOB GENERATED ALWAYS AS (zeroblob(200000000)) VIRTUAL)");
+      db.run("INSERT INTO bombed (x) VALUES (1)");
+      db.run("CREATE VIEW bombed_view AS SELECT * FROM bombed");
+    });
+    const manyText = extract({ path: "many.db", base64: manyRowsDb }).text;
+    expect(manyText).toContain("## items\nn\n1\n");
+    expect(manyText).toContain("\n50\n[truncated]");
+    expect(manyText).not.toContain("\n51\n");
+    expect(manyText).toContain("## top_items\nn\n1\n2");
+    expect(manyText).toContain("## stale_view\n[unreadable view]");
+    expect(manyText).toContain("## bombed_view\n[unreadable view]");
+    expect(manyText).toContain("## bombed\nx\n1");
     const cappedDb = extract({ path: "sample.db", base64 }, { ...EXTRACT, maxChars: 12 });
     expect(cappedDb.fault).toBeNull();
     expect(cappedDb.text).toEndWith("\n[truncated]");
@@ -407,13 +432,21 @@ describe("the offline file extractor", () => {
   it("extracts docx tables and embedded images from Office archives and notebooks", () => {
     const doc = zipped("report.docx", {
       "word/document.xml":
-        "<w:document><w:body><w:p><w:r><w:t>Summary</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>Metric</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Value</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>N</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>42</w:t></w:r></w:p><w:p><w:r><w:t>kg</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:sdt><w:sdtContent><w:p><w:r><w:t>In a control</w:t></w:r></w:p></w:sdtContent></w:sdt></w:body></w:document>",
+        '<w:document><w:body><w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr><w:r><w:t>Summary</w:t><w:tab/><w:t>OK</w:t></w:r></w:p><w:p><w:r><w:br w:type="page"/></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>Metric</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Value</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>N</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>42</w:t></w:r></w:p><w:p><w:r><w:t>kg</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:sdt><w:sdtContent><w:p><w:r><w:t>In a control</w:t></w:r></w:p></w:sdtContent></w:sdt></w:body></w:document>',
       "word/footnotes.xml":
         "<w:footnotes><w:footnote><w:p><w:r><w:t>Only above 5 m</w:t></w:r></w:p></w:footnote></w:footnotes>",
       "word/media/image1.png": "x",
       "word/media/vector.svg": "<svg/>",
     });
-    expect(extract(doc).text).toBe("Summary\nMetric\tValue\nN\t42 kg\nIn a control\nOnly above 5 m");
+    expect(extract(doc).text).toBe("Summary OK\nMetric\tValue\nN\t42 kg\nIn a control\nOnly above 5 m");
+    const emptyRow: string[] = [];
+    const trailingEmpty = workbook([
+      [cell("A1", "<is><t>Header</t></is>", "inlineStr")],
+      ...Array.from({ length: 6 }, () => emptyRow),
+    ]);
+    expect(extract(trailingEmpty, { ...EXTRACT, emptyRows: 3 }).text).toBe(
+      "## sheet1.xml\nHeader\n[truncated]",
+    );
     expect(answerImages(doc).map(({ path }) => path)).toEqual(["report.docx#word/media/image1.png"]);
 
     const nb = {

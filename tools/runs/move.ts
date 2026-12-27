@@ -1,5 +1,6 @@
+import { isAblationPaused } from "#src/campaign/opening.ts";
 import { foreignTreeFiles, placeOf, UNAME_PLACES } from "#src/harness/setup.ts";
-import { LOG_FILE } from "#src/kernel/log.ts";
+import { CALL_KINDS, LOG_FILE, readCompact } from "#src/kernel/log.ts";
 import { TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
 import {
   copyTree,
@@ -146,6 +147,14 @@ async function relayCopy(from: End, to: End, src: string, dst: string): Promise<
   }
 }
 
+async function movedAblationPaused(from: End, to: End, sourceDir: string, treeDir: string): Promise<boolean> {
+  if (from.host === undefined) return isAblationPaused(readCompact(join(sourceDir, LOG_FILE), CALL_KINDS));
+  if (to.host === undefined) return isAblationPaused(readCompact(join(treeDir, LOG_FILE), CALL_KINDS));
+  return await readAt(from, sourceDir, ["--include=/log.jsonl", "--exclude=/*"], (here) =>
+    isAblationPaused(readCompact(join(here, LOG_FILE), CALL_KINDS)),
+  );
+}
+
 export async function move(args: readonly string[]): Promise<void> {
   const { values, positionals } = parseArgs({
     args: [...args],
@@ -229,6 +238,9 @@ export async function move(args: readonly string[]): Promise<void> {
   if (size(from, source) !== size(to, tree)) {
     throw new Error(`the log did not arrive whole in ${folder(tree)}: ${folder(source)} is left as it was`);
   }
+  const ablationPaused = values.hold
+    ? false
+    : await movedAblationPaused(from, to, folder(source), folder(tree));
   const aside = backupPathFor(source, name);
   if (from.host === undefined) setAside(folder(source), aside);
   else at(from, `mkdir -p ${quoted(dirname(aside))} && mv ${quoted(folder(source))} ${quoted(aside)}`);
@@ -245,9 +257,10 @@ export async function move(args: readonly string[]): Promise<void> {
     "--",
     ...flags,
   ];
-  if (values.hold) {
+  if (values.hold || ablationPaused) {
+    const why = ablationPaused ? "held (reached --ablation pause)" : "held";
     console.log(
-      `held: go on with bun run runs ${to.host === undefined ? "" : `on ${to.name} `}${going.join(" ")}`,
+      `${why}: go on with bun run runs ${to.host === undefined ? "" : `on ${to.name} `}${going.join(" ")}`,
     );
     if (kept === null) console.log("no launch receipt: supply campaign flags after -- to continue");
     return;

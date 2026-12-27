@@ -35,15 +35,24 @@ def inside(node, name, but=("Fallback",)):
         if tag(el) == name: yield el
         elif tag(el) not in but: yield from inside(el, name, but)
 
+def inline_text(node):
+    out = []
+    for el in node:
+        kind = tag(el)
+        if kind == "t": out.append(el.text or "")
+        elif kind in ("br", "cr", "tab"): out.append(" ")
+        elif kind not in ("Fallback", "txbxContent", "pPr", "rPr"): out.extend(inline_text(el))
+    return out
+
 def lines_of(node):
     lines = []
     for el in node:
         if (kind := tag(el)) == "p":
-            lines.append("".join(t.text or "" for t in inside(el, "t", ("Fallback", "txbxContent"))))
+            lines.append("".join(inline_text(el)))
             for box in inside(el, "txbxContent"): lines += lines_of(box)
         elif kind == "tr": lines.append("\t".join(cells) if any(cells := [" ".join(lines_of(tc)).replace("\t", " ") for tc in inside(el, "tc")]) else "")
         elif kind != "Fallback": lines += lines_of(el)
-    return [line for line in lines if line]
+    return [line for line in lines if line.strip()]
 
 def fair_cap(parts, budget):
     left, sizes = max(0, budget - 2 * max(0, len(parts) - 1)), sorted(map(len, parts))
@@ -63,11 +72,14 @@ def xlsx(zf, max_cells, max_empty, max_chars):
             if (t := rels.get(rid)) and (norm := posixpath.normpath(t if t.startswith("xl/") else f"xl/{t}")) in name_set and norm not in seen:
                 seen.add(norm); ordered.append((norm, s.attrib.get("name", t)))
     ordered.extend((p, p.removeprefix("xl/worksheets/")) for p in sorted((p for p in all_names if p not in seen and re.match(r"^xl/worksheets/sheet\d+\.xml$", p)), key=num))
-    counts, out = {"uncachedFormula": 0, "formulaError": 0}, []
+    counts, out = {"formulaError": 0}, []
     for path, title in ordered:
         cells, empty, rows = 0, 0, []
         for row in (n for n in parse_xml(read_member(zf, path)).iter() if tag(n) == "row"):
-            if cells >= max_cells or empty >= max_empty: break
+            if cells >= max_cells or empty >= max_empty:
+                while rows and rows[-1] == "": rows.pop()
+                rows.append("[truncated]")
+                break
             vals, at = [], 0
             for c in (n for n in row if tag(n) == "c"):
                 at = max(at + 1, column(c.attrib.get("r", "")))
@@ -78,7 +90,6 @@ def xlsx(zf, max_cells, max_empty, max_chars):
                 if f is not None:
                     uncached = v is None or (vtxt == "" and ctype not in ("str", "inlineStr", "s"))
                     if ctype == "e" or shown in ERRORS: counts["formulaError"] += 1
-                    elif uncached: counts["uncachedFormula"] += 1
                     if uncached: shown = f"={clean_cell(f.text or '')}"
                 if shown == "": continue
                 cells += at - 1 - len(vals)
@@ -102,23 +113,28 @@ def db(raw, max_chars):
         if hasattr(con, "setlimit"): con.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, MAX_SQLITE_LENGTH)
         con.text_factory = lambda b: b.decode("utf-8", "replace")
         blocks, total = [], 0
-        for (tbl,) in con.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"):
+        for tbl, kind in con.execute("SELECT name, type FROM sqlite_master WHERE type IN ('table', 'view') ORDER BY name"):
             q = tbl.replace('"', '""')
-            cols = [r[1] for r in con.execute(f'PRAGMA table_info("{q}")')]
-            header = f"## {clean_cell(tbl)}" + ("\n" + "\t".join(map(clean_cell, cols)) if cols else "")
-            total += len(header)
-            if not cols or total > max_chars:
-                blocks.append(header)
-                if total > max_chars: break
-                continue
-            exprs = [f"CASE WHEN {qc} IS NULL THEN '' WHEN typeof({qc}) = 'blob' THEN '<blob ' || length({qc}) || ' bytes>' WHEN length(CAST({qc} AS TEXT)) > {MAX_DB_CELL_CHARS} THEN substr(CAST({qc} AS TEXT), 1, {MAX_DB_CELL_CHARS}) || '\u2026' ELSE CAST({qc} AS TEXT) END" for c in cols for qc in ['"' + c.replace('"', '""') + '"']]
-            rows = []
-            for r in con.execute(f'SELECT {", ".join(exprs)} FROM "{q}" LIMIT 50'):
-                line = "\t".join("" if v is None else clean_cell(str(v)) for v in r)
-                total += len(line)
-                if total > max_chars: rows.append("[truncated]"); break
-                rows.append(esc_row(line))
-            blocks.append(header + ("\n" + "\n".join(rows) if rows else ""))
+            try:
+                cols = [r[1] for r in con.execute(f'PRAGMA table_info("{q}")')]
+                header = f"## {clean_cell(tbl)}" + ("\n" + "\t".join(map(clean_cell, cols)) if cols else "")
+                total += len(header)
+                if not cols or total > max_chars:
+                    blocks.append(header)
+                    if total > max_chars: break
+                    continue
+                exprs = [f"CASE WHEN {qc} IS NULL THEN '' WHEN typeof({qc}) = 'blob' THEN '<blob ' || length({qc}) || ' bytes>' WHEN length(CAST({qc} AS TEXT)) > {MAX_DB_CELL_CHARS} THEN substr(CAST({qc} AS TEXT), 1, {MAX_DB_CELL_CHARS}) || '\u2026' ELSE CAST({qc} AS TEXT) END" for c in cols for qc in ['"' + c.replace('"', '""') + '"']]
+                rows = []
+                for idx, r in enumerate(con.execute(f'SELECT {", ".join(exprs)} FROM "{q}" LIMIT 51')):
+                    if idx == 50: rows.append("[truncated]"); break
+                    line = "\t".join("" if v is None else clean_cell(str(v)) for v in r)
+                    total += len(line)
+                    if total > max_chars: rows.append("[truncated]"); break
+                    rows.append(esc_row(line))
+                blocks.append(header + ("\n" + "\n".join(rows) if rows else ""))
+            except sqlite3.Error:
+                if kind != "view": raise
+                blocks.append(f"## {clean_cell(tbl)}\n[unreadable view]")
             if total > max_chars: break
         return {"text": "\n\n".join(blocks), "formulas": None}
     finally: con.close()

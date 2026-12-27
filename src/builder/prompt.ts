@@ -1,9 +1,7 @@
 import type { Limits } from "../kernel/solves.ts";
-import type { FileManifest } from "../kernel/answer-files.ts";
-import { clockText, plural, shortList } from "../meta/text.ts";
-import { gapBasis, type ObjectiveRule, TIE_TOLERANCE } from "../kernel/compare.ts";
-import { type Contract, objectiveLine } from "../kernel/contract.ts";
-import { compareCodeUnits } from "../meta/digest.ts";
+import { clockText, plural } from "../meta/text.ts";
+import { gapBasis, TIE_TOLERANCE } from "../kernel/compare.ts";
+import { codeObjective, type Contract, hasJudge, type Objective, objectiveLine } from "../kernel/contract.ts";
 import { short } from "../campaign/admission.ts";
 import { validTotals } from "../campaign/comparison.ts";
 import {
@@ -91,15 +89,26 @@ export const sandboxNotice = (network: NetworkReach): string =>
       : `Network reachable for installs under harness/.toolchain.${INSTALLER_NOTE[network]}`
   } Each command starts in home (cd does not persist). Write to home or $TMPDIR (never /tmp); no repository/private access; background jobs end on return.`;
 
-export function systemPrompt(modePrompts: ModePrompts, objective?: ObjectiveRule): string {
+export function systemPrompt(modePrompts: ModePrompts, objective?: Objective): string {
+  const [coded, judged] = [codeObjective(objective), hasJudge(objective)];
+  const practiceLine =
+    coded === undefined
+      ? "Practice checks validity and cost only; it carries no quality score."
+      : "Practice scores show only what code can check.";
+  const judgeLine = judged
+    ? ` A marker ${coded === undefined ? "" : "also "}reads each answer of a comparison against points you never see, about what an expert would find, test or say.`
+    : "";
+  const scoringLine = judged
+    ? `A model marks each answer alone against those points, the same for both harnesses, and the score is ${coded === undefined ? "the points alone" : "the mean of code and points"}. Each task counts as won, lost or level, and a lead that costs finished work does not count.`
+    : "The size of each gap weighs.";
   return [
     "You build the harness that turns a capable Solver into an outstanding one, and it is a wonderful commission: whatever you put in `harness/` stands beside the Solver on every task, for work neither of you has seen. Aim for deliveries an expert in the field would be proud to sign!",
     `${GOAL} A comparison mixes the kinds of work you practised, on new files, with kinds you have not met. The released practice tasks themselves never count. Never name a task, copy its text or embed its answer in harness/.`,
-    "Be bold, with a few powerful programs that each do a whole stage of the work! Offer them: one line says what a program does and what it saves, and never tells the Solver to call it first or last. The Solver seldom picks from a menu and forgets what it has to remember, so meet it in the work it does anyway. HARNESS.md shows how.",
-    "Judge whole deliveries! Practise your harness and the reference, read what lies in `delivered/<task>/` blind, and only then open its sides.json. Where did the Solver go wrong, and what did it write, debug and wait for again? Build that in, and repeat on a fresh task. Practice scores show only what code can check. Where the exam has a marker, it also reads each answer of a comparison against points you never see, about what an expert would find, test or say.",
-    "Spend your effort where it counts. Work you practised comes back on other files, so a program that does its whole calculation from any such files can pay every time. In the two domains where harnesses kept winning, one program did the whole calculation in every solve and took 40% or more off what the Solver had to write. Elsewhere harnesses added checks of the finished delivery and reruns with other assumptions. Those made solves dearer, and no better answer could be traced to them. Where a harness cut short the Solver’s own reading of the files, its answers tended to suffer. So let the Solver read what its conclusion rests on.",
+    "Be bold, with a few powerful programs for repeated calculations that cut what the Solver has to write! Offer them: one line says what a program does and what it saves, and never tells the Solver to call it first or last. The Solver seldom picks from a menu and forgets what it has to remember, so meet it in the work it does anyway. HARNESS.md shows how.",
+    `Judge whole deliveries! Practise your harness and the reference, read what lies in \`delivered/<task>/\` blind, and only then open its sides.json. Where did the Solver go wrong, and what did it write, debug and wait for again? Build that in, and repeat on a fresh task. ${practiceLine}${judgeLine}`,
+    "Spend your effort where it counts. Work you practised comes back on other files with changed filenames, formats, columns, units and delivery layouts, and new kinds change constraints. Run each program on a larger job than you practised, and on the same job in other units, which must give the same result. Try to beat its answer with a slower search, and let the guide promise only what that showed. In the two domains where harnesses kept winning, one program did the whole calculation in every solve and took 40% or more off what the Solver had to write. Elsewhere harnesses added checks of the finished delivery and reruns with other assumptions. Those made solves dearer, and no better answer could be traced to them. Where a harness cut short the Solver’s own reading of the files, its answers tended to suffer. So let the Solver read what its conclusion rests on.",
     "Let everything earn its place. Practice and comparisons say which tools ran and failed. Merge, move or remove one that ran in few solves or changed no delivery. One good habit can crowd out the others, so keep only what makes the whole better. Keep the guide short. Assume nothing in it about this exam’s grading, layout or limits. Run `check_harness` before you practise or compare.",
-    `Validity comes first. Gains count from ${String(TIE_TOLERANCE * 100)}% ${gapBasis(objective)}. Where specified, a model marks each answer alone against those points, the same for both harnesses, and the score is the mean of code and points, or the points alone. Each task then counts as won, lost or level, and a lead that costs finished work does not count. Otherwise the size of each gap weighs. Either way a gain must show on several tasks to decide a comparison. Length and more proof of the same conclusion earn nothing. A harness whose solves cost more on average than the reference’s cannot win, unless its valid solves rise at least as much. So look at what each practice solve cost beside the reference before you compare.`,
+    `Validity comes first. Gains count from ${String(TIE_TOLERANCE * 100)}% ${gapBasis(objective)}. ${scoringLine} Either way a gain must show on several tasks to decide a comparison. Length and more proof of the same conclusion earn nothing. A harness whose solves cost more on average than the reference’s cannot win, unless its valid solves rise at least as much. So look at what each practice solve cost beside the reference before you compare.`,
     `${modePrompts.closing} Ending via finish or limits leaves harness/ ${modePrompts.frozen}.`.trim(),
   ].join("\n\n");
 }
@@ -209,11 +218,13 @@ export function formatComparisonHistory(
           ? "blocked by its cost"
           : step.vetoed
             ? "blocked by a material regression"
-            : wins > losses
-              ? "inconclusive: ahead, short of the step bar"
-              : wins < losses
-                ? "inconclusive: behind"
-                : baseReading
+            : step.screened
+              ? "inconclusive: behind on score"
+              : wins > losses
+                ? "inconclusive: ahead, short of the step bar"
+                : wins < losses
+                  ? "inconclusive: behind"
+                  : baseReading
         : baseReading;
     const tasks = plural(wins + losses + ties, "task");
     const held =
@@ -246,26 +257,4 @@ export function formatComparisonHistory(
         .join(" "),
     ];
   });
-}
-
-export function replicateDivergence(
-  replicates: readonly { readonly passed: boolean; readonly files: readonly FileManifest[] }[],
-): string {
-  const total = replicates.length;
-  const passed = replicates.filter((row) => row.passed).length;
-  const byPath = Map.groupBy(
-    replicates.flatMap((row) => [...new Set(row.files.map((file) => file.path))]),
-    (path) => path,
-  );
-  const partial = [...byPath]
-    .filter(([, { length }]) => length < total)
-    .toSorted(([a], [b]) => compareCodeUnits(a, b))
-    .map(([path, { length }]) => `${path} (${String(length)}/${String(total)})`);
-  const parts = [
-    ...(passed > 0 && passed < total ? [`outcome split (${String(passed)}/${String(total)} passed)`] : []),
-    ...(partial.length > 0 ? [`files omitted in some rollouts: ${shortList(partial, 4)}`] : []),
-  ];
-  return parts.length === 0
-    ? ""
-    : `Replicate divergence (${plural(total, "solve")}): ${parts.join("; ")}. Compare rollouts with read_trace to catch omitted requirements or inconsistent steps.`;
 }

@@ -4,6 +4,8 @@ import {
   fauxAssistantMessage,
   fauxProvider,
   fauxToolCall,
+  getCurrentSystemPrompt,
+  getCurrentTools,
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
 import { markAnswer } from "../src/audit/judge.ts";
@@ -509,5 +511,96 @@ describe("the Judge", () => {
       expect(out).toContain(part);
     expect(out).not.toMatch(/WRITE_ALLOWED|REF_ABSENT|NET_ALLOWED/u);
     expect(out.match(/\[Turn [^\]]+\]/gu)).toEqual([marker]);
+  });
+
+  it("shares identical system prompt and tool schema across answers of the same task for prompt caching", async () => {
+    const capture = async (answer: JsonObject, points = sixPoints({ 1: 2 })) => {
+      let system = "";
+      let tools = "";
+      let opening = "";
+      await marked(
+        (_shown, ctx) => {
+          system = JSON.stringify(getCurrentSystemPrompt(ctx.messages));
+          tools = JSON.stringify(getCurrentTools(ctx.messages) ?? []);
+          opening = JSON.stringify(ctx.messages.find(({ role }) => role === "user")?.content ?? "");
+          return marking(
+            points.map((_, at) => at + 1),
+            points.map((_, at) => at + 1),
+          );
+        },
+        { answer, task: { hidden: { must: CANARY, points } } },
+      );
+      return { system, tools, opening };
+    };
+    const [first, second, shorter] = await Promise.all([
+      capture({ memo: "first answer" }),
+      capture({ memo: "second answer" }),
+      capture({ memo: "third answer" }, sixPoints().slice(0, 4)),
+    ]);
+    expect(second.system).toBe(first.system);
+    expect(second.tools).toBe(first.tools);
+    expect(shorter.tools).toBe(first.tools);
+    expect(first.system).toContain(CANARY);
+    expect(first.opening).toContain("first answer");
+    expect(first.opening).not.toContain(CANARY);
+  });
+
+  it("deprioritizes scoring and large numeric keys ahead of compact reference data, preserves full hidden.json, and summarizes notebooks and reports", async () => {
+    const bigRows = Array.from(
+      { length: 4000 },
+      (_, i) => `<row r="${String(i + 1)}"><c t="inlineStr"><is><t>ROW_${String(i)}</t></is></c></row>`,
+    ).join("");
+    const bigBook = storedZip([
+      { path: "xl/workbook.xml", text: "<workbook/>" },
+      { path: "xl/worksheets/sheet1.xml", text: `<worksheet><sheetData>${bigRows}</sheetData></worksheet>` },
+    ]).toString("base64");
+    const report = storedZip([
+      {
+        path: "word/document.xml",
+        text: "<w:document><w:body><w:p><w:r><w:t>EXECUTIVE_RECOMMENDATION_72</w:t></w:r></w:p></w:body></w:document>",
+      },
+    ]).toString("base64");
+    const notebook = JSON.stringify({ cells: [{ cell_type: "markdown", source: ["NOTEBOOK_SUMMARY_88"] }] });
+    let hiddenFile = "";
+    const { sent, error } = await marked(
+      (_shown, { messages }) => {
+        const result = messages.find(({ role }) => role === "toolResult");
+        if (result === undefined) return ["read", { path: "case/reference/hidden.json" }];
+        hiddenFile = JSON.stringify(result);
+        return marking(ALL);
+      },
+      {
+        files: [
+          ...textFiles([
+            { path: "notes.md", text: "OMITTED_PLAIN_MD" },
+            { path: "analysis.ipynb", text: notebook },
+          ]),
+          { path: "model.xlsx", base64: bigBook },
+          { path: "report.docx", base64: report },
+        ],
+        task: {
+          hidden: {
+            "2025": `${"7".repeat(16_500)}YEAR_2025_TAIL`,
+            scoring: { table: `SCORING_TABLE_CANARY${"9".repeat(10_000)}` },
+            z_big: "8".repeat(10_000),
+            reference: { answer: "KEY_FACT_42" },
+            points: sixPoints({ 1: 2 }),
+          },
+        },
+      },
+    );
+    expect(error).toBeNull();
+    const [first = ""] = sent;
+    expect(first).toContain("KEY_FACT_42");
+    expect(first).not.toContain("YEAR_2025_TAIL");
+    expect(first).not.toContain("SCORING_TABLE_CANARY");
+    expect(hiddenFile).toContain("KEY_FACT_42");
+    expect(hiddenFile).toContain("YEAR_2025_TAIL");
+    expect(hiddenFile).toContain("SCORING_TABLE_CANARY");
+    expect(first).toContain("--- report.docx (document) ---");
+    expect(first).toContain("EXECUTIVE_RECOMMENDATION_72");
+    expect(first).toContain("--- analysis.ipynb (notebook) ---");
+    expect(first).toContain("NOTEBOOK_SUMMARY_88");
+    expect(first).not.toContain("OMITTED_PLAIN_MD");
   });
 });

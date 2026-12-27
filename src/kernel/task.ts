@@ -5,17 +5,15 @@ import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import {
   asArray,
   asRecord,
-  asString,
   isString,
   type JsonObject,
   type JsonValue,
-  keyIfDefined,
   memoByArray,
   textOf,
 } from "../meta/json-shape.ts";
 import { join } from "../meta/path.ts";
 import { errorMessage } from "../meta/process.ts";
-import { DELIVERABLES, fileRowBytes } from "./answer-files.ts";
+import { opened, scanPublicFiles, taskFiles } from "./answer-files.ts";
 import { type Contract, hasJudge } from "./contract.ts";
 import type { EventKind, LogEvent } from "./log.ts";
 import { pointsFault } from "./points.ts";
@@ -72,50 +70,6 @@ const taskEventsOf = memoByArray((events: readonly LogEvent[]) => {
   return list;
 });
 
-function scanPublicFiles(publicInput: JsonValue) {
-  const [files, byIndex] = [new Map<string, Buffer>(), new Map<number, Buffer>()];
-  const raw = asRecord(publicInput)?.files;
-  if (raw === undefined) return { files, byIndex, fault: null };
-  if (!Array.isArray(raw))
-    return {
-      files,
-      byIndex,
-      fault: "publicInput.files must be an array of { path, text | base64 | entries } file entries",
-    };
-  let [fault, total]: [string | null, number] = [null, 0];
-  for (const [index, each] of raw.entries()) {
-    const row = asRecord(each);
-    const path = asString(row?.path);
-    if (path === null || row === null) {
-      fault ??= "publicInput.files entry (unnamed) has an invalid path or unreadable content";
-      continue;
-    }
-    if (!("text" in row || "base64" in row || "entries" in row)) {
-      fault ??= `publicInput.files entry "${path}" must carry text, base64, or entries`;
-      continue;
-    }
-    const bytes = fileRowBytes(row);
-    if (bytes === null) {
-      fault ??= `publicInput.files entry "${path}" has an invalid path or unreadable content`;
-      continue;
-    }
-    if ([...files.keys()].some((o) => o === path || o.startsWith(`${path}/`) || path.startsWith(`${o}/`))) {
-      fault ??= `publicInput.files path "${path}" duplicates or overlaps another file path`;
-      continue;
-    }
-    if (total + bytes.length > DELIVERABLES.bytes) {
-      fault ??= `publicInput.files exceeds the ${String(DELIVERABLES.bytes)}-byte total limit`;
-      continue;
-    }
-    files.set(path, bytes);
-    byIndex.set(index, bytes);
-    total += bytes.length;
-  }
-  return { files, byIndex, fault };
-}
-
-export const taskFiles = (publicInput: JsonValue): Map<string, Buffer> => scanPublicFiles(publicInput).files;
-
 export function publicInputIdentity(input: JsonValue): string {
   const { files } = scanPublicFiles(input);
   return files.size === 0
@@ -125,29 +79,6 @@ export function publicInputIdentity(input: JsonValue): string {
         files: Object.fromEntries([...files].map(([path, bytes]) => [path, sha256(bytes)])),
       });
 }
-
-function openedFrom(publicInput: JsonValue, byIndex: ReadonlyMap<number, Buffer>, filesDir = ""): JsonValue {
-  const record = asRecord(publicInput);
-  if (!Array.isArray(record?.files)) return publicInput;
-  return {
-    ...record,
-    files: record.files.map((row, index) => {
-      const held = asRecord(row);
-      const bytes = byIndex.get(index);
-      if (held === null || bytes === undefined || !isString(held.path)) return row;
-      const { text: _t, base64: _b, entries: _e, ...rest } = held;
-      return {
-        ...rest,
-        path: held.path,
-        ...keyIfDefined("file", filesDir === "" ? undefined : `${filesDir}/${held.path}`),
-        bytes: bytes.length,
-      };
-    }),
-  };
-}
-
-export const opened = (publicInput: JsonValue, filesDir = ""): JsonValue =>
-  openedFrom(publicInput, scanPublicFiles(publicInput).byIndex, filesDir);
 
 function unresolvedFromFile(node: JsonValue): string | null {
   const rec = asRecord(node);
@@ -200,7 +131,7 @@ function packageFault(contract: Contract, task: TaskPackage): string | null {
   const unmarkable = hasJudge(contract.objective) ? pointsFault(task.hidden) : null;
   if (unmarkable !== null) return unmarkable;
   const inlineBytes = Buffer.byteLength(
-    capturedJsonStringify(openedFrom(task.publicInput, scanned.byIndex), null, 2),
+    capturedJsonStringify(opened(task.publicInput, "", scanned.byIndex), null, 2),
     "utf8",
   );
   if (inlineBytes > INLINE_INPUT_BYTES) {

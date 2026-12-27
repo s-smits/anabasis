@@ -21,11 +21,11 @@ src/agent/backends/claude.ts	delete if	if (sessions.get(key) !== session) return
 src/agent/backends/antigravity.ts	0 -> 1	idleTimeout: 0,	unit-only	A quiet connection of one second would be closed; only a slow tool shows it.
 src/agent/backends/antigravity.ts	true -> false	await server.stop(true).catch(() => undefined);	unit-only	Whether open connections are cut at once or drained as the seat closes.
 src/kernel/verify.ts	|| -> &&	return results.length !== expect.count || (written?.measured !== null && measured === null)	unit-only	The host's own child writes one result a check and a well-formed measure, so either half only refuses a line that child never writes.
-src/audit/draft-audit.ts	> -> >=	index > (heard?.index ?? -1) && (data.to === "both" || data.to === to) ? [textOf(data.message)] : [],	equivalent	A review's message and a turn or a start are different events, so they never share a position in the log.
+src/audit/draft-audit.ts	> -> >=	index > (heard?.index ?? -1) && !blocked(data.from) && (data.to === "both" || data.to === to)	equivalent	A review's message and a turn or a start are different events, so they never share a position in the log.
 src/kernel/log.ts	0 -> 1	Buffer.concat([0, end >>> 1, end - Math.min(end, FP_BYTES)].map((from) => sliceAt(fd, from, FP_BYTES)));	equivalent	Every line of a log opens with a brace, so its first byte never differs.
 src/kernel/log.ts	< -> <=	return n < want;	equivalent	The wanted line is found, so reading on changes nothing but the time it takes.
 src/kernel/compare.ts	>= -> >	if (sumOf(plusTotalChances(sizes, mid / 100).subarray(threshold)) >= DETECTION_CHANCE) hi = mid;	equivalent	No chance on this grid equals the wanted one to its last bit.
-src/audit/judge.ts	< -> <=	return room < HEADING_ROOM ? "" : book.heading + book.sheets.map(clip).join("\n\n");	unit-only	How little room is worth a heading is a choice.
+src/audit/judge.ts	< -> <=	if (room < HEADING_ROOM) return "";	unit-only	How little room is worth a heading is a choice.
 src/harness/setup.ts	delete if	if (warm !== null) return warm;	equivalent	The same marker is read again under the lock, only later.
 src/campaign/summary.ts	< -> <=	const setting = shared.settings.findLast(({ at }) => at < began)?.data;	equivalent	at is the index of a campaign.setting event and began that of the comparison's start, so they are never equal.
 src/campaign/summary.ts	> -> >=	const within = ({ started }: { readonly started: number }) => started > index && started < until;	equivalent	index is the build's own start and started a comparison's or practice's, so they are never equal.
@@ -33,6 +33,6 @@ src/campaign/summary.ts	< -> <=	const within = ({ started }: { readonly started:
 src/examiner/session.ts	0 -> 1	let reported: number | null = 0;	unit-only	Only the Claude backend reports a cost of its own, so a test would need that program in an Examiner's seat. The share of a later ask is tested in reportedShare.
 src/kernel/trace.ts	> -> >=	const measuring = solves.some((solve) => solve.index > after && !isTrial(solve));	equivalent	solve.index is the index of a solve.started event and after that of a draft.call or -1, so they are never equal.
 src/kernel/verify.ts	true -> false	detached: true,	equivalent	Faults are planted here on Linux only, where ending bubblewrap by its own number ends every process it holds. On macOS the test of a cancel fails without the process group.
-src/campaign/admission.ts	> -> >=	sinceReference: reports.filter(({ at }) => at > refAt),	equivalent	at is the index of a comparison.started event and refAt that of a promotion or a revert, or -1, so they are never equal.
+src/campaign/scheduler.ts	> -> >=	at > refAt && (report.reading === "step" || report.reading === "no-step") && report.screened !== true,	equivalent	at is the index of a comparison.started event and refAt that of a promotion or a revert, or -1, so they are never equal.
 src/meta/digest.ts	delete if	if (FILE_HASHES.size > FILE_HASH_CAP) FILE_HASHES.clear();	equivalent	The limit only bounds memory. A hash that is not kept is computed again, with the same result.
 src/meta/digest.ts	> -> >=	if (FILE_HASHES.size > FILE_HASH_CAP) FILE_HASHES.clear();	equivalent	One entry fewer before the kept hashes are dropped. Every hash stays the same.

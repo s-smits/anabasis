@@ -21,6 +21,7 @@ import {
 import { capturedJsonStringify, parseJsonAs } from "../meta/json-runtime.ts";
 import { isRecord, isString, type JsonObject, type JsonValue, keyIfDefined } from "../meta/json-shape.ts";
 import { dirname, join, resolve } from "../meta/path.ts";
+import { availableParallelism } from "../meta/os.ts";
 import { errorMessage, warn } from "../meta/process.ts";
 import { EXAMINER_HOMES, examinerDirs, snapshotHome } from "../sandbox/policy.ts";
 import {
@@ -70,7 +71,7 @@ export async function examinerShell(shell: CommandSandbox | undefined, enters: s
   const checksNote = linked(shell, "checks")
     ? " checks/ holds the frozen check program, read-only: run it on answers of your own before you hand a task in."
     : "";
-  const sandboxNote = ` The command runs in your home directory, which holds what earlier Examiner sessions of this campaign left there and is kept for the next. It can write there and $TMPDIR, which is kept for the whole session; a path under /tmp is not: a write there is refused, or lands in a folder that does not outlive the command. It can read the host's own toolchains and public runtime roots, but no repository or private data. ${networkSentence(network)}${engines.length === 0 ? "" : ` The engines the exam's checks run are installed, and run by name: ${engines.join(", ")}. They compute; update_taskset runs the checks on the answer you send with a task.`}${checksNote}${seedNote}${sharedNote} Nothing a command starts runs on after it returns. ${enters}.`;
+  const sandboxNote = ` The command runs in your home directory, which holds what earlier Examiner sessions of this campaign left there and is kept for the next. It can write there and $TMPDIR, which is kept for the whole session; a path under /tmp is not: a write there is refused, or lands in a folder that does not outlive the command. It can read the host's own toolchains and public runtime roots, but no repository or private data. ${networkSentence(network)}${engines.length === 0 ? "" : ` The engines the exam's checks run are installed, and run by name: ${engines.join(", ")}. They compute; update_taskset runs the checks on the answer you send with a task.`}${checksNote}${seedNote}${sharedNote} Parallelize independent task or witness computations up to $ANA_SOLVE_CPUS workers, and submit tasks in batches to update_taskset where convenient. Nothing a command starts runs on after it returns. ${enters}.`;
   return codingTools(shell, ["bash", "read", "write"]).map((each) =>
     each.name === "bash" ? { ...each, description: `${each.description}${sandboxNote}` } : each,
   );
@@ -97,7 +98,13 @@ export async function inExaminerSandbox<T>(
           readAllowRoots: [...(sandbox.readAllowRoots ?? []), ...readonlyLinks.map(([, target]) => target)],
         };
   return inExamSandbox(
-    { dirs, sandbox: policy, who: "an Examiner", limits: EXAMINER_LIMITS },
+    {
+      dirs,
+      sandbox: policy,
+      who: "an Examiner",
+      limits: EXAMINER_LIMITS,
+      cpus: Math.min(availableParallelism(), Math.max(2, Math.floor(availableParallelism() / 2))),
+    },
     async ({ shell, pinned }) => {
       const { home } = dirs;
       if (keep !== undefined && existsSync(keep)) copyTree(keep, home);

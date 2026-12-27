@@ -10,7 +10,6 @@ import {
   readlinkSync,
   realpathSync,
   renameSync,
-  rmSync,
   withAsyncFileLock,
   writeFileSync,
 } from "../meta/filesystem.ts";
@@ -22,8 +21,8 @@ import { errorMessage, runtimeProcess } from "../meta/process.ts";
 import { decodeOutput, runSync } from "../meta/subprocess.ts";
 import { hasText, plural, shortList, textOr } from "../meta/text.ts";
 import { shellQuote } from "../sandbox/isolation.ts";
-import { hostScratch, releaseRoot, solveDirsAt } from "../sandbox/policy.ts";
-import { darwinToolchainInstallRoots, pinnedPythonDir } from "../sandbox/toolchain.ts";
+import { hostScratch, releaseRoot, removeWhole, solveDirsAt } from "../sandbox/policy.ts";
+import { darwinToolchainInstallRoots, PYTHON_PROBE, toolchainPathDirs } from "../sandbox/toolchain.ts";
 import { runSandboxed, sandboxBase } from "../tools/command.ts";
 import { entriesContent, sourceTreeContent } from "./programs.ts";
 
@@ -34,7 +33,7 @@ const [SETUP_CACHE_VERSION, READY_FILE, DEFAULT_SETUP_TIMEOUT, OUTPUT_TAIL_CHARS
   2000,
 ] as const;
 
-let cachedPythons: readonly string[] | undefined;
+let cachedPython: string | undefined;
 
 interface ToolchainBuild {
   readonly buildDir: string | null;
@@ -79,17 +78,25 @@ function toolchainBuildCacheRoot(): string {
   return hasText(envRoot) ? resolve(envRoot) : join(homedir(), ".cache", "anabasis", "toolchain");
 }
 
-const pythonVersions = (): readonly string[] =>
-  (cachedPythons ??= [join(pinnedPythonDir(homedir()), "python3"), "python3"].map((exe) =>
-    decodeOutput(runSync([exe, "--version"], { timeout: 5000 }).stdout),
-  ));
+const sandboxPython = (): string => {
+  if (cachedPython !== undefined) return cachedPython;
+  const exe = toolchainPathDirs()
+    .map((dir) => join(dir, "python3"))
+    .find(existsSync);
+  if (exe === undefined) return "";
+  const probed = runSync([exe, "-I", "-c", PYTHON_PROBE], { timeout: 10_000 });
+  if (probed.exitCode !== 0) {
+    throw new Error(`toolchain setup python probe failed on ${exe}`);
+  }
+  return (cachedPython = decodeOutput(probed.stdout));
+};
 
 const toolchainCacheKey = (realTree: string) =>
   hashJsonValue({
     setupVersion: SETUP_CACHE_VERSION,
     platform: runtimeProcess.platform,
     arch: runtimeProcess.arch,
-    pythons: pythonVersions(),
+    python: sandboxPython(),
     treeDigest: hashJsonValue(sourceTreeContent(realTree)),
   });
 
@@ -208,7 +215,7 @@ async function runSetupBuild(
     renameSync(part, join(cacheDir, READY_FILE));
     return { buildDir: genDir, outputDigest };
   } catch (error) {
-    rmSync(genDir, { recursive: true });
+    await removeWhole(genDir).catch(() => undefined);
     throw new Error(`toolchain setup failed: ${errorMessage(error)}`, { cause: error });
   } finally {
     await releaseRoot(dirs.root);

@@ -348,7 +348,7 @@ async function executeSolve(
       { repoRoot: request.repoRoot, otherTrees: request.otherTrees, packRoots: request.packRoots },
       "a solve",
     );
-    const seeded = seedHome(dirs.home, request.task, request.resources);
+    seedHome(dirs.home, request.task, request.resources);
     const clock: SolveClock = { started: null, seconds: limits.wallSeconds };
     const harness = await openHarness(request.harness).catch(rethrowAs(BrokenHarness));
     digest = harness.digest;
@@ -357,11 +357,9 @@ async function executeSolve(
     const defined = await solverTools(request, harness, { desk, sandbox, searchTools });
     network = await networkReach(sandbox, keyIfDefined("comparison", request.comparison));
     const prompt = systemPrompt({
-      home: dirs.home,
       guide: harness.guide,
       wallSeconds: limits.wallSeconds,
       limits,
-      ...seeded,
       capabilities,
       network,
     });

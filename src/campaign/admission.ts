@@ -6,9 +6,9 @@ import {
   eventsOf,
   type LogEvent,
   readCompact,
-  REFERENCE_KINDS,
   TRACE_KINDS,
 } from "../kernel/log.ts";
+import { billedBetween } from "../kernel/meter.ts";
 import {
   activePromotionAt,
   type Cap,
@@ -17,6 +17,7 @@ import {
   lastReports,
   latestBuilt,
   maxStalledRoundsOf,
+  pendingDecision,
   poolOf,
   referenceOf,
 } from "../kernel/reports.ts";
@@ -24,6 +25,7 @@ import { countedSolves, ended } from "../kernel/solves.ts";
 import {
   asArray,
   asString,
+  asStrings,
   isNumber,
   isString,
   type JsonObject,
@@ -35,11 +37,13 @@ import { pendingSignals } from "./opening.ts";
 
 export interface Supply {
   readonly held: number;
+  readonly freshHeld?: number;
   readonly released: number;
   readonly faults: number | null;
   readonly frozen: boolean;
   readonly billed: number | null;
   readonly markCost: number;
+  readonly roundSetup?: number;
   readonly stop: ReturnType<typeof stopRule>;
 }
 interface CompareRequest {
@@ -48,6 +52,7 @@ interface CompareRequest {
   readonly level: number;
   readonly cap: Cap | null;
   readonly judged: boolean;
+  readonly freshRound?: boolean;
 }
 export interface Plan {
   readonly patience: number;
@@ -175,26 +180,59 @@ export function stopRule(events: readonly LogEvent[]): { sinceStep: number; stop
   return { sinceStep, stop: sinceStep >= maxStalledRoundsOf(events) };
 }
 
+function roundSetupCost(events: readonly LogEvent[]): number {
+  const reports = comparisonsOf(events).filter((each): each is ReportedComparison => each.report !== null);
+  const prev = reports.at(-1);
+  if (prev === undefined) return 0;
+  const from =
+    reports.length >= 2
+      ? (reports.at(-2)?.reported ?? -1) + 1
+      : (eventsOf(events, "contract.frozen").at(-1)?.index ?? -1) + 1;
+  const prior = billedBetween(events, from, prev.at);
+  const spentSince = billedBetween(events, prev.reported + 1);
+  return Math.max(0, prior - spentSince);
+}
+
 export function supplyOf(events: readonly LogEvent[]): Supply {
   const { frontier, released } = poolOf(events);
   const reading = eventsOf(events, "checker.read").at(-1)?.event.data.faults;
+  const used = new Set(
+    comparisonsOf(events).flatMap(({ report }) => (report === null ? [] : asStrings(report.versions))),
+  );
+  const freshHeld =
+    pendingDecision(events) === null
+      ? frontier.filter((version) => !used.has(version)).length
+      : frontier.length;
   return {
     held: frontier.length,
+    freshHeld,
     released,
     faults: Array.isArray(reading) ? reading.length : null,
     frozen: frozenChecker(events) !== null,
     billed: billedRate(ended(countedSolves(events))),
     markCost: judgingCost(events),
+    roundSetup: roundSetupCost(events),
     stop: stopRule(events),
   };
 }
 
-function sizeOf(supply: Supply, wanted: Pick<CompareRequest, "target" | "level" | "solves" | "judged">) {
+function sizeOf(
+  supply: Supply,
+  wanted: Pick<CompareRequest, "target" | "level" | "solves" | "judged" | "freshRound">,
+) {
   const scored = Math.min(wanted.target, supply.held);
+  const available = wanted.freshRound === true ? (supply.freshHeld ?? supply.held) : supply.held;
   const floor = comparisonFloor(wanted.level);
   const marks = wanted.judged ? 2 * wanted.solves : 0;
-  const priced = Math.max(scored, poweredFloor(wanted.level, wanted.target));
-  return { scored, floor, test: 2 * priced * wanted.solves, judging: marks * supply.markCost * priced };
+  const priced = Math.max(Math.min(wanted.target, available), poweredFloor(wanted.level, wanted.target));
+  const setup = wanted.freshRound === true && available < floor ? (supply.roundSetup ?? 0) : 0;
+  return {
+    scored,
+    floor,
+    test: 2 * priced * wanted.solves,
+    judging: marks * supply.markCost * priced,
+    setup,
+  };
 }
 
 const stopped = ({ stop }: Supply) =>
@@ -204,10 +242,12 @@ const stopped = ({ stop }: Supply) =>
   ] as const;
 
 export function refusals(supply: Supply, wanted: CompareRequest) {
-  const { scored, floor, test, judging } = sizeOf(supply, wanted);
+  const { scored, floor, test, judging, setup } = sizeOf(supply, wanted);
   const { cap } = wanted;
   const [size = ""] = sizeLines(scored, wanted.level);
-  const price = supply.billed === null ? null : test * supply.billed + judging;
+  const cushion =
+    cap !== null && supply.billed !== null ? Math.max(0, cap.reserve - supply.billed - judging) : 0;
+  const price = supply.billed === null ? null : test * supply.billed + judging + cushion + setup;
   const rows = [
     [
       "no-held",
@@ -229,7 +269,10 @@ export function refusals(supply: Supply, wanted: CompareRequest) {
       ? [
           {
             code: "cap-short" as const,
-            why: `budget cap of $${cap.dollars.toFixed(2)} is below the estimated $${price.toFixed(2)} needed for ${String(test)} comparison solves (based on mean spend so far): comparison would be cut short and unscored`,
+            why:
+              setup > 0
+                ? `budget cap of $${cap.dollars.toFixed(2)} is below the estimated $${price.toFixed(2)} needed for another round ($${setup.toFixed(2)} prior pre-comparison spend plus $${(price - setup).toFixed(2)} for ${String(test)} comparison solves)`
+                : `budget cap of $${cap.dollars.toFixed(2)} is below the estimated $${price.toFixed(2)} needed for ${String(test)} comparison solves (based on mean spend so far): comparison would be cut short and unscored`,
           },
         ]
       : []),
@@ -408,16 +451,17 @@ export function campaignState(events: readonly LogEvent[], plan: Plan) {
     waiting === null
       ? null
       : (reports.findLast(({ fresh: cand, old }) => cand === waiting && old === reference) ?? null);
-  const refAt = eventsOf(events, REFERENCE_KINDS).at(-1)?.index ?? -1;
+  const freshRound = pendingDecision(events) === null && reports.length > 0;
   return {
     events,
     plan,
     supply,
     signals: pendingSignals(events),
-    refused: new Set<string>(refusals(supply, compareRequestOf(plan)).map(({ code }) => code)),
+    refused: new Set<string>(
+      refusals(supply, { ...compareRequestOf(plan), freshRound }).map(({ code }) => code),
+    ),
     all,
     reports,
-    sinceReference: reports.filter(({ at }) => at > refAt),
     waiting,
     read,
   };

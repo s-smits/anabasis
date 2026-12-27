@@ -839,12 +839,19 @@ async function checkBenchPreview(dir: string) {
   writeFileSync(sitting, "#!/bin/sh\necho Python 3.12\n");
   chmodSync(sitting, 0o755);
   const repo = join(import.meta.dir, "..");
-  const runs = (entry: Partial<typeof STATS> & { minPromo?: number }, ...args: string[]) =>
+  const runsWith = (
+    entry: Partial<typeof STATS> & { minPromo?: number },
+    extra: Record<string, string>,
+    ...args: string[]
+  ) =>
     made.runScriptAsync("tools/runs/cli.ts", args, {
       ANA_HOSTS: JSON.stringify([{ name: "bench", ssh: "you@bench", tree: repo, bun: capturedExecPath }]),
       EVAL_RUNNER: JSON.stringify([{ ...STATS, store: dir, sitting, ...entry }]),
       FAKE_EXECUTE: "1",
+      ...extra,
     });
+  const runs = (entry: Partial<typeof STATS> & { minPromo?: number }, ...args: string[]) =>
+    runsWith(entry, {}, ...args);
   const preview = (entry: Parameters<typeof runs>[0], ...flags: string[]) =>
     runs(entry, "bench", RUN, ...flags);
   append(log, "campaign.opened", { starter: "s" });
@@ -956,6 +963,20 @@ async function checkBenchPreview(dir: string) {
     code: 1,
     err: containing("reserved baseline prefix"),
   });
+  expect(
+    await runsWith(
+      {},
+      { ANA_PYTHON: "9.9.9" },
+      "bench",
+      RUN,
+      "--harness",
+      DIGEST,
+      "--as",
+      "pi-oos",
+      "--login",
+      "3",
+    ),
+  ).toMatchObject({ code: 1, err: containing("bench is out of step where a seat would find it") });
   const capped = await preview(
     {},
     "--harness",

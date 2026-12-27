@@ -1,5 +1,6 @@
 import type { Limits } from "../kernel/solves.ts";
-import { INLINE_INPUT_BYTES, instructionOf, opened, taskFiles } from "../kernel/task.ts";
+import { INLINE_INPUT_BYTES, instructionOf } from "../kernel/task.ts";
+import { opened, taskFiles } from "../kernel/answer-files.ts";
 import { boundText, plural } from "../meta/text.ts";
 import { GUIDE_FILE, INSTRUCTION_FILE } from "../meta/bundle-layout.ts";
 import { sha256 } from "../meta/digest.ts";
@@ -18,7 +19,6 @@ export interface PublicTask {
 }
 
 interface PromptEnvelope {
-  readonly home: string;
   readonly guide: string | null;
   readonly capabilities?: HarnessCapabilities | undefined;
   readonly addendum: string;
@@ -26,11 +26,9 @@ interface PromptEnvelope {
 }
 
 export interface SolvePromptContext {
-  readonly home: string;
   readonly guide: string | null;
   readonly wallSeconds: number;
   readonly limits: Pick<Limits, "shellDefaultSeconds" | "shellMaxSeconds" | "modelTurns">;
-  readonly files: number;
   readonly capabilities?: HarnessCapabilities | undefined;
   readonly network: NetworkReach;
 }
@@ -58,14 +56,14 @@ function workspaceInstruction(publicInput: JsonValue, resources: readonly Public
   return `${[...body, ...extras].join("\n\n")}\n`;
 }
 
-function duty({ wallSeconds, limits, files }: SolvePromptContext): string {
+function duty({ wallSeconds, limits }: SolvePromptContext): string {
   const budget = `${String(Math.round(wallSeconds / 60))} minutes${
     limits.modelTurns === undefined ? "" : ` and ${plural(limits.modelTurns, "turn")}`
   }`;
   const given = `Limit: ${budget} (usage is appended to tool results; unsubmitted work is lost at the limit).`;
   return [
     "Complete the task with the available tools and submit one answer meeting every requirement; write complete working files, not fragments.",
-    `Requirements are in ${INSTRUCTION_FILE}${files === 0 ? "" : ` with ${plural(files, "task file")} in your working directory`}.`,
+    `Requirements are in ${INSTRUCTION_FILE}.`,
     "Write deliverables in your working directory and call submit (captures created or modified files).",
     given,
   ].join(" ");
@@ -171,7 +169,6 @@ export function sandboxEnvironment(args: SandboxEnvironmentArgs): string {
 }
 
 export const promptEnvelope = ({
-  home,
   guide,
   capabilities,
   addendum,
@@ -191,14 +188,12 @@ export const promptEnvelope = ({
           `<project_context>\n<project_instructions path="${GUIDE_FILE}">\n${guide}\n</project_instructions>\n</project_context>`,
         ]),
     ...(capBlock === null ? [] : [capBlock]),
-    `<cwd>\n${home.replaceAll("\\", "/")}\n</cwd>`,
     `<environment>\n${env}\n</environment>`,
   ].join("\n\n");
 };
 
 export const systemPrompt = (context: SolvePromptContext): string =>
   promptEnvelope({
-    home: context.home,
     guide: context.guide,
     capabilities: context.capabilities,
     addendum: duty(context),
@@ -236,7 +231,7 @@ export function seedHome(
   home: string,
   { publicInput }: Pick<PublicTask, "publicInput">,
   resources: readonly PublicResource[],
-): Pick<SolvePromptContext, "files"> {
+): void {
   const files = taskFiles(publicInput);
   for (const [path, bytes] of files) {
     const target = join(home, path);
@@ -244,5 +239,4 @@ export function seedHome(
     writeFileSync(target, bytes);
   }
   writeFileSync(join(home, INSTRUCTION_FILE), workspaceInstruction(publicInput, resources), "utf8");
-  return { files: files.size };
 }

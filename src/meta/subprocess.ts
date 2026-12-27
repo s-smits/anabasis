@@ -1,3 +1,5 @@
+import { type ChildProcess, spawn as nodeSpawn } from "node:child_process";
+import type { Readable, Writable } from "node:stream";
 import {
   closeSync,
   lockExclusiveSync,
@@ -411,6 +413,41 @@ export function release(file: string, restore = ""): void {
   } catch {
     // A record left behind reads as free once this process ends.
   }
+}
+
+const STDERR_TAIL_CHARS = 2048;
+
+export function spawnWithSecretFd(
+  command: string,
+  args: readonly string[],
+  options: {
+    readonly cwd?: string;
+    readonly env: Record<string, string | undefined>;
+    readonly signal?: AbortSignal;
+    readonly secret: string;
+  },
+): ChildProcess & { readonly stdin: Writable; readonly stdout: Readable; readonly stderrTail: () => string } {
+  const child = nodeSpawn(command, args, {
+    ...keyIfDefined("cwd", options.cwd),
+    env: options.env,
+    stdio: ["pipe", "pipe", "pipe", "pipe"],
+    ...keyIfDefined("signal", options.signal),
+  });
+  let tail = "";
+  const redact = (text: string) =>
+    options.secret === "" ? text : text.replaceAll(options.secret, "[redacted]");
+  child.stderr?.on("data", (chunk: Buffer | string) => {
+    tail = redact(`${tail}${String(chunk)}`).slice(-STDERR_TAIL_CHARS);
+  });
+  child.stderr?.on("error", () => undefined);
+  const fd3 = child.stdio[3];
+  if (fd3 !== null && fd3 !== undefined && "end" in fd3) {
+    fd3.on("error", () => undefined);
+    fd3.end(options.secret);
+  }
+  const { stdin, stdout } = child;
+  if (stdin === null || stdout === null) throw new Error("spawnWithSecretFd did not open stdin/stdout pipes");
+  return Object.assign(child, { stdin, stdout, stderrTail: () => tail.trim() });
 }
 
 export async function pooled<Item, Result>(

@@ -38,7 +38,6 @@ import {
   type StepTest,
   type Tally,
   testOf,
-  UNMEASURED,
   unsolved,
   validCount,
   validTied,
@@ -96,9 +95,8 @@ export interface Report {
   readonly valid: Valid | null;
   readonly billed: { readonly old: number | null; readonly fresh: number | null } | null;
   readonly frontier: (Entered & { readonly detectable?: number | null; readonly falseRate?: number }) | null;
-  readonly retained: Entered | typeof UNMEASURED | null;
+  readonly retained: Entered | null;
   readonly families: Readonly<Record<string, { readonly frontier: Tally }>> | null;
-  readonly overlap: { readonly with: string; readonly tasks: readonly string[] } | null;
   readonly noise:
     | (Tested & {
         readonly flips: number | null;
@@ -162,7 +160,6 @@ export const NOTHING = {
   frontier: null,
   retained: null,
   families: null,
-  overlap: null,
   valid: null,
   billed: null,
   noise: null,
@@ -306,7 +303,14 @@ function turnsOf(solves: readonly Solve[], pairs: readonly Paired[]): NonNullabl
 
 export function reportIn(found: JsonObject): Report {
   const data: JsonObject = { ...NOTHING, ...found, counted: asRecord(found.counted) };
-  return parseJsonAs<Report>(Object.fromEntries(REPORT_KEYS.map((key) => [key, data[key] ?? null])));
+  return parseJsonAs<Report>(
+    Object.fromEntries(
+      REPORT_KEYS.map((key) => [
+        key,
+        key === "retained" && data[key] === "unmeasured" ? null : (data[key] ?? null),
+      ]),
+    ),
+  );
 }
 
 export function reported(events: readonly LogEvent[], id: string): Report | null {
@@ -564,14 +568,13 @@ export function compared(all: readonly LogEvent[], fixed: ComparisonSpec, labels
       falseRate: power(tested.differences, 0.5, fixed.level, method),
     },
     frontier: { tasks: fixed.tasks, aside, ...tested, of: pairs.map(({ task }) => task) },
-    retained: UNMEASURED,
+    retained: null,
     families: Object.fromEntries(
       [...new Set(fixed.tasks.map(familyOf))].map((family) => {
         const { wins, losses, ties } = testOf(familyDiffs.get(family) ?? [], "sign");
         return [family, { frontier: { wins, losses, ties } }] as const;
       }),
     ),
-    overlap: null,
     valid: validOf(all, fixed, { coverage, first, pairs, scorable }),
     billed: billedIn(pairs),
     noise,

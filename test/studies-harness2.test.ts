@@ -835,7 +835,6 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
         "<project_context>",
         "Keep general method.",
         "built on other tasks of related kinds",
-        "<cwd>",
         "<environment>",
         "cd does not persist between commands",
         "a path under /tmp is not",

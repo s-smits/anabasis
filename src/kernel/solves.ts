@@ -75,20 +75,24 @@ export function acceptedAnswers(
   events: readonly LogEvent[],
   version: string | undefined,
   log?: string,
+  allowSolve?: (solve: string) => boolean,
 ): { readonly answer: JsonValue; readonly files: FileManifest[] }[] {
   const taskId = proposalsOf(events).findLast((proposal) => proposal.version === version)?.taskId ?? null;
   const wrong = new Set<unknown>([...wrongPassesIn(events), ...calibrationsOf(events).map(({ id }) => id)]);
-  const rows = eventsOf(events, ["task.feasible", "verdict"]).flatMap(({ index, event }) => {
-    const { kind, data } = event;
-    const matched =
-      (kind === "task.feasible" && data.version === version) ||
-      (kind === "verdict" &&
-        taskId !== null &&
-        data.task === taskId &&
-        data.kind === "pass" &&
-        !wrong.has(data.solve));
-    return matched ? [{ logIndex: logIndexOf(event, index), data }] : [];
-  });
+  const rows = eventsOf(events, ["task.feasible", "verdict"])
+    .flatMap(({ index, event }) => {
+      const { kind, data } = event;
+      const matched =
+        (kind === "task.feasible" && data.version === version) ||
+        (kind === "verdict" &&
+          taskId !== null &&
+          data.task === taskId &&
+          data.kind === "pass" &&
+          !wrong.has(data.solve) &&
+          (allowSolve === undefined || (isString(data.solve) && allowSolve(data.solve))));
+      return matched ? [{ kind, logIndex: logIndexOf(event, index), data }] : [];
+    })
+    .toSorted((a, b) => Number(a.kind !== "task.feasible") - Number(b.kind !== "task.feasible"));
   const missing = new Set(
     rows.flatMap(({ logIndex, data }) => (data.answer === undefined ? [logIndex] : [])),
   );

@@ -563,7 +563,7 @@ describe("rubric sensitivity, baselines, and probe edges", () => {
       width: 2,
     });
 
-  it("classifies flat, binary, ceiling, unprobed, baseline separation/trade-offs, lower-is-better, and hidden-swap faults", async () => {
+  it("classifies flat, binary, unprobed, baseline separation/trade-offs, lower-is-better, and hidden-swap faults", async () => {
     const twoItems = {
       ...UNIT,
       items: [
@@ -592,17 +592,14 @@ describe("rubric sensitivity, baselines, and probe edges", () => {
       });
     for (const [span, kinds] of [
       [[0.2, 0.9], ["note flat flat-item"]],
-      [
-        [0.32, 0.5],
-        ["note ceiling accuracy", "note flat flat-item"],
-      ],
+      [[0.32, 0.5], ["note flat flat-item"]],
       [
         [0.01, 0.99],
         ["note binary accuracy", "note flat flat-item"],
       ],
       [
         [0, 0.01],
-        ["fault hidden", "note binary accuracy", "note ceiling accuracy", "note flat flat-item"],
+        ["fault hidden", "note binary accuracy", "note flat flat-item"],
       ],
     ] as const) {
       expect([
@@ -616,7 +613,6 @@ describe("rubric sensitivity, baselines, and probe edges", () => {
       ]).toEqual([span, [...kinds]]);
     }
     expect(kindsOf(await rubricRead([null, null, null], [0.2, 0.9]))).toEqual([
-      "note ceiling accuracy",
       "note unprobed accuracy",
       "note unprobed flat-item",
     ]);
@@ -744,7 +740,7 @@ describe("rubric sensitivity, baselines, and probe edges", () => {
       { "ex-001": { spec: { ph: 0.8, cost: 0.95, stuck: 0.7 }, base: { ph: 0.81, cost: 0.3, stuck: 0.69 } } },
       [1],
     );
-    expect(kindsOf(singlePair)).toEqual(["note ceiling stuck"]);
+    expect(kindsOf(singlePair)).toEqual([]);
 
     const lowerRead = (baseMass: number) =>
       probeRead({

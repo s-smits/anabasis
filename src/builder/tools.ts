@@ -72,13 +72,7 @@ import {
   readSolveCalls,
   snapshot,
 } from "./store.ts";
-import {
-  measuredClause,
-  type ModePrompts,
-  replicateDivergence,
-  sandboxNotice,
-  workingLine,
-} from "./prompt.ts";
+import { measuredClause, type ModePrompts, sandboxNotice, workingLine } from "./prompt.ts";
 import { DELIVERED, layDelivered } from "./delivered.ts";
 import type { BuildRequest, PracticeTask } from "./session.ts";
 
@@ -524,7 +518,6 @@ async function formatPracticeResults(
     flat.map(({ solve }) => solve),
   );
   const folded = { practice: focused, solves, verdicts: verdictsOf(events) };
-  const passOf = passedIn(solves);
   const last = new Map(flat.map(({ task }, at) => [task.version, at]));
   const programs = installedPrograms(ran.harness.toolTree);
   const { lineFor, summary } = pairedSummary(bench, folded, under);
@@ -541,12 +534,6 @@ async function formatPracticeResults(
         ? [
             recordText(focused, task.version, folded.verdicts, { against, name }, under),
             lineFor(task.version),
-            replicateDivergence(
-              (focused.records.get(task.version)?.get(ran.harness.digest)?.solves ?? []).map((id) => ({
-                passed: passOf(id),
-                files: folded.verdicts.get(id)?.files ?? [],
-              })),
-            ),
           ]
             .filter(Boolean)
             .join(" ")

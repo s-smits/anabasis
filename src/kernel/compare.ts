@@ -79,7 +79,6 @@ interface PairScope {
 }
 
 const DETECTION_CHANCE = 0.8;
-export const UNMEASURED = "unmeasured" as const;
 export const DEFAULT_LEVEL = 0.15;
 export const SCREEN_TASKS = 10;
 export const SCREEN_MIN_TASKS = 12;
@@ -530,10 +529,13 @@ export function decidedBy(pair: Paired): DecidingFactor | null {
   if (sign === 0) return null;
   if (Math.sign(wholePoints(validity)) === sign) return "validity";
   if (pair.marked !== undefined) {
-    const { code } = pair.marked;
-    return code !== null && Math.sign(codeGainTotal({ ...pair, objective: { ...MARKED, ...code } })) === sign
-      ? "code"
-      : "judge";
+    const { code, shares } = pair.marked;
+    if (code === null) return "judge";
+    const [codeTotal, shareTotal] = [
+      codeGainTotal({ ...pair, objective: { ...MARKED, ...code } }),
+      codeGainTotal({ ...pair, objective: { ...MARKED, ...shares } }),
+    ];
+    return sign * codeTotal > 0 && sign * codeTotal >= sign * shareTotal ? "code" : "judge";
   }
   if (judged === null) return "code";
   return Math.sign(wholePoints(judgedGainTotal(pair, judged.weights, judged.votes, true) * judged.scale)) ===

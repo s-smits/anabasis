@@ -37,7 +37,6 @@ import {
 import { basename, dirname, join, relative, resolve } from "../meta/path.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, isString, keyIfDefined } from "../meta/json-shape.ts";
-import { pooled } from "../meta/subprocess.ts";
 import { asError, errorMessage } from "../meta/process.ts";
 import { hasText, nonblankLines, plural, pushTo, shortList } from "../meta/text.ts";
 import { shellQuote, toolTreeEnv } from "../sandbox/isolation.ts";
@@ -459,10 +458,9 @@ function checkSummary(
     readonly dir: string;
     readonly toolBuild: string | null;
     readonly env: string | null;
-    readonly bins: readonly string[];
   },
 ): string {
-  const { harness, dir, env, bins } = checked;
+  const { harness, dir, env } = checked;
   const programs = installedPrograms(harness.toolTree, checked.toolBuild);
   const docs = installedDocs(harness.toolTree).map(({ name }) => name);
   const ruleIds = [...new Set(bench.request.contract.rules.map(({ id }) => id).filter((id) => id !== ""))];
@@ -505,7 +503,6 @@ function checkSummary(
       : `Guide: ${plural(nonblankLines(harness.guide), "line")} (${formatBytes(guideBytes)})${info.hasSplit ? ` (text after "Validity and score" is ignored)` : ""}.`,
     opening !== 0 && `Opening overhead: ~${String(opening)} tokens/turn (guide + tool schemas).`,
     env,
-    listed("Startup check (clean PYTHONPATH)", bins, "; "),
     formatForeignFiles(harness.toolTree),
     listed("Tree faults", faults),
     ...portability,
@@ -548,55 +545,7 @@ export function exactPracticeSummary(
   return `${parts.join(", ")} on these exact bytes`;
 }
 
-const BIN_SMOKE_ERR_RE =
-  /(?:ModuleNotFoundError|ImportError|SyntaxError|syntax error|Cannot find (?:module|package)|command not found|bad interpreter|No solution found|Failed to (?:fetch|download))/u;
-const [BIN_SMOKE_CAP, BIN_SMOKE_TIMEOUT, BINS_AT_ONCE, ENV_CHECK_SECONDS] = [12, 5, 3, 15];
-const CANNOT_START: ReadonlySet<number | null> = new Set([126, 127]);
-
-async function checkBinSmoke(
-  sandbox: CommandSandbox,
-  tools: Harness["tools"],
-  signal?: AbortSignal,
-): Promise<string[]> {
-  const { toolTree, toolBuild: build = null } = sandbox;
-  const binsIn = (base: string | null, prefix: string, native: Harness["tools"]) => {
-    if (base === null) return [];
-    const dir = join(base, "bin");
-    if (!existsSync(dir)) return [];
-    return readdirSync(dir)
-      .filter((name) => {
-        const stat = lstatSync(join(dir, name));
-        return !stat.isDirectory() && (stat.isSymbolicLink() || (stat.mode & 0o111) !== 0);
-      })
-      .toSorted()
-      .map((name) => ({
-        label: `${prefix}bin/${name}`,
-        path: join(dir, name),
-        arg: native.some((entry) => entry.name === name) ? "{}" : "--help",
-      }));
-  };
-  const targets = [...binsIn(toolTree, "", tools), ...binsIn(build, "build/", [])].slice(0, BIN_SMOKE_CAP);
-  const issues = await pooled(targets, BINS_AT_ONCE, async (target): Promise<string | null> => {
-    try {
-      const cmd = `w=$(mktemp -d "$TMPDIR/wk.XXXXXX") && trap 'rm -rf "$w"' EXIT && mkdir "$w/cache" "$w/home" && (cd "$w/home" && env ${build === null ? "-u PYTHONPATH " : ""}UV_OFFLINE=1 PIP_NO_INDEX=1 PYTHONNOUSERSITE=1 UV_CACHE_DIR="$w/cache" ${shellQuote(target.path)} ${target.arg}) </dev/null >/dev/null`;
-      const { exitCode, output } = await captureSandboxed(sandbox, cmd, {
-        timeout: BIN_SMOKE_TIMEOUT,
-        envScript: build !== null,
-        signal,
-      });
-      if (exitCode === 0) return null;
-      const lines = output.split("\n").map((each) => each.trim());
-      const line =
-        lines.find((each) => BIN_SMOKE_ERR_RE.test(each)) ??
-        (CANNOT_START.has(exitCode) ? (lines.findLast(Boolean) ?? `exit ${String(exitCode)}`) : null);
-      return line === null ? null : `${target.label}: ${line.slice(0, 140)}`;
-    } catch (error) {
-      const said = errorMessage(error).replace(/^timeout:(\d+)$/u, `timed out after $1s on ${target.arg}`);
-      return `${target.label}: ${said.slice(0, 140)}`;
-    }
-  });
-  return issues.filter(isString);
-}
+const ENV_CHECK_SECONDS = 15;
 
 async function checkEnvScript(
   sandbox: CommandSandbox,
@@ -637,12 +586,9 @@ export function checkTool(bench: Checkable, sandbox: CommandSandbox): AgentTool 
           built?.buildDir != null
             ? { ...sandbox, toolTree: harness.toolTree, toolBuild: built.buildDir }
             : sandbox;
-        const [env, bins] = await Promise.all([
-          checkEnvScript(checkSandbox, harness.toolTree, context.abortSignal),
-          checkBinSmoke(checkSandbox, harness.tools, context.abortSignal),
-        ]);
+        const env = await checkEnvScript(checkSandbox, harness.toolTree, context.abortSignal);
         context.abortSignal?.throwIfAborted();
-        return text(checkSummary(bench, { harness, dir, toolBuild: built?.buildDir ?? null, env, bins }));
+        return text(checkSummary(bench, { harness, dir, toolBuild: built?.buildDir ?? null, env }));
       }),
   });
 }

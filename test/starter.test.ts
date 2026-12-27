@@ -48,7 +48,6 @@ const WITHIN = {
     { staff: "bo", shift: "late" },
   ],
 };
-const OVER = { assignments: [...WITHIN.assignments, { staff: "ann", shift: "late" }] };
 
 const root = realpathSync.native(mkdtempSync(join(tmpdir(), "ana-starter-test-")));
 const dir = join(root, "starter");
@@ -100,7 +99,6 @@ describe("the Starter and its worked harness", () => {
         for (const [file, value] of [
           ["public/task.json", TASK],
           ["rota.json", WITHIN],
-          ["over.json", OVER],
           ["limits.json", TASK.publicInput],
         ] as const) {
           writeFileSync(join(dirs.home, file), JSON.stringify(value));
@@ -122,7 +120,7 @@ describe("the Starter and its worked harness", () => {
         if (planner?.name !== "plan-rota") throw new Error("Missing the worked tool");
         expect(planner.parameters).toMatchObject({
           required: ["limits", "out"],
-          properties: { draft: { type: "string" } },
+          properties: { limits: { type: "string" }, out: { type: "string" } },
         });
         expect(JSON.stringify(planner.parameters)).not.toContain("~optional");
         const execute = async (tool: AgentTool, args: Record<string, string | boolean>) => {
@@ -164,28 +162,29 @@ from pathlib import Path
 load = lambda name: json.loads(Path("..", name).read_text())
 limits = load("limits.json")
 print(sum(hours for hours, cap in assess(load("rota.json"), limits).values()))
-print(plan(limits, lambda shift: shift["id"]) == plan(limits, lambda shift: 0))
+print(plan(limits) == plan(limits, lambda shift: -shift["hours"]))
+for bad, want in [({"assignments": []}, "uncovered shifts"), ({"assignments": [{"staff": "nope", "shift": "early"}]}, "unknown staff")]:
+    try:
+        assess(bad, limits)
+        assert False
+    except ValueError as err:
+        assert want in str(err)
 PY`,
         });
         expect(said(imported).trim()).toBe("14\nTrue");
         writeFileSync(join(dirs.home, "public", "unrelated.json"), "{");
-        writeFileSync(
-          join(dirs.home, "gap.json"),
-          JSON.stringify({ assignments: WITHIN.assignments.slice(0, 1) }),
-        );
         expect(readHarnessFiles(example, [], []).campaignRefFiles).toEqual([]);
-        for (const draft of ["gap.json", "absent.json"]) {
-          expect(said(await run({ draft }))).toEndWith("Command exited with code 2");
-          expect(existsSync(join(dirs.home, "new"))).toBe(false);
-        }
-        const asked = { limits: "limits.json", out: "new/best.json" };
-        expect(await byPath({ ...asked, draft: "gap.json" })).toContain("uncovered shifts");
-        const compared = said(await run({ draft: "over.json" }));
-        expect(compared).toContain("your draft: 2 hours over the limits (ann 14 of 12, bo 6 of 8)");
-        expect(compared).toContain(
-          "Saved 'as listed' to new/best.json. Equally good rotas differ on: nothing.",
+        expect(said(await run({ limits: "absent.json" }))).toEndWith("Command exited with code 2");
+        expect(existsSync(join(dirs.home, "new"))).toBe(false);
+        expect(await byPath({ limits: "limits.json", out: "new/best.json", extra: "bad" })).toContain(
+          "unknown extra",
         );
-        expect(await byPath({ ...asked, draft: "over.json" })).toBe(compared);
+        const asked = { limits: "limits.json", out: "new/best.json" };
+        const planned = said(await run());
+        expect(planned).toContain(
+          "Saved heuristic (longest-first greedy) rota to new/best.json: 0 hours over the limits (ann 8 of 12, bo 6 of 8). A better schedule may exist.",
+        );
+        expect(await byPath(asked)).toBe(planned);
         expect(readFileSync(join(dirs.home, "new", "best.json"), "utf8").replaceAll(" ", "")).toBe(
           JSON.stringify(WITHIN),
         );
@@ -203,19 +202,7 @@ PY`,
         });
         const chosen = await run();
         expect(chosen.isError).not.toBe(true);
-        expect(said(chosen)).toContain("as listed: 2 hours over the limits (ann 10 of 8, bo 3 of 8)");
-        expect(said(chosen)).toContain(
-          "Saved 'longest first' to new/best.json. Equally good rotas differ on: nothing.",
-        );
-        limitsAre({
-          staff: staff(10, 9),
-          shifts: [
-            { id: "a", hours: 2 },
-            { id: "b", hours: 8 },
-            { id: "c", hours: 7 },
-          ],
-        });
-        expect(said(await run())).toContain("Equally good rotas differ on: b, c.");
+        expect(said(chosen)).toContain("0 hours over the limits (ann 8 of 8, bo 5 of 8)");
         for (const command of ["plan-rota", "plan-rota '[]'"])
           expect(said(await execute(shell, { command }))).toEndWith("Command exited with code 2");
         limitsAre({
@@ -225,9 +212,13 @@ PY`,
             { id: "late", hours: 2.2 },
           ],
         });
-        expect(said(await run())).toContain("as listed: 0 hours over the limits (ann 3.3 of 3.3, bo 0 of 1)");
+        expect(said(await run())).toContain("0 hours over the limits (ann 3.3 of 3.3, bo 0 of 1)");
         limitsAre({ staff: staff(1, 1), shifts: [{ id: "early", hours: 8 }] });
-        expect(said(await run())).toEndWith("Command exited with code 1");
+        const overRun = await run();
+        expect(overRun.isError).not.toBe(true);
+        expect(said(overRun)).toContain("7 hours over the limits");
+        expect(said(overRun)).not.toContain("Command exited with code");
+        expect(EXAMPLE.guide).not.toContain("import");
       } finally {
         rmSync(dirs.root, { recursive: true, force: true });
         rmSync(dirs.host, { recursive: true, force: true });

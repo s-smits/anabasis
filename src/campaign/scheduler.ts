@@ -1,11 +1,12 @@
 import { unadmitted } from "../kernel/acceptance.ts";
 import { poweredFloor } from "../kernel/compare.ts";
-import { eventsOf, type LogEvent } from "../kernel/log.ts";
+import { eventsOf, type LogEvent, REFERENCE_KINDS } from "../kernel/log.ts";
 import { freshPractice, headroomStatus, INTERRUPTED, pendingDecision, poolOf } from "../kernel/reports.ts";
 import { nonRetryableProvider } from "../kernel/solve.ts";
 import { taskSets } from "../kernel/task.ts";
 import { asArray, isString, numberOf, textOf } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
+import { fixedIn, judgingLeft, NO_LABELS, rejections, solvesUnder } from "./comparison.ts";
 import { awaitingPromotion, draftRecord, openingOf } from "./opening.ts";
 import {
   campaignState,
@@ -43,6 +44,8 @@ const ROWS: readonly {
       if (ended?.move === "end" && ended.ending === "budget") {
         const pending = pendingPromotion(state);
         if (pending !== null) return { ...pending, code: "step" };
+        const marksOnly = unfinishedMarksOnly(state);
+        if (marksOnly !== null) return { ...marksOnly, code: "unfinished" };
       }
       return ended;
     },
@@ -63,11 +66,6 @@ export function nextAction(events: readonly LogEvent[], plan: Plan): ScheduledAc
   }
   throw new Error("the decision table's last row names a move for every log");
 }
-
-export const unpromoted = (events: readonly LogEvent[], harness: string): string | null =>
-  awaitingPromotion(events).includes(harness)
-    ? null
-    : `harness ${short(harness)} has not beaten the harness it met in a comparison yet`;
 
 function idleSessions({ events }: CampaignState): number {
   const since = pendingDecision(events)?.after ?? -1;
@@ -296,6 +294,34 @@ function tasks(state: CampaignState): Move | null {
 export const tasksToAskFor = (events: readonly LogEvent[], plan: Plan): number =>
   shortBy(campaignState(events, plan));
 
+function unfinishedMarksOnly(state: CampaignState): Move | null {
+  const { events, plan, supply, all } = state;
+  const { left } = plan;
+  if (left === null) return null;
+  const open = all.find(({ report }) => report === null);
+  if (open === undefined) return null;
+  const fixed = fixedIn(events, open.id);
+  if (fixed === null) return null;
+  const held = new Set(taskSets(events).held);
+  const active = new Set(fixed.tasks.filter((task) => held.has(task)));
+  if (rejections(events, fixed, NO_LABELS).some(({ task, ruling }) => ruling === null && active.has(task)))
+    return null;
+  const counted = Map.groupBy(
+    solvesUnder(events, fixed).filter(({ counts }) => counts),
+    ({ under }) => under.task,
+  );
+  const solvesDone = [...active].every((task) => {
+    const row = counted.get(task) ?? [];
+    return (
+      row.filter(({ under }) => under.harness === fixed.old).length >= fixed.solves &&
+      row.filter(({ under }) => under.harness === fixed.fresh).length >= fixed.solves
+    );
+  });
+  if (!solvesDone) return null;
+  const marks = fixed.judge === undefined ? 0 : judgingLeft(events, fixed).size;
+  return marks === 0 || left.dollars >= marks * supply.markCost ? unfinished(state) : null;
+}
+
 function unfinished({ all }: CampaignState): Move | null {
   const open = all.find(({ report }) => report === null);
   return open === undefined
@@ -320,9 +346,11 @@ function pendingPromotion({ events }: CampaignState): Move | null {
       };
 }
 
-function noRoom({ sinceReference, plan }: CampaignState): Move | null {
-  const scored = sinceReference.filter(
-    ({ report }) => (report.reading === "step" || report.reading === "no-step") && report.screened !== true,
+function noRoom({ events, reports, plan }: CampaignState): Move | null {
+  const refAt = eventsOf(events, REFERENCE_KINDS).at(-1)?.index ?? -1;
+  const scored = reports.filter(
+    ({ at, report }) =>
+      at > refAt && (report.reading === "step" || report.reading === "no-step") && report.screened !== true,
   );
   const closed = scored.slice(scored.findLastIndex(({ report }) => headroomStatus(report) === "open") + 1);
   return closed.length >= plan.patience

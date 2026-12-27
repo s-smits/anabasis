@@ -57,6 +57,7 @@ import {
   practisedSnapshot,
   readSolveCalls,
   snapshot,
+  unimportedModules,
 } from "./store.ts";
 import { type ModePrompts, sandboxNotice, workingLine } from "./prompt.ts";
 import { DELIVERED, layDelivered } from "./delivered.ts";
@@ -439,7 +440,8 @@ async function runFreshBatch(bench: Bench, ran: HarnessSnapshot, chosen: readonl
     solves,
   );
   const programs = installedPrograms(ran.harness.toolTree);
-  const modules = modulesOf(ran.dir).map(({ name: mod }) => mod);
+  const moduleList = modulesOf(ran.dir);
+  const modules = moduleList.map(({ name: mod }) => mod);
   if (paired.length > 0) bench.openSealed?.(paired.map(({ task }) => task));
   else layWork(bench);
   const skippedLine =
@@ -457,6 +459,7 @@ async function runFreshBatch(bench: Bench, ran: HarnessSnapshot, chosen: readonl
             calls,
             programs,
             modules,
+            unimportedOf: (direct) => unimportedModules(ran.dir, moduleList, direct),
             openTokenRatio,
           }),
           skippedLine,

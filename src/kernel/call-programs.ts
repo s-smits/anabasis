@@ -282,7 +282,9 @@ export function summarizeSolvePrograms(
 }
 
 const PY_DEF_RE = /^\s*def\s+([A-Za-z][A-Za-z0-9_]{2,})\s*\(/gmu;
-const PY_IMPORT_RE = /^\s*(?:from\s+([A-Za-z_][A-Za-z0-9_.]*)\s+import\s+([^\n;#]+)|import\s+([^\n;#]+))/gmu;
+const PY_IMPORT_RE =
+  /(?:^|;)\s*(?:from\s+(\.*[A-Za-z_][A-Za-z0-9_.]*|\.+)\s+import\s+([^\n;#]+)|import\s+([^\n;#]+))/gu;
+const PY_MODULE_FLAG_RE = /\bpython[\d.]*\s+[^\n]*?-m\s+([A-Za-z_][A-Za-z0-9_.]*)/gu;
 const INLINE_CODE_RE = /(?:python[\d.]*\s+[^\n]*?-c|bun\s+-e|node\s+-e)\s+(['"])([\s\S]*?)\1/gu;
 const HEREDOC_BODY = /(?<!<)<<-?\s*(['"]?)(\w+)\1[^\n]*\n([\s\S]*?)(?:\n[ \t]*\2[ \t]*(?=\n|$)|$)/gu;
 const WAIT_FLOOR_MS = 5000;
@@ -356,38 +358,108 @@ function codeBodiesOf(call: { readonly tool: string; readonly args: JsonValue })
   return bodies;
 }
 
-function matchedModules(body: string, modules: readonly string[]): string[] {
+function stripLineStringsAndComments(line: string): string {
+  let out = "";
+  let quote = "";
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i] ?? "";
+    if (quote !== "") {
+      if (ch === "\\") {
+        i += 1;
+      } else if (ch === quote) {
+        quote = "";
+        out += " ";
+      }
+      continue;
+    }
+    if (ch === "#") break;
+    if (ch === "'" || ch === '"') quote = ch;
+    else out += ch;
+  }
+  return out;
+}
+
+function resolveRelative(rawPkg: string, fromPkg: string | undefined): string | null {
+  const dots = /^\.+/u.exec(rawPkg)?.[0].length ?? 0;
+  if (dots === 0) return rawPkg;
+  if (fromPkg === undefined || fromPkg === "") return null;
+  const parts = fromPkg.split(".");
+  const up = dots - 1;
+  if (up >= parts.length) return null;
+  const prefix = parts.slice(0, parts.length - up).join(".");
+  const rest = rawPkg.slice(dots);
+  return rest === "" ? prefix : `${prefix}.${rest}`;
+}
+
+export function importedModulesIn(body: string, modules: readonly string[], fromPkg?: string): string[] {
   if (modules.length === 0) return [];
   const known = new Set(modules);
   const hit = new Set<string>();
+  const addHit = (mod: string) => {
+    hit.add(mod);
+    let dot = mod.lastIndexOf(".");
+    while (dot > 0) {
+      const parent = mod.slice(0, dot);
+      if (known.has(parent)) hit.add(parent);
+      dot = parent.lastIndexOf(".");
+    }
+  };
   const addPrefix = (name: string) => {
     if (known.has(name)) {
-      hit.add(name);
+      addHit(name);
       return;
     }
     const prefix = `${name}.`;
-    for (const mod of modules) if (mod.startsWith(prefix)) hit.add(mod);
+    for (const mod of modules) if (mod.startsWith(prefix)) addHit(mod);
   };
-  const addFrom = (pkg: string, rawNames: string) => {
-    if (known.has(pkg)) {
-      hit.add(pkg);
-      return;
-    }
+  const addFrom = (rawPkg: string, rawNames: string) => {
+    const pkg = resolveRelative(rawPkg, fromPkg);
+    if (pkg === null) return;
+    const pkgKnown = known.has(pkg);
+    if (pkgKnown) addHit(pkg);
     let matchedSub = false;
     for (const raw of rawNames.replaceAll(/[()]/gu, "").split(",")) {
       const sym = raw.trim().split(/\s+/u)[0] ?? "";
       if (sym === "" || !known.has(`${pkg}.${sym}`)) continue;
-      hit.add(`${pkg}.${sym}`);
+      addHit(`${pkg}.${sym}`);
       matchedSub = true;
     }
-    if (!matchedSub) addPrefix(pkg);
+    if (!pkgKnown && !matchedSub) addPrefix(pkg);
   };
-  for (const match of body.matchAll(PY_IMPORT_RE)) {
-    if (isString(match[1])) addFrom(match[1], match[2] ?? "");
-    if (!isString(match[3])) continue;
-    for (const raw of match[3].split(",")) {
-      const modName = raw.trim().split(/\s+/u)[0] ?? "";
-      if (modName !== "") addPrefix(modName);
+  for (const line of body.split("\n")) {
+    const clean = stripLineStringsAndComments(line);
+    for (const match of clean.matchAll(PY_IMPORT_RE)) {
+      if (isString(match[1])) addFrom(match[1], match[2] ?? "");
+      if (!isString(match[3])) continue;
+      for (const raw of match[3].split(",")) {
+        const modName = raw.trim().split(/\s+/u)[0] ?? "";
+        if (modName !== "") addPrefix(modName);
+      }
+    }
+  }
+  return [...hit];
+}
+
+export function binScriptModules(
+  script: string,
+  modules: readonly string[],
+  byPath: ReadonlyMap<string, string>,
+): string[] {
+  if (modules.length === 0) return [];
+  const hit = new Set(importedModulesIn(script, modules));
+  for (const match of script.matchAll(INLINE_CODE_RE)) {
+    if (isString(match[2])) {
+      for (const mod of importedModulesIn(match[2], modules)) hit.add(mod);
+    }
+  }
+  for (const match of script.matchAll(PY_MODULE_FLAG_RE)) {
+    if (isString(match[1])) {
+      for (const mod of importedModulesIn(`import ${match[1]}`, modules)) hit.add(mod);
+    }
+  }
+  for (const [rel, name] of byPath) {
+    if (script.includes(rel)) {
+      for (const mod of importedModulesIn(`import ${name}`, modules)) hit.add(mod);
     }
   }
   return [...hit];
@@ -420,7 +492,7 @@ export function handworkOf(
         const name = match[1];
         if (isString(name) && !SKIP_DEFS.has(name) && !name.startsWith("test_")) defs.add(name);
       }
-      for (const mod of matchedModules(body, modules)) imported.add(mod);
+      for (const mod of importedModulesIn(body, modules)) imported.add(mod);
     }
   }
   return {

@@ -469,9 +469,21 @@ export function freshReadingSummary(input: {
   readonly calls: ReadonlyMap<string, readonly Call[]>;
   readonly programs: readonly string[];
   readonly modules: readonly string[];
+  readonly unimportedOf?: ((direct: ReadonlySet<string>) => readonly string[]) | undefined;
   readonly openTokenRatio: number | null;
 }): string {
-  const { digest, contract, pairs, solves, verdicts, calls, programs, modules, openTokenRatio } = input;
+  const {
+    digest,
+    contract,
+    pairs,
+    solves,
+    verdicts,
+    calls,
+    programs,
+    modules,
+    unimportedOf,
+    openTokenRatio,
+  } = input;
   const n = pairs.length;
   const [freshValid, oldValid] = [
     pairs.filter((p) => p.freshPassed).length,
@@ -508,10 +520,13 @@ export function freshReadingSummary(input: {
     ).length;
     return hit > 0 ? [`${name} ran in ${String(hit)} of ${String(n)}`] : [];
   });
-  const modCounts = modules.flatMap((mod) => {
-    const hit = freshWorks.filter((w) => w.importedModules.includes(mod)).length;
-    return hit > 0 ? [`module ${mod} imported in ${String(hit)} of ${String(n)}`] : [];
-  });
+  const modHits = modules.map(
+    (mod) => [mod, freshWorks.filter((w) => w.importedModules.includes(mod)).length] as const,
+  );
+  const modCounts = modHits.flatMap(([mod, hit]) =>
+    hit > 0 ? [`module ${mod} imported in ${String(hit)} of ${String(n)}`] : [],
+  );
+  const unimported = unimportedOf?.(new Set(modHits.flatMap(([mod, hit]) => (hit > 0 ? [mod] : [])))) ?? [];
   const rule = hasJudge(contract.objective) ? undefined : codeObjective(contract.objective);
   const codeLine =
     rule === undefined
@@ -540,6 +555,7 @@ export function freshReadingSummary(input: {
     handRatio !== null && `code by hand ${handRatio}`,
     ...progCounts,
     ...modCounts,
+    unimported.length > 0 && `modules not imported: ${unimported.join(", ")}`,
   ].filter(isString);
   return [
     `Fresh reading of ${short(digest)} on ${plural(n, "task")} you had not seen, one solve per side:`,

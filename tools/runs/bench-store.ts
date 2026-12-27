@@ -52,6 +52,7 @@ export interface BenchRecord {
   readonly total: number;
   readonly criteria: CriteriaCount;
   readonly solveUsd: number;
+  readonly reservedUsd: number;
   readonly judgeUsd: number;
   readonly spendKnown: boolean;
   readonly cutCount: number;
@@ -366,6 +367,7 @@ function parseBenchRecord(
     total: raw.total,
     criteria,
     solveUsd: parsedSolveUsd ?? 0,
+    reservedUsd: finiteNonNegative(raw.reservedUsd) ?? 0,
     judgeUsd: parsedJudgeUsd ?? 0,
     spendKnown,
     cutCount: asArray(raw.cut).length,
@@ -570,6 +572,13 @@ export function pairFaults(
   opts: Pick<PairContract, "canonicalTotals">,
 ): string[] {
   const [ownBuilt, ownBase] = [snap.byArm.get(pair.arm) ?? [], snap.byArm.get(pair.baselineArm) ?? []];
+  const [builtLock, baseLock] = [snap.locks.get(pair.arm)?.lock, snap.locks.get(pair.baselineArm)?.lock];
+  const runtimeFaults =
+    builtLock == null || baseLock == null
+      ? []
+      : (["solverHash", "pythonPackages", "sandboxed"] as const).flatMap((field) =>
+          builtLock[field] !== baseLock[field] ? [`pair ${field} differs`] : [],
+        );
   return [
     ...armFaults(store, pair.arm, ownBuilt, snap, { role: "built", ...opts }),
     ...armFaults(store, pair.baselineArm, ownBase, snap, {
@@ -578,6 +587,7 @@ export function pairFaults(
       leadHarness: pair.harness,
     }),
     ...pairInstrumentFaults(pair.built, pair.baseline),
+    ...runtimeFaults,
   ];
 }
 

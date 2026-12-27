@@ -1,13 +1,14 @@
 import { usesExternalWebSearch } from "#src/agent/backends/antigravity-auth.ts";
 import type { Models, ThinkingLevel } from "@earendil-works/pi-ai";
 import { PROGRAMS_OF } from "#src/harness/files.ts";
-import { openHarness } from "#src/harness/programs.ts";
+import { modulesOf, openHarness } from "#src/harness/programs.ts";
 import { allowedExternalSymlinkTarget, hasSetup, materializeToolchain, placeOf } from "#src/harness/setup.ts";
 import { toolchainSearchDirs } from "#src/sandbox/isolation.ts";
 import { read } from "#src/kernel/log.ts";
 import { billedAll } from "#src/kernel/meter.ts";
+import { lastReports } from "#src/kernel/reports.ts";
 import { AGENT_DIR, GUIDE_FILE, TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
-import { carriedTreeDigest, sha256, sha256OfFile } from "#src/meta/digest.ts";
+import { carriedTreeDigest, hashJsonValue, sha256, sha256OfFile } from "#src/meta/digest.ts";
 import {
   appendFileSync,
   assertContainedNoSymlink,
@@ -61,7 +62,6 @@ import {
 } from "#tools/runs/bench-store.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import {
-  answerKeysOfSource,
   assertExactHarnessEntries,
   HARNESS_DIR,
   HERE,
@@ -76,7 +76,7 @@ import { RESULT_FILE, TRACE_FILE } from "../shared/pi-solve.ts";
 import {
   DEFAULT_JUDGE_EFFORT,
   DEFAULT_JUDGE_MODEL,
-  type extractDeliverables,
+  extractDeliverables,
   JUDGE_EFFORTS,
   judgeDeliverables,
   judgeDetailsFileFor,
@@ -95,6 +95,7 @@ import {
   rollout,
   type RolloutAgent,
   type RunnerConfig,
+  SignalAbortError,
   solverEnv,
   validateTaskId,
 } from "./runner.ts";
@@ -196,6 +197,7 @@ const OPTIONS = {
   peer: { type: "string" },
   "dry-run": { type: "boolean" },
   exercise: { type: "boolean" },
+  "accept-transfer": { type: "string" },
   yes: { type: "boolean" },
   for: { type: "string" },
   python: { type: "string" },
@@ -374,22 +376,42 @@ export function piDry(
   }
 }
 
-const MOVED = `Your tools and guide were moved here from another machine. Do all of them work properly?
+const MOVED = `Your tools, libraries and guide were moved here from another machine. Do all of them work properly?
 
-Test everything before real work depends on it. You have most of an hour, so leave nothing out for lack of time. Call every native tool and every function, stage and option it offers, on small data you make in this folder and in every file format they read. Stay with each native tool until one call on sound input ends without an error: a refused input, a fault it was meant to find or a mistake in your own test script proves little. Repeat some calls in Bash, by the full path of the program with one JSON argument, and compare the results. Follow the steps of your guide once from start to finish. Include a path with a space, a missing value and a wrong input, and check at least one result of each tool against a value you work out another way. Leave the installed files as they are.
+Test everything before real work depends on it. You have most of an hour, so leave nothing out for lack of time. Call every native tool, every executable in .toolchain/bin/ and every importable module under .toolchain/lib/ (importing it and exercising at least one function on small data you make in this folder and in every file format they read). Stay with each native tool until one call on sound input ends without an error: a refused input, a fault it was meant to find or a mistake in your own test script proves little. Repeat some calls in Bash, by the full path of the program with one JSON argument, and compare the results. Follow the steps of your guide once from start to finish. Include a path with a space, a missing value and a wrong input, and check at least one result of each tool against a value you work out another way. Leave the installed files as they are.
 
 Report back in \`report.md\` in this folder. Begin with the line \`Broken by the move: none\`, or name there every tool and function that fails because of this machine: a path, a missing program or library, another system or version. Then give one row for each tool and function: works or fails, the exact command and the exact error. List faults a tool would have on any machine apart from those, and name what you could not test. Then submit.`;
+
+const LEGACY_PI_EFFORT = "high";
+const VERDICT_FILE = "verdict.json";
 
 export async function exercise(
   agent: RolloutAgent | undefined,
   { tree: treeDir, harness, exportDigest = harness }: Pick<Arm, "tree" | "harness" | "exportDigest">,
   config: RunnerConfig,
   out: string,
+  options: { readonly buildDigest?: string | undefined; readonly acceptTransfer?: string | undefined } = {},
 ): Promise<void> {
   if (agent === undefined || treeDir === null) throw new Error("--exercise takes a native pi arm");
   const into = assertContainedNoSymlink(out, join(out, "exercised", exportDigest.slice(0, 16)));
-  const [report, trace] = [join(into, "report.md"), join(into, `${basename(into)}.jsonl`)];
-  if (existsSync(report)) return console.log(`  the moved tools were tried before: ${report}`);
+  const [report, trace, verdictFile] = [
+    join(into, "report.md"),
+    join(into, `${basename(into)}.jsonl`),
+    join(into, VERDICT_FILE),
+  ];
+  const prev = readJson(verdictFile);
+  const sameDigests =
+    isRecord(prev) &&
+    prev.exportDigest === exportDigest &&
+    (prev.buildDigest ?? undefined) === options.buildDigest;
+  if (sameDigests && prev.cleared === true) {
+    return console.log(`  the moved tools were cleared before: ${verdictFile}`);
+  }
+  const accepted = options.acceptTransfer?.trim() ?? "";
+  if (sameDigests && accepted !== "") {
+    replaceFile(verdictFile, `${capturedJsonStringify({ ...prev, acceptedReason: accepted }, null, 2)}\n`);
+    return console.log(`  the moved tools were accepted with reason: ${accepted}`);
+  }
   mkdirSync(into, { recursive: true });
   const workspace = mkdtempSync(join(tmpdir(), "ana-moved-"));
   try {
@@ -402,22 +424,51 @@ export async function exercise(
       timeoutS: config.timeoutS,
     });
     const { subtype, turns, costUsd } = agent.seen(trace);
-    if (isContainedRegularFile(workspace, join(workspace, "report.md")))
-      cpSync(join(workspace, "report.md"), report);
-    const said = existsSync(report) ? readFileSync(report, "utf8") : "";
-    const ran = new Set(
+    const currentReport = join(workspace, "report.md");
+    const said = isContainedRegularFile(workspace, currentReport) ? readFileSync(currentReport, "utf8") : "";
+    if (said !== "") cpSync(currentReport, report);
+    else rmSync(report, { force: true });
+    const okCalls =
       subtype === "success"
-        ? read(trace).flatMap(({ kind, data }) =>
-            kind === "solve.call" && data.isError !== true ? [data.tool] : [],
-          )
-        : [],
-    );
-    const { tools } = await openHarness(join(treeDir, HARNESS_DIR));
+        ? read(trace).filter(({ kind, data }) => kind === "solve.call" && data.isError !== true)
+        : [];
+    const ran = new Set(okCalls.map(({ data }) => data.tool));
+    const commands = okCalls
+      .filter(({ data }) => data.tool === "bash")
+      .map(({ data }) => text(field(data.args, "command")));
+    const harnessDir = join(treeDir, HARNESS_DIR);
+    const { tools } = await openHarness(harnessDir);
     const idle = tools.flatMap(({ name }) => (ran.has(name) ? [] : [name]));
+    const modules = modulesOf(harnessDir).map(({ name }) => name);
+    const untestedLibraries = modules.filter((mod) => {
+      const escaped = mod.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+      const re = new RegExp(`\\b(?:import|from)\\s+${escaped}\\b`, "u");
+      return !commands.some((cmd) => re.test(cmd));
+    });
+    const cleared =
+      subtype === "success" &&
+      idle.length === 0 &&
+      untestedLibraries.length === 0 &&
+      /^Broken by the move: none\b/u.test(said.trimStart());
+    replaceFile(
+      verdictFile,
+      `${capturedJsonStringify(
+        {
+          cleared,
+          exportDigest,
+          ...keyIfDefined("buildDigest", options.buildDigest),
+          idle,
+          untestedLibraries,
+          ...(accepted !== "" ? { acceptedReason: accepted } : {}),
+        },
+        null,
+        2,
+      )}\n`,
+    );
     console.log(`  the moved tools, tried in ${String(turns)} turns for $${String(costUsd)}:\n${said}`);
-    if (idle.length > 0 || !/^Broken by the move: none\b/mu.test(said))
+    if (!cleared && accepted === "")
       throw new Error(
-        `the moved tools are not cleared (${subtype}; never ran cleanly: ${idle.join(", ") || "none"}): read ${into}, repair the move, or run again to go on as it stands`,
+        `the moved tools are not cleared (${subtype}; never ran cleanly: ${idle.join(", ") || "none"}${untestedLibraries.length === 0 ? "" : `; untested libraries: ${untestedLibraries.join(", ")}`}): read ${into}, repair the move, or pass --accept-transfer "<reason>"`,
       );
   } finally {
     rmSync(workspace, { recursive: true, force: true });
@@ -431,38 +482,43 @@ async function exportPiTree(
 ): Promise<void> {
   const part = `${into}.part-${String(runtimeProcess.pid)}`;
   const hDir = join(part, HARNESS_DIR);
-  const origin = await placeHarness(hDir, source);
-  const harnessDigest = (await openHarness(hDir)).digest;
-  const { removed } = stripHostOnly(hDir, await answerKeysOfSource(source));
-  const toolTree = join(hDir, TOOL_TREE_DIR);
-  const hasTools = existsSync(toolTree);
-  const rebuilt =
-    hasTools && !hasSetup(toolTree) ? await rebuildForeignPython(toolTree, place, uvPython(place)) : null;
-  stripBytecodeDirs(hDir);
-  if (hasTools) await foreignPrograms(toolTree, place);
-  assertExactHarnessEntries(hDir);
-  const portableHarness = (await openHarness(hDir)).digest;
-  const toolchainDigest = hasTools ? carriedTreeDigest(toolTree) : null;
-  const exportDigest = carriedTreeDigest(hDir);
-  writeFileSync(
-    join(part, "export.json"),
-    `${capturedJsonStringify(
-      {
-        harness: harnessDigest,
-        portableHarness,
-        exportDigest,
-        mode: "pi",
-        ...origin,
-        toolchain: hasTools ? join(HARNESS_DIR, TOOL_TREE_DIR) : null,
-        ...keyIfNotNull("toolchainDigest", toolchainDigest),
-        ...keyIfDefined("stripped", removed.length > 0 ? removed : undefined),
-        ...keyIfNotNull("rebuilt", rebuilt === null ? null : { for: place.name, ...rebuilt }),
-      },
-      null,
-      2,
-    )}\n`,
-  );
-  renameSync(part, into);
+  try {
+    const origin = await placeHarness(hDir, source);
+    const harnessDigest = (await openHarness(hDir)).digest;
+    const { guideStripped } = stripHostOnly(hDir);
+    const toolTree = join(hDir, TOOL_TREE_DIR);
+    const hasTools = existsSync(toolTree);
+    const rebuilt =
+      hasTools && !hasSetup(toolTree) ? await rebuildForeignPython(toolTree, place, uvPython(place)) : null;
+    stripBytecodeDirs(hDir);
+    if (hasTools) await foreignPrograms(toolTree, place);
+    assertExactHarnessEntries(hDir);
+    const portableHarness = (await openHarness(hDir)).digest;
+    const toolchainDigest = hasTools ? carriedTreeDigest(toolTree) : null;
+    const exportDigest = carriedTreeDigest(hDir);
+    writeFileSync(
+      join(part, "export.json"),
+      `${capturedJsonStringify(
+        {
+          harness: harnessDigest,
+          portableHarness,
+          exportDigest,
+          mode: "pi",
+          ...origin,
+          toolchain: hasTools ? join(HARNESS_DIR, TOOL_TREE_DIR) : null,
+          ...keyIfNotNull("toolchainDigest", toolchainDigest),
+          ...keyIfDefined("guideStripped", guideStripped ? true : undefined),
+          ...keyIfNotNull("rebuilt", rebuilt === null ? null : { for: place.name, ...rebuilt }),
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    renameSync(part, into);
+  } catch (error) {
+    rmSync(part, { recursive: true, force: true });
+    throw error;
+  }
 }
 
 async function validateExportedTree(
@@ -478,6 +534,10 @@ async function validateExportedTree(
   if (!isRecord(record) || record.mode !== "pi")
     throw new Error(
       `${into} is not a native pi tree (mode=${text(field(record, "mode")) || "claude"}); choose another --name`,
+    );
+  if (Array.isArray(record.stripped) && record.stripped.length > 0)
+    throw new Error(
+      `${into}: legacy stripped export (${record.stripped.map(String).join(", ")}); re-export cleanly`,
     );
   const hDir = join(into, HARNESS_DIR);
   assertExactHarnessEntries(hDir);
@@ -579,7 +639,17 @@ async function armOf(values: Values, out: string, place = HERE): Promise<Arm> {
   if (!existsSync(into)) await exportPiTree(into, source, place);
   const priced = `${into}.build.json`;
   if (!existsSync(priced)) {
-    const usd = from === "starter" || from === "base" ? 0 : billedAll(read(await logAcross(from)));
+    let usd = 0;
+    if (from !== "starter" && from !== "base") {
+      const events = read(await logAcross(from));
+      const meta = readJson(join(into, "export.json"));
+      const target = isRecord(meta) && isString(meta.harness) ? meta.harness : null;
+      const last =
+        target === null
+          ? undefined
+          : lastReports(events, "all").findLast(({ data }) => data.fresh === target || data.old === target);
+      usd = billedAll(events, last === undefined ? events.length : last.index + 1);
+    }
     const ofName = basename(from) === "log.jsonl" ? basename(dirname(from)) : basename(from);
     replaceFile(priced, `${capturedJsonStringify({ of: ofName, usd })}\n`);
   }
@@ -677,6 +747,7 @@ async function judgeTask(task: string, ctx: ScoreContext): Promise<string | null
     task,
     label,
     solveUsd: log.costValid ? log.usd : null,
+    ...keyIfDefined("reservedUsd", log.reservedUsd > 0 ? log.reservedUsd : undefined),
     seconds: log.seconds,
     attempts: log.attempts,
     build: arm.build,
@@ -796,7 +867,8 @@ function makeSpendTracker(options: {
   const snapshot = () => {
     const judgedRecords = readJudgedStore(out, { includeBlinded: true }).filter((r) => arms.includes(r.arm));
     const judgedSet = new Set(judgedRecords.map((r) => `${r.arm}\0${r.task}`));
-    let total = judgedRecords.reduce((sum, r) => sum + r.solveUsd + r.judgeUsd, 0) + inFlightJudgeUsd;
+    let total =
+      judgedRecords.reduce((sum, r) => sum + r.solveUsd + r.reservedUsd + r.judgeUsd, 0) + inFlightJudgeUsd;
     let unknown = judgedRecords.some((r) => !r.spendKnown);
     for (const a of arms) {
       const failed = failedJudgeSpend(out, a);
@@ -805,7 +877,7 @@ function makeSpendTracker(options: {
       for (const t of tasks) {
         if (judgedSet.has(`${a}\0${t}`)) continue;
         const log = parseRolloutLog(store, t, `${a}__${keyOf(t)}`);
-        total += log.usd;
+        total += log.usd + log.reservedUsd;
         if (!log.costValid) unknown = true;
       }
     }
@@ -868,6 +940,9 @@ async function runScoreTasks(tasks: readonly string[], ctx: ScoreContext): Promi
   const { jb, store, judged, arm, spend, config, agent } = ctx;
   const attemptBudget = Number(config.budgetUsd);
   const probes: string[] = [];
+  let newlyJudged = 0;
+  let rolloutsAttempted = 0;
+  let rolloutsRefused = 0;
   const unknownBudgetStop = (task: string) => {
     if (spend.maxUsd === undefined || !spend.hasUnknownCost()) return false;
     console.log(`${task}: unknown solver cost under --max-usd ($${String(spend.maxUsd)}); stopping`);
@@ -893,6 +968,7 @@ async function runScoreTasks(tasks: readonly string[], ctx: ScoreContext): Promi
         runtimeProcess.exitCode = 1;
         break;
       }
+      rolloutsAttempted += 1;
       try {
         await rollout(
           { jb, store, task, label, maxTaskBudgetUsd: left, stopOnUnknownCost: spend.maxUsd !== undefined },
@@ -901,22 +977,75 @@ async function runScoreTasks(tasks: readonly string[], ctx: ScoreContext): Promi
           agent,
         );
       } catch (error) {
+        if (error instanceof SignalAbortError) {
+          runtimeProcess.exitCode = error.exitCode;
+          throw error;
+        }
         const msg = errorMessage(error);
         console.log(`${task}: ${ctx.blinded ? redactBlindText(msg, ctx.blindSecrets) : msg}`);
       }
     }
     if (unknownBudgetStop(task)) break;
     if (arm.tree !== null && !parseRolloutLog(store, task, label).ran) {
+      rolloutsRefused += 1;
       console.log(`${task}: no rollout ended with a result, a non-result; scoring again rolls it again`);
       runtimeProcess.exitCode = 1;
       continue;
     }
     if (!ctx.solveOnly) {
-      const probe = await judgeTask(task, ctx);
-      if (probe !== null) probes.push(probe);
+      try {
+        const probe = await judgeTask(task, ctx);
+        if (probe !== null) probes.push(probe);
+        if (existsSync(join(judged, `${keyOf(task)}.json`))) newlyJudged += 1;
+      } catch (error) {
+        const msg = errorMessage(error);
+        const shown = ctx.blinded ? redactBlindText(msg, ctx.blindSecrets) : msg;
+        console.log(`${task}: not judged (${shown})`);
+        probes.push(ctx.blinded ? `ERROR: COULD NOT JUDGE (${task})` : `${task}: ERROR: ${shown}`);
+        runtimeProcess.exitCode = 1;
+      }
     }
   }
+  if (rolloutsAttempted > 0 && rolloutsRefused === rolloutsAttempted && newlyJudged === 0) {
+    runtimeProcess.exitCode = 2;
+  }
   for (const line of probes) console.log(line);
+}
+
+function preflightExtractor(jb: string): void {
+  const scratch = mkdtempSync(join(tmpdir(), "ana-extract-preflight-"));
+  try {
+    writeFileSync(join(scratch, "probe.txt"), "ok\n");
+    extractDeliverables(jb, scratch);
+    const xlrd = runSync([join(jb, ".venv", "bin", "python"), "-c", "import xlrd"], { timeout: 15_000 });
+    if (xlrd.exitCode !== 0) {
+      throw new Error(
+        `judge venv at ${jb}/.venv is missing xlrd (required to extract .xls deliverables): ${decodeOutput(xlrd.stderr).trim()}`,
+      );
+    }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+function solverHashOf(): string {
+  const lock = join(REPO_ROOT, "bun.lock");
+  return hashJsonValue({
+    src: carriedTreeDigest(join(REPO_ROOT, "src")),
+    shared: carriedTreeDigest(join(REPO_ROOT, "studies", "shared")),
+    runner: sha256OfFile(join(import.meta.dir, "runner.ts")),
+    lock: existsSync(lock) ? sha256OfFile(lock) : null,
+  });
+}
+
+function pythonPackagesPin(): string | undefined {
+  const py = runtimeProcess.env.ANA_PYTHON?.trim() ?? "";
+  const pkgs = (runtimeProcess.env.ANA_PYTHON_PACKAGES ?? "")
+    .split(/[\s,]+/u)
+    .filter(Boolean)
+    .toSorted()
+    .join(",");
+  return py === "" && pkgs === "" ? undefined : `${py}|${pkgs}`;
 }
 
 function piSolveOf(
@@ -928,17 +1057,62 @@ function piSolveOf(
       }
     | undefined,
   config: RunnerConfig,
+  requireExplicit: boolean,
 ): PiSolve | undefined {
   if (source === undefined) return undefined;
   const defaultSolver = `claude/${config.model}`;
+  if (requireExplicit && (source.solver === undefined || source.effort === undefined)) {
+    throw new Error("native pi: arms require explicit --solver <provider/model> and --effort <level>");
+  }
   const solver = source.solver ?? defaultSolver;
-  const effort = source.effort ?? config.effort;
+  const effort = source.effort ?? LEGACY_PI_EFFORT;
   const provider = source.solver === undefined ? "claude" : modelNamed(source.solver).provider;
   return {
     solver,
     effort,
-    custom: solver !== defaultSolver || effort !== config.effort,
+    custom: solver !== defaultSolver || effort !== LEGACY_PI_EFFORT,
     externalWebSearch: source.externalWebSearch === true && usesExternalWebSearch(provider),
+  };
+}
+
+function buildConditionLock(args: {
+  readonly arm: Arm;
+  readonly solve: PiSolve | undefined;
+  readonly pi: boolean;
+  readonly sandboxed: boolean | undefined;
+  readonly judgeModel: string;
+  readonly effort: string;
+  readonly cap: number | undefined;
+  readonly maxUsd: number | undefined;
+  readonly peer: string | undefined;
+  readonly buildDigest: string | undefined;
+  readonly out: string;
+  readonly judgeHash: string;
+  readonly transferAccepted: string | undefined;
+  readonly rubrics: Readonly<Record<string, string>>;
+}): ConditionLock {
+  const { arm, solve, pi, sandboxed, judgeModel, effort, cap, maxUsd, peer, buildDigest, out } = args;
+  return {
+    arm: arm.name,
+    harness: arm.harness,
+    portableHarness: arm.portableHarness,
+    mode: solve !== undefined ? "pi" : "claude",
+    runtime: conditionOf(runtimeFields(solve, judgeModel, effort)),
+    solver: solve?.solver,
+    effort: solve?.effort,
+    ...(solve?.externalWebSearch === true ? { externalWebSearch: true as const } : {}),
+    ...(judgeModel !== DEFAULT_JUDGE_MODEL ? { judgeModel } : {}),
+    judgeEffort: effort,
+    cap,
+    maxUsd,
+    peer,
+    exportDigest: arm.exportDigest,
+    buildDigest,
+    tree: arm.tree !== null && arm.tree !== join(out, "trees", arm.name) ? arm.tree : undefined,
+    judgeHash: args.judgeHash,
+    ...(pi ? { solverHash: solverHashOf(), pythonPackages: pythonPackagesPin(), sandboxed } : {}),
+    ...keyIfDefined("transferAccepted", args.transferAccepted),
+    rubrics: args.rubrics,
   };
 }
 
@@ -956,7 +1130,7 @@ export async function score(values: Values, control: ScoreControl = {}): Promise
         );
       }
     }
-    const [store, config] = [join(out, "dataset"), pilotConfig(jb)];
+    const [store, config] = [assertContainedNoSymlink(out, join(out, "dataset")), pilotConfig(jb)];
     const denyRoots = [out, jb];
     const arm = await armOf(values, out);
     const prevLock = arm.againOf === undefined ? null : readConditionLock(out, arm.againOf).lock;
@@ -967,7 +1141,12 @@ export async function score(values: Values, control: ScoreControl = {}): Promise
           ? prevLock
           : undefined,
       config,
+      pi,
     );
+    const sandboxed = pi ? runtimeProcess.env.ANA_PI_SOLVE_UNSANDBOXED !== "1" : undefined;
+    if (pi && values["dry-run"] !== true && values.yes === true && sandboxed !== true) {
+      throw new Error("refusing unsandboxed scored pi: run (unset ANA_PI_SOLVE_UNSANDBOXED)");
+    }
     const tasks = tasksOf(values.tasks, JOBBENCH_TASKS);
     const python = join(jb, ".venv", "bin", "python");
     for (const need of [python, join(jb, "eval", "judge.py")]) {
@@ -998,33 +1177,30 @@ export async function score(values: Values, control: ScoreControl = {}): Promise
     }
     const judged = assertContainedNoSymlink(out, join(out, "judged", arm.name));
     const judgeHash = judgeHashOf(jb);
-    const runtime = conditionOf(runtimeFields(solve, judgeModel, effort));
     const rubrics = Object.fromEntries(
       tasks.map((task) => [
         task,
         sha256OfFile(values.rubrics ?? join(jb, "dataset", "main", task, "RUBRICS.json")),
       ]),
     );
-    const lock: ConditionLock = {
-      arm: arm.name,
-      harness: arm.harness,
-      portableHarness: arm.portableHarness,
-      mode: solve !== undefined ? "pi" : "claude",
-      runtime,
-      solver: solve?.solver,
-      effort: solve?.effort,
-      ...(solve?.externalWebSearch === true ? { externalWebSearch: true as const } : {}),
-      ...(judgeModel !== DEFAULT_JUDGE_MODEL ? { judgeModel } : {}),
-      judgeEffort: effort,
+    const rawAccept = values["accept-transfer"]?.trim() ?? "";
+    const transferAccepted = rawAccept === "" ? undefined : rawAccept;
+    const lock = buildConditionLock({
+      arm,
+      solve,
+      pi,
+      sandboxed,
+      judgeModel,
+      effort,
       cap,
       maxUsd,
       peer,
-      exportDigest: arm.exportDigest,
       buildDigest,
-      tree: arm.tree !== null && arm.tree !== join(out, "trees", arm.name) ? arm.tree : undefined,
+      out,
       judgeHash,
+      transferAccepted,
       rubrics,
-    };
+    });
     console.log(
       `arm ${arm.name}: ${blinded ? "[blinded]" : arm.harness}, ${String(tasks.length)} tasks into ${judged}`,
     );
@@ -1047,11 +1223,13 @@ export async function score(values: Values, control: ScoreControl = {}): Promise
     if (values.yes !== true)
       throw new Error("scoring starts paid sessions and judgements; --yes is the operator's word for it");
     const agent = !pi || solve === undefined ? undefined : piAgent(config, solve, denyRoots, buildDigest);
-    if (values.exercise === true) return await exercise(agent, arm, config, out);
+    if (values.exercise === true)
+      return await exercise(agent, arm, config, out, { buildDigest, acceptTransfer: transferAccepted });
     mkdirSync(judged, { recursive: true });
     writeConditionLock(out, arm.name, lock);
     const installer = ownInstaller(python);
     if (installer !== null) console.log(`  installer: ${installer}`);
+    if (values["solve-only"] !== true && control.extract === undefined) preflightExtractor(jb);
     await runScoreTasks(tasks, {
       jb,
       store,
@@ -1101,6 +1279,10 @@ export async function score(values: Values, control: ScoreControl = {}): Promise
   try {
     await run();
   } catch (error) {
+    if (error instanceof SignalAbortError) {
+      runtimeProcess.exitCode = error.exitCode;
+      return;
+    }
     if (control.blindSecrets !== undefined && control.blindSecrets.length > 0) {
       blindFailure = redactBlindText(errorMessage(error), control.blindSecrets);
     } else {

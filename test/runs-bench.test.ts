@@ -1034,4 +1034,51 @@ async function checkBenchPreview(dir: string) {
   expect((await latest()).err).toContain("bench: cannot locate a campaign without its answer");
   mkdirSync(join(archive, "states", "b".repeat(64)), { recursive: true });
   expect((await latest()).out).toBe(solved.out);
+
+  const ambigDir = join(dir, "ambig-judge");
+  lay(ambigDir, { "a_judge.json": "{}", "b_judge.json": "{}" });
+  const { findJudgeDetailsIn } = await import("../tools/runs/bench-contract.ts");
+  expect(() => findJudgeDetailsIn(ambigDir)).toThrow(/ambiguous judge details files/u);
+
+  expect(
+    await preview({}, "--harness", DIGEST, "--as", "pi-unpinned", "--login", "3", "--yes"),
+  ).toMatchObject({ code: 1, err: containing("ANA_PYTHON is unset") });
+
+  const pairStore = join(dir, "pair-matrix");
+  const pairSteps = stepsOf({
+    run: RUN,
+    label: "pi-arm",
+    harness: DIGEST,
+    login: "2",
+    holder: undefined,
+    tree: repo,
+    bun: capturedExecPath,
+    bench: "jobbench",
+    runner: undefined,
+    store: pairStore,
+    sitting: join(pairStore, "fake-sitting"),
+    place: "darwin-arm64",
+    python: "3.12",
+    held: DIGEST,
+    wait: false,
+    baseline: "base",
+    judged: "",
+  });
+  const rollCmd = pairSteps.at(-1)?.command.at(-1) ?? "";
+  expect(rollCmd).toContain("before=$(");
+  for (const rc of [0, 1, 2, 124]) {
+    for (const newMark of [false, true]) {
+      const cell = join(pairStore, `cell-${String(rc)}-${String(newMark)}`);
+      const jDir = join(cell, "judged", "pi-arm");
+      mkdirSync(jDir, { recursive: true });
+      writeFileSync(join(jDir, ".condition.json"), "{}");
+      const marker = join(cell, "bare-started");
+      const refScript = newMark
+        ? `printf '{}' > '${jDir}/t1.json'; exit ${String(rc)}`
+        : `exit ${String(rc)}`;
+      const script = `before=$(find '${jDir}' -maxdepth 1 -name '*.json' ! -name '.condition.json' 2>/dev/null | wc -l); (${refScript}); rc=$?; after=$(find '${jDir}' -maxdepth 1 -name '*.json' ! -name '.condition.json' 2>/dev/null | wc -l); if [ "$rc" -eq 0 ] || { [ "$rc" -eq 1 ] && [ "$after" -gt "$before" ]; }; then touch '${marker}'; fi`;
+      Bun.spawnSync(["/bin/sh", "-c", script]);
+      expect([rc, newMark, existsSync(marker)]).toEqual([rc, newMark, rc === 0 || (rc === 1 && newMark)]);
+    }
+  }
 }

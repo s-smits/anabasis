@@ -71,9 +71,9 @@ const PIP_INSTALL_RE =
 const UV_RUN_VALUE_OPT_RE =
   /^(?:-p|--python|-C|--directory|--project|--group|--extra|--only-group|--with-requirements|--with-editable|--index-url|--extra-index-url|--find-links|-f|--cache-dir|--env-file|-m|--module|--from|--resolution|--prerelease)$/u;
 const JSON_CLI_RE = /(?:\b(?:json\.loads?|JSON\.parse|answer_format)|--(?:spec|manifest|schema))\b/u;
-export const GENERIC_KEY_RE =
+const GENERIC_KEY_RE =
   /^(?:files?|paths?|outputs?|results?|items?|data|values?|text|name|status|answer|answers|entries|records?|summary|report|deliverables?|notes?)$/iu;
-export const MIN_KEY_LEN = 4;
+const MIN_KEY_LEN = 4;
 const WORD_RE = /[\p{L}\p{N}]+/gu;
 const TOKEN_RE = /[\p{L}\p{N}_](?:[\p{L}\p{N}_.:-]*[\p{L}\p{N}_])?/gu;
 const URL_RE = /https?:\/\/\S+/gu;

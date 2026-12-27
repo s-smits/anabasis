@@ -160,10 +160,10 @@ async function rollout(ask: Asked, root: string) {
     }
     assertDisjointFromDenyRoots(realpathSync(ask.harness), ask.denyRoots, ask.harness);
   } catch (error) {
-    return { ending: "broken-harness", reason: errorMessage(error) };
+    return { ending: "broken-harness", reason: errorMessage(error), billed: 0 };
   }
   const harness = await openHarness(ask.harness).catch((error: unknown) => errorMessage(error));
-  if (isString(harness)) return { ending: "broken-harness", reason: harness };
+  if (isString(harness)) return { ending: "broken-harness", reason: harness, billed: 0 };
   const built = await materializeToolchain(harness.toolTree, {
     repoRoot: REPO_ROOT,
     otherTrees: ask.denyRoots,
@@ -172,12 +172,14 @@ async function rollout(ask: Asked, root: string) {
     return {
       ending: ask.expectedBuildDigest !== undefined ? "build-drift" : "broken-harness",
       reason: built,
+      billed: 0,
     };
   }
   if (ask.expectedBuildDigest !== undefined && built.outputDigest !== ask.expectedBuildDigest) {
     return {
       ending: "build-drift",
       reason: `toolchain build digest changed (expected ${ask.expectedBuildDigest}, got ${built.outputDigest ?? "none"})`,
+      billed: 0,
     };
   }
   const toolBuild = built.buildDir;
@@ -258,6 +260,12 @@ async function rollout(ask: Asked, root: string) {
             ...keyIfDefined(
               "ANA_HARNESS_DOCS",
               harness.toolTree === null ? undefined : join(harness.toolTree, "docs"),
+            ),
+            ...keyIfDefined(
+              "PYTHONPATH",
+              harness.toolTree === null
+                ? undefined
+                : [join(harness.toolTree, "lib"), runtimeProcess.env.PYTHONPATH].filter(Boolean).join(":"),
             ),
           },
         })
@@ -408,6 +416,7 @@ if (import.meta.main) {
   const result = await solve(ask).catch((error: unknown) => ({
     ending: "crash",
     crash: errorMessage(error),
+    billed: 0,
   }));
   writeFileSync(join(ask.logs, RESULT_FILE), `${capturedJsonStringify(result, null, 2)}\n`);
   const detail =

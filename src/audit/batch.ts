@@ -5,11 +5,13 @@ import { type AnswerFile, readAnswerFiles } from "../kernel/answer-files.ts";
 import { type Contract, hasJudge } from "../kernel/contract.ts";
 import { append, eventsOf, type LogEvent, read, readCompact, TRACE_KINDS } from "../kernel/log.ts";
 import { acceptedAnswers, contentOf, proposalsOf } from "../kernel/solves.ts";
+import { POINTS } from "../kernel/points.ts";
 import { canonicalFamily, lastReports, poolOf, releasedFamiliesOf } from "../kernel/reports.ts";
 import { packageGate, type TaskPackage, taskVersion } from "../kernel/task.ts";
 import {
   formatFailureDetails,
   objectiveOf,
+  spelled,
   type Task,
   type Verifier,
   type VerifyResult,
@@ -65,7 +67,7 @@ const systemOf = (judged: boolean, mayReturn: boolean): string =>
     "Where the list says that a task returns to practised work, it is an ordinary whole job on new files. It needs no hidden step. Attack whether its keys hold and whether a careless delivery loses something.",
     ...(judged
       ? [
-          "An answer’s score is the mean of what the scorer gives it, where code scores, and its share of the points. A marker reads each answer alone against `hidden.points`: `point` says what must be true of the work, `shown` where or how anyone can see it, `source` why it holds, and `weight` is 2 where a miss sinks or reverses the decision, else 1. The marker reads only `point` and `shown`, and `point` decides. A great point is something that the request or its files give an able specialist reason to deliver and that changes what the recipient decides, avoids or does. It can be checked in the delivery alone, admits every sound method, reads one way and asks one thing, unless its parts cannot stand apart. On returning work it may name what plain work meets.",
+          `An answer’s score is the mean of what the scorer gives it, where code scores, and its share of the points. A marker reads each answer alone against \`hidden.points\`: \`point\` says what must be true of the work, \`shown\` where or how anyone can see it, \`source\` why it holds, and \`weight\` is 2 where a miss sinks or reverses the decision, else 1. The marker reads only \`point\` and \`shown\` (at most ${String(POINTS.characters)} characters each), and \`point\` decides. A great point is something that the request or its files give an able specialist reason to deliver and that changes what the recipient decides, avoids or does. It can be checked in the delivery alone, admits every sound method, reads one way and asks one thing, unless its parts cannot stand apart. On returning work it may name what plain work meets.`,
         ]
       : []),
     `You hold the pen for precise repairs. Edit \`hidden\` in \`case/<task>/task.json\` with your ordinary tools, then call \`repair_task\`. Correct a key, tolerance or clipped \`[0, 1]\` scale ceiling that contradicts the files or puts meaningfully different answers at the same full score${judged ? ", sharpen a point, split one whose parts can be met or missed separately while the task stays within twelve, drop one that is taste, a duplicate, an extra that nothing in the request or files calls for or, on a new kind of work and beside the decision, won by any tidy answer, and add one whose absence would cost the recipient" : ""}. The host keeps your version once the author's answer still passes. Repair only what one of your answers or scripts shows to be at fault.`,
@@ -118,6 +120,12 @@ function penTools(given: BatchReview, targets: readonly Target[], mayReturn: boo
       const gate = packageGate(given.contract, given.pack(next));
       if (gate.outcome === "refused") throw new Error(gate.reason);
       const verdict = await given.verify(next, target.answer, context.abortSignal, target.files);
+      if (verdict.kind === "faulty" || verdict.kind === "non-result")
+        throw new Error(
+          `the scorer could not check the author's answer (${spelled(verdict)}): ${
+            verdict.kind === "faulty" ? "check your edit and try again" : "try again"
+          }`,
+        );
       if (verdict.kind !== "pass")
         throw new Error(
           `the author's answer no longer passes (${verdict.kind})${formatFailureDetails(verdict)}: if that answer is wrong, the task is no small repair`,

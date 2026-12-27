@@ -223,7 +223,7 @@ ${lane === "judged" ? `- ${ASKED}\n- Where points rank the work, this is how the
     `## Ranking valid work
 - Choose how to rank valid answers; treat any grading formula in the brief as a proposal.
 - Validity comes first; pairwise gaps below ${TIE_FLOOR} (of the larger magnitude or on [0, 1]) tie. ${lane === "judged" ? LANE_CHOICE : LANE_CODE}
-- ${ORACLE_GROUNDING} Where \`[0, 1]\` code items score, scale averaged excess losses linearly (clipped affine, never \`1 / (1 + r)\`, \`exp(-c * r)\`, or flat-top deadbands), and leave room above your own answer, since a better one may exist.`,
+- ${ORACLE_GROUNDING} Where \`[0, 1]\` code items score, scale averaged excess losses linearly (clipped affine, never \`1 / (1 + r)\`, \`exp(-c * r)\`, or flat-top deadbands).`,
     `## Difficulty Calibration\n${DIFFICULTY_SCALE}`,
     `## Check Program
 - Write \`evaluator.py\` in Python: \`check(check_id, request, runtime)\`, and where code scores, \`score(item_id, request, runtime)\` in \`[0, 1]\` or scalar \`objective(request, runtime)\`. \`CHECKS\`/\`SCORES\` dicts take precedence.

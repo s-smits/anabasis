@@ -53,10 +53,12 @@ const taskOf = (taskId: string, hidden: JsonObject = HIDDEN): Task => ({
   hidden,
 });
 const pack = (task: Task) => ({ ...task, ruleIds: ["R1"], checks });
-const verify: Verifier = async (task, _answer, _signal, files) =>
-  files?.[0]?.text === JSON.stringify(asRecord(task.hidden)?.span)
-    ? { kind: "pass" }
-    : { kind: "fail", blocking: ["span"] };
+const verify: Verifier = async (task, _answer, _signal, files) => {
+  const span = asRecord(task.hidden)?.span;
+  if (span === -1) return { kind: "faulty", check: "span", reason: "bad hidden key" };
+  if (span === -2) return { kind: "non-result", reason: "sandbox busy" };
+  return files?.[0]?.text === JSON.stringify(span) ? { kind: "pass" } : { kind: "fail", blocking: ["span"] };
+};
 
 type Step = readonly [string, JsonObject] | { readonly error: string };
 const HEARD = [
@@ -149,6 +151,10 @@ describe("the Auditor's review of new tasks", () => {
         repair,
         edited("t-1", { span: 13, points: pointsOf(6) }),
         repair,
+        edited("t-1", { span: -1, points: pointsOf(6) }),
+        repair,
+        edited("t-1", { span: -2, points: pointsOf(6) }),
+        repair,
         edited("t-1", better),
         repair,
         ["set_aside", { task: "t-2", why: "The files give the decision away." }],
@@ -161,9 +167,12 @@ describe("the Auditor's review of new tasks", () => {
     expect(said[1]).toContain("has not changed");
     expect(said[3]).toContain("holds 2 points");
     expect(said[5]).toContain("no longer passes");
-    expect(said[7]).toContain("The checks pass. Nobody has marked the points.");
-    expect(said[7]).toContain("verify_dir now scores t-1 your way");
-    expect(said[9]).toContain("unknown task t-9; choose one of t-1, t-2, t-3");
+    expect(said[7]).toContain("could not check the author's answer (faulty span: bad hidden key)");
+    expect(said[7]).not.toContain("no longer passes");
+    expect(said[9]).toContain("could not check the author's answer (non-result sandbox busy)");
+    expect(said[11]).toContain("The checks pass. Nobody has marked the points.");
+    expect(said[11]).toContain("verify_dir now scores t-1 your way");
+    expect(said[13]).toContain("unknown task t-9; choose one of t-1, t-2, t-3");
     const repaired = taskVersion(pack(taskOf("t-1", better)));
     const [old = "", returned = "", stands = "", bare = ""] = versions;
     const sets = taskSets(events);

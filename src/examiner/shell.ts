@@ -97,13 +97,7 @@ export async function inExaminerSandbox<T>(
           readAllowRoots: [...(sandbox.readAllowRoots ?? []), ...readonlyLinks.map(([, target]) => target)],
         };
   return inExamSandbox(
-    {
-      dirs,
-      sandbox: policy,
-      who: "an Examiner",
-      limits: EXAMINER_LIMITS,
-      cpus: Math.min(availableParallelism(), Math.max(2, Math.floor(availableParallelism() / 2))),
-    },
+    { dirs, sandbox: policy, who: "an Examiner", limits: EXAMINER_LIMITS, cpus: availableParallelism() },
     async ({ shell, pinned }) => {
       const { home } = dirs;
       if (keep !== undefined && existsSync(keep)) copyTree(keep, home);

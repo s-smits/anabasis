@@ -329,45 +329,16 @@ const kb = (bytes: number) => `${(bytes / 1024).toFixed(1)} KB`;
 const ratioText = (fresh: number | null, old: number | null): string | null =>
   fresh !== null && old !== null && old > 0 ? `x${(fresh / old).toFixed(2)}` : null;
 
-function tokenRatiosForTools(
-  candSolves: readonly {
-    readonly task: string;
-    readonly tokens: number | null;
-    readonly used: ReadonlySet<string>;
-  }[],
-  refTokensByTask: ReadonlyMap<string, number>,
-  names: readonly string[],
-): string[] {
-  const lines: string[] = [];
-  for (const name of names) {
-    const matched = candSolves.flatMap(({ task, tokens, used }) => {
-      const ref = refTokensByTask.get(task);
-      return used.has(name) && tokens !== null && ref !== undefined && ref > 0 ? [{ tokens, ref }] : [];
-    });
-    if (matched.length === 0) continue;
-    const [candMean, refMean] = [mean(matched.map((m) => m.tokens)), mean(matched.map((m) => m.ref))];
-    const ratio = ratioText(candMean, refMean);
-    if (ratio !== null) {
-      lines.push(
-        `- solves using ${name} wrote ${ratio} the reference's tokens on the same tasks (${String(matched.length)})`,
-      );
-    }
-  }
-  return lines;
-}
-
 export function handworkDigest(input: {
   readonly openVersions: readonly string[];
   readonly practice: ReturnType<typeof practiceRecords>;
   readonly candidateDigest: string | null;
   readonly referenceDigest: string;
-  readonly solves: ReadonlyMap<string, Solve>;
   readonly calls: ReadonlyMap<string, readonly Call[]>;
   readonly programs: readonly string[];
   readonly modules: readonly string[];
 }): string | null {
-  const { openVersions, practice, candidateDigest, referenceDigest, solves, calls, programs, modules } =
-    input;
+  const { openVersions, practice, candidateDigest, referenceDigest, calls, programs, modules } = input;
   const collect = (digest: string | null) =>
     digest === null
       ? []
@@ -378,7 +349,7 @@ export function handworkDigest(input: {
             const progs = summarizeSolvePrograms(list, programs)
               .filter(({ substantiveCalls }) => substantiveCalls > 0)
               .map(({ name }) => name);
-            return { id, task: version, work, progs, tokens: tokensWritten(solves.get(id)?.end ?? {}) };
+            return { task: version, work, progs };
           }),
         );
   const cand = collect(candidateDigest === referenceDigest ? null : candidateDigest);
@@ -421,20 +392,6 @@ export function handworkDigest(input: {
         `module ${mod} imported in ${String(primary.filter((r) => r.work.importedModules.includes(mod)).length)} of ${String(primary.length)}`,
     ),
   ];
-  const refTokens = new Map<string, number>();
-  for (const [task, rows] of Map.groupBy(ref, (r) => r.task)) {
-    const avg = mean(rows.map((r) => r.tokens).filter(isNumber));
-    if (avg !== null) refTokens.set(task, avg);
-  }
-  const tokenLines = tokenRatiosForTools(
-    cand.map((r) => ({
-      task: r.task,
-      tokens: r.tokens,
-      used: new Set([...r.progs, ...r.work.importedModules]),
-    })),
-    refTokens,
-    [...programs, ...modules],
-  );
   const head =
     cand.length > 0
       ? `What the Solver still did by hand on open tasks (harness: ${plural(cand.length, "solve")}, reference: ${String(ref.length)}):`
@@ -448,7 +405,6 @@ export function handworkDigest(input: {
     topWaits.length > 0 && `- longest waits: ${topWaits.join(", ")}`,
     total > 0 && `- failed calls: ${String(failed)} of ${String(total)}`,
     toolkitParts.length > 0 && `- your toolkit: ${toolkitParts.join("; ")}`,
-    ...tokenLines,
   ]
     .filter(isString)
     .join("\n");
@@ -467,7 +423,7 @@ export function freshReadingSummary(input: {
   readonly solves: ReadonlyMap<string, Solve>;
   readonly verdicts: Verdicts;
   readonly calls: ReadonlyMap<string, readonly Call[]>;
-  readonly programs: readonly string[];
+  readonly programUsage: string | null;
   readonly modules: readonly string[];
   readonly unimportedOf?: ((direct: ReadonlySet<string>) => readonly string[]) | undefined;
   readonly openTokenRatio: number | null;
@@ -479,7 +435,7 @@ export function freshReadingSummary(input: {
     solves,
     verdicts,
     calls,
-    programs,
+    programUsage,
     modules,
     unimportedOf,
     openTokenRatio,
@@ -514,12 +470,6 @@ export function freshReadingSummary(input: {
     mean(freshWorks.map((w) => w.writtenBytes)),
     mean(oldWorks.map((w) => w.writtenBytes)),
   );
-  const progCounts = programs.flatMap((name) => {
-    const hit = pairs.filter((p) =>
-      summarizeSolvePrograms(calls.get(p.freshSolve) ?? [], [name]).some((r) => r.substantiveCalls > 0),
-    ).length;
-    return hit > 0 ? [`${name} ran in ${String(hit)} of ${String(n)}`] : [];
-  });
   const modHits = modules.map(
     (mod) => [mod, freshWorks.filter((w) => w.importedModules.includes(mod)).length] as const,
   );
@@ -553,13 +503,13 @@ export function freshReadingSummary(input: {
     timeRatio !== null && `time ${timeRatio}`,
     costRatio !== null && `cost ${costRatio}`,
     handRatio !== null && `code by hand ${handRatio}`,
-    ...progCounts,
     ...modCounts,
     unimported.length > 0 && `modules not imported: ${unimported.join(", ")}`,
   ].filter(isString);
   return [
     `Fresh reading of ${short(digest)} on ${plural(n, "task")} you had not seen, one solve per side:`,
     `${stats.join("; ")}.${openTokenRatio === null ? "" : ` On open tasks the same harness wrote x${openTokenRatio.toFixed(2)} tokens.`}`,
+    programUsage,
     codeLine,
     "These tasks are now open in shared/practice/.",
   ]

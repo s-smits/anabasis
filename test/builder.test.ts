@@ -26,9 +26,11 @@ import {
   exactPracticeSummary,
   HOME_TOOL_TREE,
   lastPractice,
+  programUsageLine,
   readSolveCalls,
   snapshot,
 } from "../src/builder/store.ts";
+import { freshReadingSummary } from "../src/builder/reading.ts";
 import { MODE_PROMPTS, sandboxNotice } from "../src/builder/prompt.ts";
 import { affords, BudgetExhausted } from "../src/campaign/opening.ts";
 import { type Bench, listedPractice, PRACTICE_WAIT_SECONDS, practiceLeft } from "../src/builder/tools.ts";
@@ -36,7 +38,7 @@ import { formatKeys, readHarnessFiles, scanTaskLeaks } from "../src/harness/file
 import type { Contract } from "../src/kernel/contract.ts";
 import { append, type EventKind, read, readCompact } from "../src/kernel/log.ts";
 import { type ControlFile, DELIVERABLES, keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
-import { traceOf } from "../src/kernel/trace.ts";
+import { type Call, traceOf } from "../src/kernel/trace.ts";
 import { latestBuilt, practiceRecords } from "../src/kernel/reports.ts";
 import type { Ending } from "../src/kernel/solve.ts";
 import { TOOL_TREE_DIR, TOOLS_SPEC_FILE } from "../src/meta/bundle-layout.ts";
@@ -4599,6 +4601,14 @@ describe("harness file checks and practice task mentions", () => {
             isError: false,
             ms: 20,
           });
+          append(s.request.log, "solve.call", {
+            solve,
+            turn: 2,
+            tool: "bash",
+            args: { command: "bare-cli --help" },
+            isError: false,
+            ms: 15,
+          });
         }
         append(s.request.log, "solve.call", {
           solve,
@@ -4645,20 +4655,111 @@ describe("harness file checks and practice task mentions", () => {
     expect(openCand?.text).toContain("module good_mod imported in 2 of 2");
     expect(openCand?.text).toContain("module pkg.a imported in 2 of 2");
     expect(openCand?.text).toContain("module pkg.b imported in 0 of 2");
-    expect(openCand?.text).not.toContain("solves using pkg.b");
+    expect(openCand?.text).not.toContain("solves using");
     expect(openCand?.text).not.toContain("40 KB");
-    expect(openCand?.text).toContain("solves using good_mod wrote x0.60 the reference's tokens");
     expect(freshCall?.text).toContain("Fresh reading of");
     expect(freshCall?.text).toContain("on 1 task you had not seen, one solve per side:");
     expect(freshCall?.text).toContain("valid 1/1 against 1/1");
     expect(freshCall?.text).toContain("1 sealed task ended without a usable result and stayed sealed.");
     expect(freshCall?.text).toContain("tokens x0.60");
     expect(freshCall?.text).toContain("On open tasks the same harness wrote x0.60 tokens.");
+    expect(freshCall?.text).toContain(
+      "Programs run: none. Help-only: bare-cli 1/1. No direct call observed: hello 0/1.",
+    );
     expect(freshCall?.text).toContain("module good_mod imported in 1 of 1");
     expect(freshCall?.text).toContain("modules not imported: pkg.b");
     expect(freshCall?.text).toContain("These tasks are now open in shared/practice/.");
     expect(freshCall?.text).not.toContain("secret-point");
     expect(freshCall?.text).not.toContain("hidden-criterion");
     expect(freshCall?.text).not.toContain("Code vs reference");
+  });
+
+  it("formats freshReadingSummary program usage for empty toolchains, failures, and multi-pair mixes", () => {
+    const contract: Contract = {
+      scope: "test",
+      conventions: "",
+      rules: [],
+      objective: {
+        quantity: "quality",
+        direction: "higher",
+        scale: "unit",
+        items: [{ id: "judge", kind: "judge", weight: 1, criterion: "hidden" }],
+      },
+    };
+    const bash = (id: string, command: string, isError = false): Call => ({
+      part: "call",
+      seat: "solve",
+      at: "2026-12-27T00:00:00Z",
+      id,
+      callId: null,
+      turn: 1,
+      tool: "bash",
+      args: { command },
+      isError,
+      unfinished: false,
+      text: "",
+      ms: 10,
+      index: 0,
+    });
+    const pair = (n: number) => ({
+      version: `v-${String(n)}`,
+      freshSolve: `f-${String(n)}`,
+      oldSolve: `o-${String(n)}`,
+      freshPassed: true,
+      oldPassed: true,
+    });
+    const cases: {
+      readonly programs: readonly string[];
+      readonly pairs: ReturnType<typeof pair>[];
+      readonly calls: Map<string, ReturnType<typeof bash>[]>;
+      readonly expectHas: readonly string[];
+      readonly expectLacks: readonly string[];
+    }[] = [
+      {
+        programs: [],
+        pairs: [pair(1)],
+        calls: new Map([["f-1", [bash("f-1", "echo ok")]]]),
+        expectHas: [],
+        expectLacks: ["Programs run", "\n\n"],
+      },
+      {
+        programs: ["calc", "unused"],
+        pairs: [pair(1)],
+        calls: new Map([["f-1", [bash("f-1", "calc run", true), bash("f-1", "calc run && false", true)]]]),
+        expectHas: [
+          "Programs run: calc 1/1 (1 failed call, 1 multi-cmd failed call). No direct call observed: unused 0/1.",
+        ],
+        expectLacks: ["Help-only"],
+      },
+      {
+        programs: ["calc", "probe"],
+        pairs: [pair(1), pair(2)],
+        calls: new Map([
+          ["f-1", [bash("f-1", "calc run"), bash("f-1", "probe --help")]],
+          ["f-2", [bash("f-2", "calc --help")]],
+        ]),
+        expectHas: ["Programs run: calc 1/2. Help-only: probe 1/2."],
+        expectLacks: ["No direct call observed"],
+      },
+    ];
+    for (const one of cases) {
+      const out = freshReadingSummary({
+        digest: "abcdef1234567890",
+        contract,
+        pairs: one.pairs,
+        solves: new Map(),
+        verdicts: new Map(),
+        calls: one.calls,
+        programUsage: programUsageLine(
+          one.pairs.map((p) => one.calls.get(p.freshSolve) ?? []),
+          one.programs,
+          "Programs run",
+        ),
+        modules: [],
+        openTokenRatio: null,
+      });
+      for (const expected of one.expectHas) expect(out).toContain(expected);
+      for (const absent of one.expectLacks) expect(out).not.toContain(absent);
+    }
   });
 });

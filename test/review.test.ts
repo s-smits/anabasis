@@ -42,6 +42,8 @@ import {
 import type { Contract } from "../src/kernel/contract.ts";
 import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
 import { billedBetween } from "../src/kernel/meter.ts";
+import { DELIVERY_CHECK_PY } from "../src/kernel/points.ts";
+import { EVALUATOR_FILE } from "../src/meta/bundle-layout.ts";
 import { Cancellation } from "../src/kernel/solve.ts";
 import { unfinished } from "../src/kernel/trace.ts";
 import type { Task, Verifier, VerifyResult } from "../src/kernel/verify.ts";
@@ -1764,11 +1766,61 @@ console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: 
     expect(formatDraftFinding(withoutFamily, "arch")).toBe(
       "independent check audit (coverage-defect on t-1 [arch]): annex obligation unchecked",
     );
-    for (const [previous, priorFindings, expectOwn, expectDiff] of [
-      [undefined, undefined, true, false],
-      [undefined, ["independent check audit (coverage-defect on t-1): prior finding"], false, false],
-      [{ contract: CONTRACT, tasks: [TASK], summary: "missed t-1" }, undefined, false, true],
-    ] as const) {
+    const deliveryChecks = join(scratch, "delivery-checks");
+    writeBrief(deliveryChecks, [truthCheck("span", "R1")]);
+    writeFileSync(join(deliveryChecks, EVALUATOR_FILE), DELIVERY_CHECK_PY);
+    const judgedContract: Contract = {
+      ...CONTRACT,
+      objective: {
+        quantity: "quality",
+        direction: "higher",
+        scale: "unit",
+        items: [{ id: "judge", kind: "judge", weight: 1, criterion: "Covers the brief." }],
+      },
+    };
+    const prior = ["independent check audit (coverage-defect on t-1): prior finding"];
+    const cases: readonly (readonly [
+      "code" | "mixed" | "delivery",
+      { readonly contract: Contract; readonly checks: string } | undefined,
+      readonly string[] | undefined,
+      readonly boolean[],
+    ])[] = [
+      ["code", undefined, undefined, [true, false, false, true, false, false, false, false, false]],
+      ["code", undefined, prior, [true, false, false, true, false, false, false, false, false]],
+      [
+        "code",
+        { contract: CONTRACT, checks: spanChecks },
+        undefined,
+        [false, true, true, false, false, false, false, false, false],
+      ],
+      ["mixed", undefined, undefined, [true, false, false, true, true, false, false, true, false]],
+      [
+        "mixed",
+        { contract: mixedContract, checks: spanChecks },
+        undefined,
+        [false, true, true, false, false, false, true, false, false],
+      ],
+      [
+        "mixed",
+        { contract: CONTRACT, checks: spanChecks },
+        undefined,
+        [false, true, false, false, true, false, false, true, false],
+      ],
+      [
+        "mixed",
+        { contract: judgedContract, checks: deliveryChecks },
+        undefined,
+        [true, true, false, true, false, false, true, false, false],
+      ],
+      ["delivery", undefined, undefined, [false, false, false, false, false, true, false, true, true]],
+      [
+        "delivery",
+        { contract: judgedContract, checks: deliveryChecks },
+        undefined,
+        [false, true, true, false, false, false, true, false, true],
+      ],
+    ];
+    for (const [mode, previous, priorFindings, want] of cases) {
       const revSeat = setup([
         writeAnswer({ span: 99, members: [{ area: 1 }] }, "t-2"),
         verifyTask("t-2"),
@@ -1777,9 +1829,13 @@ console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: 
         verifyTask("t-1"),
         reviewCall({ verdict: "sound", findings: [], summary: "checked both" }),
       ]);
+      const contract = mode === "delivery" ? judgedContract : mode === "mixed" ? mixedContract : CONTRACT;
+      const checks = mode === "delivery" ? deliveryChecks : revSeat.checks;
       const revChecked = await reviewDraft(
         revSeat.reader,
         revSeat.draftCase({
+          contract,
+          checks,
           tasks: [
             { taskId: "t-1", family: "beam", publicInput: { load: 5 }, hidden: null },
             { taskId: "t-2", family: "beam", publicInput: { load: 6 }, hidden: null },
@@ -1788,7 +1844,7 @@ console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: 
             { ...CONTROL, files: filed({ span: 10 }) },
             { ...CONTROL, taskId: "t-2", files: filed({ span: 10 }) },
           ],
-          ...keyIfDefined("previous", previous && { ...previous, checks: revSeat.checks }),
+          ...keyIfDefined("previous", previous && { ...previous, tasks: [TASK], summary: "missed" }),
           ...keyIfDefined("priorFindings", priorFindings),
         }),
       );
@@ -1796,12 +1852,20 @@ console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: 
         revChecked.verdict,
         refusedIn(revSeat.log, "referee.draft.refused")[0]?.data.why,
         revSeat.sent[0]?.includes("own small task"),
+        revSeat.sent[0]?.includes("or describe the run on your own task"),
         revSeat.sent[0]?.includes("case/changes.diff"),
+        revSeat.sent[0]?.includes("re-auditing a revised exam draft"),
+        revSeat.sent[0]?.includes("Read the evaluator line by line"),
+        revSeat.sent[0]?.includes("Attack them with work"),
+        revSeat.sent[0]?.includes("Check whether any point contradicts"),
+        revSeat.sent[0]?.includes("Check that the edited points resolve"),
+        revSeat.sent[0]?.includes("Could the wrong work still win?"),
+        revSeat.sent[0]?.includes("these opening examples go to practice"),
       ]).toEqual([
         "sound",
         "a sound verdict must conclusively probe every example (missing: t-1)",
-        expectOwn,
-        expectDiff,
+        want[0],
+        ...want,
       ]);
     }
   });

@@ -92,8 +92,7 @@ interface PracticeReview {
   readonly otherTrees?: readonly string[] | undefined;
   readonly sharedDir: string;
   readonly examSharedDir?: string | undefined;
-  readonly contract: Pick<Contract, "objective"> & Partial<Pick<Contract, "rules" | "scope" | "conventions">>;
-  readonly practiceSeed?: string | undefined;
+  readonly contract: Contract;
   readonly log: string;
   readonly place: "before" | "after";
   readonly last: string | null;
@@ -434,18 +433,10 @@ async function audit(input: PracticeReview, part: Part): Promise<void> {
   const earlier = eventsOf(events, "referee.turn").filter(({ event }) => event.data.reader === reader);
   const before = earlier.some(({ event }) => event.data.stopReason !== "error") ? earlier.length : 0;
   let kept = { offset: 0, paid: 0 };
-  const seed =
-    input.practiceSeed ??
-    (input.contract.rules !== undefined && input.contract.scope !== undefined
-      ? sharedContractHash({
-          rules: input.contract.rules,
-          scope: input.contract.scope,
-          conventions: input.contract.conventions ?? "",
-          ...(input.contract.objective === undefined ? {} : { objective: input.contract.objective }),
-        })
-      : undefined);
   const open = new Set(
-    part === "work" && seed !== undefined ? practiceSplit(events, seed).open : taskSets(events).released,
+    part === "work"
+      ? practiceSplit(events, sharedContractHash(input.contract)).open
+      : taskSets(events).released,
   );
   const owned = byReference(events);
   const solves = ended(ranUnder(events)).filter(

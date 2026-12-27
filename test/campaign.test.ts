@@ -281,7 +281,12 @@ describe("a campaign", () => {
           log,
           repoRoot: REPO,
           sharedDir: join(dir, "audited"),
-          contract: { objective: { quantity: "score", direction: "higher" } },
+          contract: {
+            rules: [],
+            scope: "test",
+            conventions: "",
+            objective: { quantity: "score", direction: "higher" },
+          },
           place: last === null ? "before" : "after",
           last,
           old: "a",

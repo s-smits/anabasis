@@ -116,7 +116,8 @@ const seatbeltBaseRules = ({ network }: { network: boolean }): string[] => [
 ];
 
 const READ_ALL = "file-read* file-read-metadata file-test-existence";
-const UV_PARENT_LOOKUPS = [".venv", "pyproject.toml", "uv.toml"];
+const READ_META = "file-read-metadata file-test-existence";
+const UV_FILE_LOOKUPS = ["pyproject.toml", "uv.toml"];
 
 export function darwinCommandProfile(
   base: { readonly deniedReadRoots: readonly string[]; readonly network: boolean },
@@ -132,9 +133,13 @@ export function darwinCommandProfile(
   const sharedTmp = userTemp.shared;
   const readDenies = [...new Set([...base.deniedReadRoots, ...closed])].toSorted();
   const { roots: readAllows, manifests } = readAllowsOf(readDenies, sharedTmp);
-  const uvLookups = [...new Set(scratchRoots.flatMap(ancestorDirectories))]
-    .filter((dir) => closed.some((root) => posixContainsPath(dir, root)))
-    .flatMap((dir) => UV_PARENT_LOOKUPS.map((name) => join(dir, name)));
+  const uvDirs = [...new Set(scratchRoots.flatMap(ancestorDirectories))].filter(
+    (dir) =>
+      [...closed, ...sharedTmp].some((root) => posixContainsPath(dir, root)) &&
+      !base.deniedReadRoots.some((root) => posixContainsPath(dir, root)),
+  );
+  const uvVenvLookups = uvDirs.map((dir) => join(dir, ".venv"));
+  const uvFileLookups = uvDirs.flatMap((dir) => UV_FILE_LOOKUPS.map((name) => join(dir, name)));
   const profile = [
     ...seatbeltBaseRules(base),
     '(deny process-exec* (literal "/bin/launchctl"))',
@@ -160,7 +165,8 @@ export function darwinCommandProfile(
     ...sbRule(`allow ${READ_ALL}`, "subpath", readAllows),
     ...sbRule(`allow ${READ_ALL}`, "literal", manifests),
     ...sbRule(`deny ${READ_ALL} file-write*`, "subpath", closed),
-    ...sbRule(`allow ${READ_ALL}`, "literal", uvLookups),
+    ...sbRule(`allow ${READ_META}`, "literal", uvVenvLookups),
+    ...sbRule(`allow ${READ_ALL}`, "literal", uvFileLookups),
     ...moveBlockingRules(base.deniedReadRoots),
     ...sbRule(`allow ${READ_ALL}`, "subpath", [...scratchRoots, ...stagedRoots]),
     ...sbRule("allow file-write* file-write-create file-write-unlink", "subpath", scratchRoots),

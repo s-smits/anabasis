@@ -749,6 +749,54 @@ describe("the three backends", () => {
     expect(hungSse.errorMessage).toContain("idle timeout");
     expect(isRetryableAssistantError(hungSse)).toBe(true);
 
+    let endlessTimer: ReturnType<typeof setInterval> | undefined;
+    const endlessSseFetch: typeof globalThis.fetch = Object.assign(
+      async () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              const enc = new TextEncoder();
+              const send = (payload: Record<string, unknown>) =>
+                controller.enqueue(enc.encode(`data: ${JSON.stringify(payload)}\n\n`));
+              send({ type: "response.created", response: { id: "resp-runaway" } });
+              send({
+                type: "response.output_item.added",
+                output_index: 0,
+                item: { type: "message", id: "msg-1", status: "in_progress", role: "assistant", content: [] },
+              });
+              send({
+                type: "response.content_part.added",
+                output_index: 0,
+                content_index: 0,
+                part: { type: "output_text", text: "", annotations: [] },
+              });
+              endlessTimer = setInterval(() => {
+                try {
+                  send({ type: "response.output_text.delta", output_index: 0, content_index: 0, delta: "x" });
+                } catch {
+                  clearInterval(endlessTimer);
+                }
+              }, 20);
+            },
+            cancel() {
+              clearInterval(endlessTimer);
+            },
+          }),
+          { headers: { "Content-Type": "text/event-stream" } },
+        ),
+      { preconnect: globalThis.fetch.preconnect },
+    );
+    try {
+      const runaway = await models
+        .streamSimple(model, { messages: [] }, { transport: "sse", fetch: endlessSseFetch, timeoutMs: 80 })
+        .result();
+      expect(runaway.stopReason).toBe("error");
+      expect(runaway.errorMessage).toContain("total timeout");
+      expect(isRetryableAssistantError(runaway)).toBe(true);
+    } finally {
+      clearInterval(endlessTimer);
+    }
+
     const callerAbort = new AbortController();
     callerAbort.abort();
     const abortedByCaller = await models

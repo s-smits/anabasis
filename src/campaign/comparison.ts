@@ -541,8 +541,7 @@ export function compared(all: readonly LogEvent[], fixed: ComparisonSpec, labels
     const result = scored(list, method);
     const cost = useCost && (fixed.priced === true || fixed.thrift === true) ? costOf(list) : null;
     const regressed = method === "sign" && fixed.judge !== undefined && hasMaterialRegression(list);
-    const dearer =
-      !regressed && useCost && fixed.priced === true && isDearer(cost, fixed.level, fixed.margin === true);
+    const dearer = !regressed && useCost && fixed.priced === true && isDearer(cost, fixed.margin === true);
     const thrifty =
       !regressed &&
       !dearer &&

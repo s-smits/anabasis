@@ -202,6 +202,12 @@ function drafting(events: readonly LogEvent[]): Move {
       );
 }
 
+function raisedCap(events: readonly LogEvent[], at: number, budget?: number | null): boolean {
+  const before = openingOf(events, at)?.budget?.dollars;
+  const now = budget === undefined ? openingOf(events)?.budget?.dollars : (budget ?? undefined);
+  return before !== undefined && (now === undefined || now > before);
+}
+
 function bound(state: CampaignState): Move | null {
   const { events, plan, refused, supply, read, all, reports } = state;
   const { left } = plan;
@@ -234,7 +240,11 @@ function bound(state: CampaignState): Move | null {
       `comparisons ${faulty.map(({ id }) => id).join(" and ")} both stopped without scoring (${faulty.map(({ report }) => textOf(report.reading)).join(", ")}): the exam needs its author before more is spent`,
     );
   }
-  if (read?.report.reading === "not-scored" && read.report.capped === true) {
+  if (
+    read?.report.reading === "not-scored" &&
+    read.report.capped === true &&
+    !raisedCap(events, read.at, plan.budget)
+  ) {
     return end("budget", `comparison ${read.id} hit its dollar cap before scoring any tasks`);
   }
   return refused.has("cap-short") && all.every(({ report }) => report !== null)

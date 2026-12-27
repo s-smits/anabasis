@@ -278,10 +278,11 @@ export function costOf(pairs: readonly Paired[]): CostComparison | null {
       };
 }
 
-export const isDearer = (cost: CostComparison | null, level: number, margin = true): boolean =>
+export const isDearer = (cost: CostComparison | null, margin = true): boolean =>
   cost !== null &&
-  cost.ratio > 1 + ZERO_FLOOR &&
-  (!margin || wilcoxonP(cost.gaps.map((gap) => -gap)) <= level);
+  (margin
+    ? cost.ratio >= 1 / THRIFT.ratio - ZERO_FLOOR && wilcoxonP(cost.gaps.map((gap) => -gap)) <= THRIFT.level
+    : cost.ratio > 1 + ZERO_FLOOR);
 
 export const isCheaper = (cost: CostComparison | null): boolean =>
   cost !== null && cost.rawRatio <= THRIFT.ratio + ZERO_FLOOR && wilcoxonP(cost.rawGaps) <= THRIFT.level;

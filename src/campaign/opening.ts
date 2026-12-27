@@ -235,6 +235,7 @@ export function planOf(
       judged: hasJudge(draftObjectiveOf(events)),
     },
     left: budgetLeft(events, opening),
+    ...(opening === null ? {} : { budget: opening.budget?.dollars ?? null }),
     prompted: opening?.prompt != null,
     admits: [
       ...new Set([

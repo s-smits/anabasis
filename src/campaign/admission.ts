@@ -62,6 +62,7 @@ export interface Plan {
   readonly prompted: boolean;
   readonly admits: readonly string[];
   readonly left: { readonly dollars: number; readonly reserve: number } | null;
+  readonly budget?: number | null;
   readonly promotions: number | null;
   readonly attended?: boolean;
   readonly currentInstrument?: string;

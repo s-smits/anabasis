@@ -14,17 +14,16 @@ import {
   type Verifier,
   type VerifyResult,
 } from "../kernel/verify.ts";
-import { readFileSync } from "../meta/filesystem.ts";
+import { readFileSync, statSync } from "../meta/filesystem.ts";
 import { capturedJsonParse } from "../meta/json-runtime.ts";
 import { asRecord, asStrings, isString, type JsonValue, numberOf, textOf } from "../meta/json-shape.ts";
 import { errorMessage } from "../meta/process.ts";
-import { join } from "../meta/path.ts";
 import { pooled } from "../meta/subprocess.ts";
 import { plural } from "../meta/text.ts";
 import { ending, text, tool } from "../tools/answer.ts";
 import type { ExaminerSandboxPolicy } from "../tools/command.ts";
 import { type AuditorConfig, runWorkspaceAudit } from "./auditor.ts";
-import type { DraftProbeRow } from "./probe.ts";
+import { type DraftProbeRow, insideAuditRoot } from "./probe.ts";
 
 interface BatchReview {
   readonly log: string;
@@ -85,9 +84,11 @@ const scored = (verdict: VerifyResult): string => {
 
 function hiddenAsEdited(cwd: string, slot: string): JsonValue {
   const path = `case/${slot}/task.json`;
+  const real = insideAuditRoot(cwd, path, path);
+  if (!statSync(real).isFile()) throw new Error(`${path} is not a regular file`);
   let row: ReturnType<typeof asRecord>;
   try {
-    row = asRecord(capturedJsonParse(readFileSync(join(cwd, path), "utf8")));
+    row = asRecord(capturedJsonParse(readFileSync(real, "utf8")));
   } catch (error) {
     throw new Error(`${path} does not read as JSON: ${errorMessage(error)}`, { cause: error });
   }

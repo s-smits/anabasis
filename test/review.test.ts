@@ -27,6 +27,7 @@ import {
 import {
   type DraftProbeRow,
   inAuditWorkspace,
+  insideAuditRoot,
   type PriorDraftSnapshot,
   type ProbeRow,
   verifyDirTool,
@@ -52,6 +53,7 @@ import {
   readFileSync,
   rmSync,
   storedZip,
+  symlinkSync,
   writeFileSync,
   zipMembers,
 } from "../src/meta/filesystem.ts";
@@ -299,6 +301,23 @@ describe("verify_dir workspace probes", () => {
         }
         await expect(invoke(tool, { dir: "missing" })).rejects.toThrow("does not exist under probes/");
 
+        const outside = mkdtempSync(join(scratch, "outside-symlink-"));
+        mkdirSync(join(outside, TASK.taskId), { recursive: true });
+        writeFileSync(join(outside, "secret.txt"), "OUTSIDE_SECRET");
+        writeFileSync(join(outside, TASK.taskId, "keep.txt"), "KEEP_ME");
+        writeFileSync(join(outside, "task.json"), '{"hidden":{"outside":true}}');
+        symlinkSync(outside, join(ws.cwd, "probes/escape"));
+        await expect(invoke(tool, { dir: "escape" })).rejects.toThrow("must lie inside probes/");
+        rmSync(join(ws.cwd, "work"), { recursive: true, force: true });
+        symlinkSync(outside, join(ws.cwd, "work"));
+        await expect(invoke(tool, {})).rejects.toThrow("links outside the audit workspace");
+        rmSync(join(ws.cwd, "case/task.json"), { force: true });
+        symlinkSync(join(outside, "task.json"), join(ws.cwd, "case/task.json"));
+        ws.resetWork();
+        expect(readFileSync(join(outside, "secret.txt"), "utf8")).toBe("OUTSIDE_SECRET");
+        expect(readFileSync(join(outside, TASK.taskId, "keep.txt"), "utf8")).toBe("KEEP_ME");
+        expect(readFileSync(join(outside, "task.json"), "utf8")).toBe('{"hidden":{"outside":true}}');
+
         while (rows.length < 15) {
           writeFileSync(
             join(ws.cwd, "work", REPORT),
@@ -365,6 +384,45 @@ describe("verify_dir workspace probes", () => {
           ["t-1", "pass"],
           ["t-1", "fail"],
         ]);
+
+        const outsideMulti = mkdtempSync(join(scratch, "outside-multi-"));
+        mkdirSync(join(outsideMulti, "t-1"), { recursive: true });
+        writeFileSync(join(outsideMulti, "t-1", "keep.txt"), "MULTI_KEEP");
+        writeFileSync(join(outsideMulti, "task.json"), '{"hidden":{"outside":true}}');
+        rmSync(join(ws.cwd, "work"), { recursive: true, force: true });
+        symlinkSync(outsideMulti, join(ws.cwd, "work"));
+        await expect(invoke(tool, { task: "t-1" })).rejects.toThrow("links outside the audit workspace");
+        rmSync(join(ws.cwd, "case/t-1"), { recursive: true, force: true });
+        symlinkSync(outsideMulti, join(ws.cwd, "case/t-1"));
+        expect(() => insideAuditRoot(ws.cwd, "case/t-1/task.json", "case/t-1/task.json")).toThrow(
+          "links outside the audit workspace",
+        );
+        ws.resetWork();
+        expect(readFileSync(join(outsideMulti, "t-1", "keep.txt"), "utf8")).toBe("MULTI_KEEP");
+        expect(readFileSync(join(outsideMulti, "task.json"), "utf8")).toBe('{"hidden":{"outside":true}}');
+        expect(insideAuditRoot(ws.cwd, "case/t-1/task.json", "case/t-1/task.json")).toContain("task.json");
+
+        rmSync(join(ws.cwd, "work"), { recursive: true, force: true });
+        symlinkSync(join(outsideMulti, "missing-leaf"), join(ws.cwd, "work"));
+        await expect(invoke(tool, { task: "t-1" })).rejects.toThrow("links outside the audit workspace");
+
+        rmSync(join(ws.cwd, "work"), { recursive: true, force: true });
+        writeFileSync(join(ws.cwd, "work"), "regular-file");
+        await expect(invoke(tool, { task: "t-1" })).rejects.toThrow("not a directory");
+        rmSync(join(ws.cwd, "case/t-1/task.json"), { force: true });
+        mkdirSync(join(ws.cwd, "case/t-1/task.json"));
+        ws.resetWork();
+        expect(insideAuditRoot(ws.cwd, "case/t-1/task.json", "case/t-1/task.json")).toContain("task.json");
+
+        symlinkSync(join(outsideMulti, "t-1", "keep.txt"), join(ws.cwd, "work/t-1/inner-link.txt"));
+        expect(JSON.stringify((await invoke(tool, { task: "t-1" })).output)).toContain(
+          "baseline (work/ unchanged",
+        );
+        rmSync(join(ws.cwd, "probes"), { recursive: true, force: true });
+        symlinkSync(outsideMulti, join(ws.cwd, "probes"));
+        await expect(invoke(tool, { task: "t-1", dir: "t-1" })).rejects.toThrow(
+          "links outside the audit workspace",
+        );
       },
     );
 

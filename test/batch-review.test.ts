@@ -11,7 +11,7 @@ import type { Task, Verifier } from "../src/kernel/verify.ts";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { asRecord, type JsonObject, textOf } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { join } from "../src/meta/path.ts";
+import { join, resolve } from "../src/meta/path.ts";
 import { scriptedModel } from "./helpers/fixture-pack.ts";
 
 const root = mkdtempSync(join(tmpdir(), "ana-batch-"));
@@ -66,7 +66,13 @@ const HEARD = [
   ["referee.practice", { from: "practice-g-1-after-exam", to: "examiner", message: "Keys give it away." }],
   ["comparison.reported", { session: "g-1" }],
 ] as const;
-async function review(ids: readonly string[], steps: readonly Step[], mayReturn = true, idle = 8) {
+async function review(
+  ids: readonly string[],
+  steps: readonly Step[],
+  mayReturn = true,
+  idle = 8,
+  walled = false,
+) {
   const log = join(mkdtempSync(join(root, "log-")), "log.jsonl");
   for (const [kind, data] of HEARD) append(log, kind, data);
   const versions = ids.map((id) => {
@@ -110,7 +116,15 @@ async function review(ids: readonly string[], steps: readonly Step[], mayReturn 
   );
   await reviewBatch(
     { ...reader, effort: "medium", sleep: async () => {} },
-    { log, contract: CONTRACT, checks, verify, pack, prompt: "Build a harness." },
+    {
+      log,
+      contract: CONTRACT,
+      checks,
+      verify,
+      pack,
+      prompt: "Build a harness.",
+      ...(walled ? { sandbox: { repoRoot: resolve(import.meta.dir, ".."), network: false } } : {}),
+    },
     versions,
     mayReturn,
   );
@@ -173,6 +187,22 @@ describe("the Auditor's review of new tasks", () => {
     expect([tools.has("repair_task"), tools.has("set_aside")]).toEqual([true, false]);
     expect(batch).toMatchObject({ reviewed: versions, repaired: 0, returned: 0 });
     expect(taskSets(events).held).toEqual(versions);
+  });
+
+  it("refuses repair_task when case/<task>/task.json is replaced with a symlink outside the workspace", async () => {
+    const { said, batch, versions } = await review(
+      ["t-1"],
+      [
+        ["bash", { command: "rm -f case/t-1/task.json && ln -s /etc/hosts case/t-1/task.json" }],
+        ["repair_task", { task: "t-1", why: "Symlink escape attempt." }],
+        FINISH,
+      ],
+      false,
+      8,
+      true,
+    );
+    expect(said[2]).toContain("links outside the audit workspace");
+    expect(batch).toMatchObject({ reviewed: versions, repaired: 0, returned: 0 });
   });
 
   it("leaves unread what a lost provider kept from the Auditor, asks again, and stops after three tries", async () => {

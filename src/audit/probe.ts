@@ -24,17 +24,19 @@ import {
   containsPath,
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, asStrings, isString, type JsonValue, keyIfDefined, textOf } from "../meta/json-shape.ts";
-import { dirname, join, resolve } from "../meta/path.ts";
+import { dirname, join, relative, resolve, sep } from "../meta/path.ts";
 import { compareCodeUnits } from "../meta/digest.ts";
 import { plural } from "../meta/text.ts";
 import { BUILT_COMMAND_SCRATCH_ROOT, endHolders, solveDirs } from "../sandbox/policy.ts";
@@ -183,7 +185,40 @@ export function writeReadings(dir: string, files: readonly AnswerFile[]): void {
   }
 }
 
-function resetSlot(dir: string, slot: SlotContent): void {
+export function insideAuditRoot(root: string, rel: string, label: string): string {
+  const base = realpathSync(root);
+  const resolved = resolve(base, rel);
+  if (!containsPath(resolved, base)) throw new Error(`${label} lies outside the audit workspace`);
+  if (!existsSync(resolved)) throw new Error(`${label} does not exist in the audit workspace`);
+  const real = realpathSync(resolved);
+  if (!containsPath(real, base)) throw new Error(`${label} links outside the audit workspace`);
+  return real;
+}
+
+function containedSegments(base: string, segments: readonly string[], label: string) {
+  const target = resolve(base, ...segments);
+  if (!containsPath(target, base)) throw new Error(`${label} lies outside the audit workspace`);
+  return { target, parts: relative(base, target).split(sep).filter(Boolean) };
+}
+
+function unlinkSymlinkPrefix(root: string, segments: readonly string[]): string {
+  const base = realpathSync(root);
+  const { target, parts } = containedSegments(base, segments, segments.join("/"));
+  let cur = base;
+  for (const [index, seg] of parts.entries()) {
+    cur = join(cur, seg);
+    const stat = lstatSync(cur, { throwIfNoEntry: false });
+    if (stat === undefined) break;
+    if (stat.isSymbolicLink() || (index < parts.length - 1 && !stat.isDirectory())) {
+      rmSync(cur, { recursive: true, force: true });
+      break;
+    }
+  }
+  return target;
+}
+
+function resetSlot(cwd: string, segments: readonly string[], slot: SlotContent): void {
+  const dir = unlinkSymlinkPrefix(cwd, segments);
   rmSync(dir, { recursive: true, force: true });
   writeSlot(dir, slot);
 }
@@ -260,7 +295,14 @@ function stageTargets(cwd: string, given: Parameters<typeof inAuditWorkspace>[0]
     return () => {
       const { taskId, family, hidden } = target.task;
       const shown = capturedJsonStringify({ taskId, family, publicInput, hidden }, null, 2);
-      writeFileSync(join(caseSlot, "task.json"), `${shown}\n`);
+      const taskPath = unlinkSymlinkPrefix(
+        cwd,
+        singleSlot ? ["case", "task.json"] : ["case", target.slot, "task.json"],
+      );
+      if (lstatSync(taskPath, { throwIfNoEntry: false })?.isDirectory() === true)
+        rmSync(taskPath, { recursive: true, force: true });
+      mkdirSync(dirname(taskPath), { recursive: true });
+      writeFileSync(taskPath, `${shown}\n`);
     };
   });
   const writeTasks = () => {
@@ -306,21 +348,46 @@ const workspaceAnswer = (files: readonly AnswerFile[], original: JsonValue): Jso
 
 function readProbeSlot(given: {
   readonly cwd: string;
-  readonly defaultSlot: string;
+  readonly slotSegments: readonly string[];
   readonly target: AuditCaseTarget;
   readonly rawDir: string | undefined;
 }) {
-  const { cwd, defaultSlot, target, rawDir } = given;
+  const { cwd, slotSegments, target, rawDir } = given;
   const raw = rawDir?.trim() ?? "";
-  let dir = defaultSlot;
+  let dir: string;
   if (raw !== "") {
-    const probeRoot = join(cwd, "probes");
-    dir = resolve(probeRoot, raw.replace(/^(?:\.\/|probes\/)+/u, ""));
-    if (!containsPath(dir, probeRoot) || dir === probeRoot) {
+    const probeRoot = insideAuditRoot(cwd, "probes", "probes/");
+    const resolved = resolve(probeRoot, raw.replace(/^(?:\.\/|probes\/)+/u, ""));
+    if (!containsPath(resolved, probeRoot) || resolved === probeRoot) {
       throw new Error(`probe dir ${raw} must lie inside probes/`);
     }
-    if (statSync(dir, { throwIfNoEntry: false })?.isDirectory() !== true) {
+    if (!existsSync(resolved)) {
       throw new Error(`probe dir ${raw} does not exist under probes/`);
+    }
+    const real = realpathSync(resolved);
+    if (!containsPath(real, probeRoot) || real === probeRoot) {
+      throw new Error(`probe dir ${raw} must lie inside probes/`);
+    }
+    if (!statSync(real).isDirectory()) {
+      throw new Error(`probe dir ${raw} does not exist under probes/`);
+    }
+    dir = real;
+  } else {
+    const base = realpathSync(cwd);
+    const { target: candidate, parts } = containedSegments(base, slotSegments, "work/");
+    if (existsSync(candidate)) {
+      dir = insideAuditRoot(cwd, parts.join("/"), "work/");
+      if (!statSync(dir).isDirectory()) throw new Error("work/ is not a directory in the audit workspace");
+    } else {
+      let cur = base;
+      for (const seg of parts) {
+        cur = join(cur, seg);
+        const stat = lstatSync(cur, { throwIfNoEntry: false });
+        if (stat === undefined) break;
+        if (stat.isSymbolicLink()) throw new Error("work/ links outside the audit workspace");
+        if (!stat.isDirectory()) throw new Error("work/ is not a directory in the audit workspace");
+      }
+      dir = candidate;
     }
   }
   const files = capturedBuffers(collectDeliverables(dir));
@@ -392,9 +459,10 @@ export function verifyDirTool(given: {
       if (target === undefined) {
         throw new Error(`unknown task ${slot}; choose one of ${[...bySlot.keys()].join(", ")}`);
       }
-      const { dir, custom, answer, files, changes, texts } = readProbeSlot({
+      const slotSegments = singleSlot ? ["work"] : ["work", slot];
+      const { custom, answer, files, changes, texts } = readProbeSlot({
         cwd,
-        defaultSlot: singleSlot ? join(cwd, "work") : join(cwd, "work", slot),
+        slotSegments,
         target,
         rawDir: args.dir,
       });
@@ -430,7 +498,7 @@ export function verifyDirTool(given: {
         };
         onRow(target.task, row);
         const kept = custom || args.keep === true;
-        if (!kept) resetSlot(dir, target);
+        if (!kept) resetSlot(cwd, slotSegments, target);
         return text(
           [...head, rowText(row), budgetNote(), ...(kept ? [] : ["  work/ reset to original"])].join("\n"),
         );
@@ -507,7 +575,7 @@ export async function inAuditWorkspace<T>(
   const { id, targets, singleSlot, sandbox } = given;
   const resetAll = (baseDir: string) => {
     for (const target of targets) {
-      resetSlot(join(baseDir, "work", singleSlot ? "" : target.slot), target);
+      resetSlot(baseDir, singleSlot ? ["work"] : ["work", target.slot], target);
     }
   };
   let writeTasks = () => {};

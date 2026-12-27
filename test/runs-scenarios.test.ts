@@ -58,7 +58,7 @@ describe.concurrent("fleet workflows", () => {
       made.runScriptAsync(CLI, ["fresh", name, "--host", "here", "--model", "gemini", ...args]);
     for (const name of ["jobstat", active, "esp32"]) {
       const result = await preview(name);
-      const pack = name === "esp32" ? name : active;
+      const pack = name === "esp32" ? DOMAINS.esp32.pack : active;
       expect(result.code).toBe(0);
       expect(result.out).toContain(`launch ${pack}-fresh-gemini`);
       expect(result.out).toContain(`--project ${pack}-fresh`);
@@ -217,8 +217,8 @@ describe.concurrent("fleet workflows", () => {
       FAKE_FLEET: JSON.stringify(fleet),
     });
     expect(result.code).toBe(1);
-    expect(result.out).toContain("1. esp32 -> runner");
-    expect(result.out).toContain("2. truss -> peer");
+    expect(result.out).toContain(`1. ${DOMAINS.esp32.pack} -> runner`);
+    expect(result.out).toContain(`2. ${DOMAINS.truss.pack} -> peer`);
     expect(result.err).toContain("must be carried to peer first");
     expect(
       made.recorded().some((call) => call.tool === "ssh" && call.args.at(-1)?.includes("fresh") === true),

@@ -1,11 +1,11 @@
 #!/usr/bin/env bun
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { lastAt } from "#skills/main/logs.ts";
-import type { LogEvent } from "#src/kernel/log.ts";
+import { eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { lastReports } from "#src/kernel/reports.ts";
 import { sha256 } from "#src/meta/digest.ts";
 import { asRecord, isNumber, type JsonObject } from "#src/meta/json-shape.ts";
-import { HOUR_MS } from "#src/meta/text.ts";
+import { HOUR_MS, plural } from "#src/meta/text.ts";
 import { existsSync, readdirSync, readFileSync } from "#src/meta/filesystem.ts";
 import { mainTree } from "#src/meta/git.ts";
 import { basename, join } from "#src/meta/path.ts";
@@ -81,6 +81,13 @@ export function forecastOf(folder: string, name: string, events: readonly LogEve
   };
 }
 
+export function unfrozen(events: readonly LogEvent[]): string | null {
+  const drafts = eventsOf(events, "draft.finished").length;
+  return drafts === 0 || eventsOf(events, "contract.frozen").length > 0
+    ? null
+    : `${plural(drafts, "drafting session")} ended without an accepted exam`;
+}
+
 export function stepOf(
   row: Pick<Row, "name" | "live" | "ablationPaused" | "compared">,
   trigger: string | null,
@@ -120,7 +127,7 @@ function stepsDue(args: CommandArgs, repo: string, known: readonly Run[]) {
     const events = held(run.path, logEvents);
     if (events === null) return [];
     const row = progressOf({ name: run.name, live }, events, now);
-    const step = stepOf(row, triggerOf(row), forecastOf(folder, run.name, events));
+    const step = stepOf(row, unfrozen(events) ?? triggerOf(row), forecastOf(folder, run.name, events));
     return [{ path: run.path, name: run.name, live, step }];
   });
 }

@@ -14,8 +14,9 @@ A wake is never the operator. It gives no permission to launch, continue, stop, 
 
 | Event | Do | Set up next |
 | --- | --- | --- |
-| **Launched** | Confirm one run, commit, seats and `--ablation` on the host | a wait on `contract.frozen:1`, 3 hours: the exam was accepted |
-| **Exam accepted** | Read its audits, requests and the room it leaves. Settle the forecasts about the exam | a wait on `comparison.reported:1` |
+| **Launched** | Confirm one run, commit, seats, effort and `--ablation` on the host | a wait on `draft.finished:1`, 3 hours. It ends when the first drafting session does, with or without an exam. A wait on `contract.frozen:1` stays silent while every session fails |
+| **Drafting session ended, no accepted exam** | Read its audits within the hour and compare the other live runs. Then act by [section 5](../SKILL.md) | a wait on `draft.finished:next` if the run goes on, and one on the repair's checks |
+| **Exam accepted** | Read its audits, requests and the room it leaves. Settle the forecasts about the exam. Start the runs that waited for this one. If the plain agent met nearly every point, tell the operator first | a wait on `comparison.reported:1` |
 | **First comparison** | Read it in full ([section 4](../SKILL.md)), write the `Read g-1` line, tell the operator | a wait on `comparison.reported:2`, with more `--hours` than the first |
 | **Second comparison, run paused** | Read it, settle every forecast, investigate. Launch the next version if it is granted and does not carry the fault you found | the waits of the next run |
 | **Promotion without `--ablation`** | Read it, then continue or pause by [section 5](../SKILL.md). An outside read is due once the run rests | a wait on `comparison.reported:next` |
@@ -40,7 +41,8 @@ Run it on the host that writes the log, as a background command of the session t
 
 ## The regular check and the reminders
 
-- One regular check per leading session. Its text names the live runs, what is owed and what waits on others. Rewrite it when one of those changes. It says nothing when nothing changed.
+- One regular check per leading session. Its text names the live runs with the stage each had reached, what is owed and what waits on others. Rewrite it when one of those changes. It says nothing when nothing changed.
+- A run at the same stage for two checks is a finding, also when `due` lists nothing and no error shows. Read its last audits or answers. Never only set the same wait again with more hours.
 - A reminder needs no exact time. Pick a minute off the hour, somewhat after the moment you expect. Keep five or fewer, and move or delete them freely as the plan changes.
 - Session timers disappear with the session, and recurring ones expire. `ACTIVE.md` therefore holds one line with the check, the reminders and their purpose.
 - When something slipped, ask which layer should have caught it and change that layer.

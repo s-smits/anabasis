@@ -1498,4 +1498,172 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       ["ex-002", true],
     ]);
   });
+
+  it("supplies the host delivery check on points-only drafts omitting evaluator/checks/reject_controls and enforces hidden.deliverables", async () => {
+    const { packageGate } = await import("../src/kernel/task.ts");
+    const { isHostDeliveryCheck } = await import("../src/kernel/points.ts");
+    const { textFiles } = await import("../src/kernel/answer-files.ts");
+    const { firstTurn } = await import("../src/solver/prompt.ts");
+    const log = join(mkdtempSync(join(root, "host-delivery-")), "log.jsonl");
+    const saved: { draft?: Draft } = {};
+    const mode = drafting(
+      {
+        id: "d-host-delivery",
+        log,
+        prompt: "Review filings and write a memo and CSV summary.",
+        budget: { modelTurns: 50, minutes: 30, solves: 2 },
+        limits: { wallSeconds: 600, turns: 10, puts: 3 },
+        lane: "judged",
+        reading: async (draft) => {
+          saved.draft = draft;
+          const got = await draftReading(dirname(log), draft, 2);
+          return { faults: got.faults, notes: got.read?.reading.notes ?? [] };
+        },
+      },
+      async (work) => await work(),
+    );
+    const put = mode.tools[0];
+    if (put === undefined) throw new Error("missing draft_exam");
+    const points = [
+      { point: "States decision clearly", shown: "memo.md", source: "brief", weight: 2 },
+      { point: "Reconciles totals", shown: "summary.csv", source: "input", weight: 1 },
+      { point: "Notes caveat", shown: "memo.md", source: "input", weight: 1 },
+    ];
+    const baseArgs = {
+      domain: "Advisory review",
+      scope: "Deliver a memo and summary table.",
+      conventions: "Plain prose and UTF-8 CSV.",
+      rules: [{ id: "R1", statement: "Deliver every requested file.", source: "prompt" }],
+      objective: {
+        quantity: "decision usefulness",
+        direction: "higher",
+        items: [{ id: "use", kind: "judge", criterion: "The recipient can act on the memo and table." }],
+      },
+      tasks: [0, 1, 2].map((i) => ({
+        family: `fam-${String(i)}`,
+        public_input: {
+          files: [{ path: "INSTRUCTION.md", text: `Write memo.md and summary.csv for case ${String(i)}.` }],
+        },
+        hidden: { deliverables: ["memo.md", "summary.csv"], points },
+      })),
+      accept_controls: [0, 1, 2].map((task) => ({
+        task,
+        files: [
+          { path: "memo.md", text: `# Case ${String(task)}\nDecision: proceed.\n` },
+          { path: "summary.csv", text: "metric,value\ntotal,42\n" },
+        ],
+      })),
+    };
+    const res = capturedJsonStringify(await invoke(put, "call-1", baseArgs));
+    expect(res).toContain("The draft stands");
+    const draft = present(saved.draft);
+    expect(isHostDeliveryCheck(draft.evaluator)).toBe(true);
+    expect(draft.checks).toHaveLength(1);
+    expect(draft.checks[0]?.id).toBe("check-deliverables");
+    const seen = present((await draftReading(dirname(log), draft, 2)).read);
+    const task0 = present(seen.tasks[0]);
+    expect(
+      (
+        await seen.verify(
+          task0,
+          { files: ["memo.md", "summary.csv"] },
+          undefined,
+          textFiles([
+            { path: "memo.md", text: "# ok\n" },
+            { path: "summary.csv", text: "a,b\n1,2\n" },
+          ]),
+        )
+      ).kind,
+    ).toBe("pass");
+    expect(
+      (
+        await seen.verify(
+          task0,
+          { files: ["memo.md", "summary.csv"] },
+          undefined,
+          textFiles([
+            { path: "memo.md", text: "# ok\n" },
+            { path: "summary.csv", text: `a,b\n1,${"x".repeat(200_000)}\n` },
+          ]),
+        )
+      ).kind,
+    ).toBe("pass");
+    for (const [label, files] of [
+      ["missing file", [{ path: "memo.md", text: "# ok\n" }]],
+      [
+        "blank text",
+        [
+          { path: "memo.md", text: "   \n" },
+          { path: "summary.csv", text: "a,b\n1,2\n" },
+        ],
+      ],
+      [
+        "empty csv",
+        [
+          { path: "memo.md", text: "# ok\n" },
+          { path: "summary.csv", text: "   \n" },
+        ],
+      ],
+      [
+        "nul csv",
+        [
+          { path: "memo.md", text: "# ok\n" },
+          { path: "summary.csv", text: "a,b\n1,\u0000bad\n" },
+        ],
+      ],
+    ] as const) {
+      const verdict = await seen.verify(
+        task0,
+        { files: files.map((f) => f.path) },
+        undefined,
+        textFiles([...files]),
+      );
+      expect([label, verdict.kind]).toEqual([label, "fail"]);
+    }
+    const zipTask = { ...task0, hidden: { deliverables: ["book.xlsx", "doc.pdf"], points } };
+    for (const badFiles of [
+      [
+        { path: "book.xlsx", text: "not-a-zip" },
+        { path: "doc.pdf", text: "%PDF-1.4\nok" },
+      ],
+      [
+        { path: "book.xlsx", entries: [{ path: "xl/workbook.xml", text: "<broken" }] },
+        { path: "doc.pdf", text: "%PDF-1.4\nok" },
+      ],
+    ]) {
+      expect(
+        (await seen.verify(zipTask, { files: ["book.xlsx", "doc.pdf"] }, undefined, textFiles(badFiles)))
+          .kind,
+      ).toBe("fail");
+    }
+    const jsonTask = { ...task0, hidden: { deliverables: ["out.json"], points } };
+    expect(
+      (
+        await seen.verify(
+          jsonTask,
+          { files: ["out.json"] },
+          undefined,
+          textFiles([{ path: "out.json", text: '{"v": NaN}' }]),
+        )
+      ).kind,
+    ).toBe("fail");
+    expect(
+      (
+        await seen.verify(
+          zipTask,
+          { files: ["book.xlsx", "doc.pdf"] },
+          undefined,
+          textFiles([
+            { path: "book.xlsx", entries: [{ path: "xl/workbook.xml", text: "<wb/>" }] },
+            { path: "doc.pdf", text: "%PDF-1.4\nok" },
+          ]),
+        )
+      ).kind,
+    ).toBe("pass");
+    const noDeliverables = { ...task0, hidden: { points } };
+    expect(packageGate(seen.contract, packageOf(seen.checks, noDeliverables)).outcome).toBe("refused");
+    expect(packageGate(seen.contract, packageOf(seen.checks, task0)).outcome).toBe("passed");
+    const mutatedHidden = { ...task0, hidden: { deliverables: ["other.docx"], points } };
+    expect(firstTurn(mutatedHidden)).toBe(firstTurn(task0));
+  });
 });

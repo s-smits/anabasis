@@ -7,7 +7,17 @@ import {
   type Paired,
 } from "../src/kernel/compare.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
-import { POINTS, pointsFault, rubricPoints, shareMet, withoutPoints } from "../src/kernel/points.ts";
+import {
+  deliverablesFault,
+  DELIVERY_CHECK_ID,
+  DELIVERY_CHECK_PY,
+  isHostDeliveryCheck,
+  POINTS,
+  pointsFault,
+  rubricPoints,
+  shareMet,
+  withoutPoints,
+} from "../src/kernel/points.ts";
 import { marksOf } from "../src/kernel/solves.ts";
 import type { JsonObject, JsonValue } from "../src/meta/json-shape.ts";
 
@@ -41,6 +51,24 @@ describe("the points of a task", () => {
       if (fault === null) expect(found).toBeNull();
       else expect(found).toContain(fault);
     }
+    for (const [hidden, fault] of [
+      [{ deliverables: ["report.md", "tables/model.xlsx"] }, null],
+      [{}, "at least one required relative file path"],
+      [{ deliverables: [] }, "at least one required relative file path"],
+      [{ deliverables: [1] }, "as strings"],
+      [{ deliverables: ["/etc/passwd"] }, "invalid relative path"],
+      [{ deliverables: ["../escape.md"] }, "invalid relative path"],
+      [{ deliverables: ["./report.csv"] }, "invalid relative path"],
+      [{ deliverables: ["dir\\file.csv"] }, "invalid relative path"],
+      [{ deliverables: ["report.md", "report.md"] }, "lists report.md twice"],
+    ] as const) {
+      const found = deliverablesFault(hidden);
+      if (fault === null) expect(found).toBeNull();
+      else expect(found).toContain(fault);
+    }
+    expect(DELIVERY_CHECK_ID).toBe("check-deliverables");
+    expect(isHostDeliveryCheck(DELIVERY_CHECK_PY)).toBe(true);
+    expect(isHostDeliveryCheck("CHECKS = {}\n")).toBe(false);
   });
 
   it("weigh a decisive miss double and stay out of what the scorer reads", () => {

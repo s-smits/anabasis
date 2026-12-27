@@ -1,6 +1,6 @@
 import { CHECK_BRIEF, EVALUATOR_FILE, INSTRUCTION_FILE } from "../meta/bundle-layout.ts";
 import { hashJsonValue, sha256 } from "../meta/digest.ts";
-import { existsSync } from "../meta/filesystem.ts";
+import { existsSync, readFileSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import {
   asArray,
@@ -16,7 +16,7 @@ import { errorMessage } from "../meta/process.ts";
 import { opened, scanPublicFiles, taskFiles } from "./answer-files.ts";
 import { type Contract, hasJudge } from "./contract.ts";
 import type { EventKind, LogEvent } from "./log.ts";
-import { pointsFault } from "./points.ts";
+import { deliverablesFault, isHostDeliveryCheck, pointsFault } from "./points.ts";
 import { checkProgramFiles, checkProgramVersion, readBrief, type Task } from "./verify.ts";
 
 export interface TaskPackage extends Task {
@@ -128,19 +128,26 @@ function packageFault(contract: Contract, task: TaskPackage): string | null {
   if (fileFault !== null) return fileFault;
   const unbriefed = instructionFault(task.publicInput);
   if (unbriefed !== null) return unbriefed;
+  try {
+    checkProgramFiles(task.checks);
+  } catch (error) {
+    return errorMessage(error);
+  }
   const unmarkable = hasJudge(contract.objective) ? pointsFault(task.hidden) : null;
   if (unmarkable !== null) return unmarkable;
+  if (
+    hasJudge(contract.objective) &&
+    isHostDeliveryCheck(readFileSync(join(task.checks, EVALUATOR_FILE), "utf8"))
+  ) {
+    const missingDeliverables = deliverablesFault(task.hidden);
+    if (missingDeliverables !== null) return missingDeliverables;
+  }
   const inlineBytes = Buffer.byteLength(
     capturedJsonStringify(opened(task.publicInput, "", scanned.byIndex), null, 2),
     "utf8",
   );
   if (inlineBytes > INLINE_INPUT_BYTES) {
     return `publicInput serializes to ${String(inlineBytes)} bytes after stripping publicInput.files (limit ${String(INLINE_INPUT_BYTES)}): put workspace files and datasets in publicInput.files ([{ path, text | base64 | entries }]) so the host seeds them in ./ instead of inlining them in Turn 1`;
-  }
-  try {
-    checkProgramFiles(task.checks);
-  } catch (error) {
-    return errorMessage(error);
   }
   const rules = new Set(contract.rules.map((rule) => rule.id));
   const unknown = task.ruleIds.find((id) => !rules.has(id));

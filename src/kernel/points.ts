@@ -1,4 +1,6 @@
 import { asArray, asRecord, isRecord, isString, type JsonValue } from "../meta/json-shape.ts";
+import { safePaths } from "./answer-files.ts";
+import DELIVERY_CHECK_PY from "./delivery-check.py" with { type: "text" };
 
 export interface RubricPoint {
   readonly point: string;
@@ -8,6 +10,27 @@ export interface RubricPoint {
 }
 
 export const POINTS = { least: 3, most: 12, characters: 400 } as const;
+export const DELIVERY_CHECK_ID = "check-deliverables";
+export { DELIVERY_CHECK_PY };
+export const isHostDeliveryCheck = (source: string): boolean => source.trim() === DELIVERY_CHECK_PY.trim();
+
+export function deliverablesFault(hidden: JsonValue): string | null {
+  const given = asArray(asRecord(hidden)?.deliverables);
+  if (given.length === 0) {
+    return "`hidden.deliverables` must list at least one required relative file path";
+  }
+  const seen = new Set<string>();
+  for (const entry of given) {
+    if (!isString(entry)) return "`hidden.deliverables` must hold relative file paths as strings";
+    const path = entry.trim();
+    if (!safePaths([path]) || /[\r\n]/u.test(path)) {
+      return `\`hidden.deliverables\` contains an invalid relative path: ${entry}`;
+    }
+    if (seen.has(path)) return `\`hidden.deliverables\` lists ${path} twice`;
+    seen.add(path);
+  }
+  return null;
+}
 
 export const rubricPoints = (hidden: JsonValue): RubricPoint[] =>
   asArray(asRecord(hidden)?.points).flatMap((each) => {

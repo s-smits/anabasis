@@ -12,7 +12,13 @@ import {
   type RubricItem,
 } from "../kernel/contract.ts";
 import { append } from "../kernel/log.ts";
-import { pointsFault } from "../kernel/points.ts";
+import {
+  deliverablesFault,
+  DELIVERY_CHECK_ID,
+  DELIVERY_CHECK_PY,
+  isHostDeliveryCheck,
+  pointsFault,
+} from "../kernel/points.ts";
 import { instructionFault } from "../kernel/task.ts";
 import { PER_CHECK_MS, type Task } from "../kernel/verify.ts";
 import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
@@ -135,6 +141,12 @@ const CHECKER_FIELDS = {
     Type.Object({ ...CONTROL, check: Type.String({ description: "Check id that must refuse it." }) }, CLOSED),
   ),
 };
+const JUDGED_CHECKER_FIELDS = {
+  evaluator: Type.Optional(CHECKER_FIELDS.evaluator),
+  accept_controls: CHECKER_FIELDS.accept_controls,
+  baseline_controls: CHECKER_FIELDS.baseline_controls,
+  reject_controls: Type.Optional(CHECKER_FIELDS.reject_controls),
+};
 const TASK_FIELDS = {
   family: nonBlank(
     "Distinct structural problem archetype shared across sibling tasks (not one domain-wide umbrella label).",
@@ -142,6 +154,13 @@ const TASK_FIELDS = {
   public_input: Type.Unknown(),
   hidden: Type.Unknown({ description: "What the evaluator scores this task from." }),
 };
+const CHECK_ITEM = Type.Object({
+  id: Type.String({ pattern: "^check-[a-z0-9-]+$" }),
+  rule: Type.String({ description: "Primary rule id enforced." }),
+  rules: optStrs("Extra rule ids enforced."),
+  assertion: nonEmpty("Property verified, in one sentence."),
+  tools: optStrs(TOOLS_DESCRIPTION),
+});
 const DRAFT_COMMON = {
   domain: nonEmpty("Domain name."),
   scope: nonEmpty(
@@ -158,23 +177,14 @@ const DRAFT_COMMON = {
         "Pass/fail validity rules only (put ranking or optimisation goals in `objective` instead of `rules`, and refer to the files each request names rather than fixing one filename layout across the domain).",
     },
   ),
-  checks: Type.Array(
-    Type.Object({
-      id: Type.String({ pattern: "^check-[a-z0-9-]+$" }),
-      rule: Type.String({ description: "Primary rule id enforced." }),
-      rules: optStrs("Extra rule ids enforced."),
-      assertion: nonEmpty("Property verified, in one sentence."),
-      tools: optStrs(TOOLS_DESCRIPTION),
-    }),
-    { minItems: 1 },
-  ),
-  ...CHECKER_FIELDS,
   tasks: Type.Array(Type.Object(TASK_FIELDS)),
 };
 const draftParameters = (lane: RubricLane) => {
   const judged = lane === "judged";
   return Type.Object({
     ...DRAFT_COMMON,
+    checks: judged ? Type.Optional(Type.Array(CHECK_ITEM)) : Type.Array(CHECK_ITEM, { minItems: 1 }),
+    ...(judged ? JUDGED_CHECKER_FIELDS : CHECKER_FIELDS),
     objective: Type.Object(
       {
         quantity: Type.Optional(nonBlank("Objective quantity and unit.")),
@@ -196,10 +206,13 @@ const draftParameters = (lane: RubricLane) => {
   });
 };
 type DraftArgs = Static<ReturnType<typeof draftParameters>>;
-type CheckerSource = Pick<DraftArgs, keyof typeof CHECKER_FIELDS | "tasks">;
+type CheckerSource = Pick<
+  DraftArgs,
+  "evaluator" | "accept_controls" | "baseline_controls" | "reject_controls" | "tasks"
+>;
 
 const LANE_CHOICE = `Rank valid work by what able solvers still do differently, because whatever they all get right ranks nobody!
-- Points alone suit work where the figures follow from standard methods and judgement decides, as in most analysis, reporting and advice. Declare one unweighted \`judge\` item, whose criterion says what the points of every task establish together. The checks then only keep out what nobody could use, and a wrong figure that matters is a point.
+- Points alone suit work where the figures follow from standard methods and judgement decides, as in most analysis, reporting and advice. Declare one unweighted \`judge\` item, whose criterion says what the points of every task establish together. Omit \`evaluator\`, \`checks\` and \`reject_controls\` and list each task's required relative file paths in \`hidden.deliverables\`: the host supplies a fixed delivery check verifying every required file exists, is non-empty and opens cleanly, and a wrong figure that matters is a point.
 - Code alone suits work where measurable quantities under hard limits decide, as in much engineering and planning. Where the operator's prompt fixes one quantity with a true zero, such as spend, mass or time, declare it in its own unit without items and return it from \`objective(request, runtime)\`; where tasks can have different goals, read each task's goal from \`hidden\` (declare \`direction: "lower"\` and return \`1 / x\` where a higher positive value \`x\` is better, since the host compares relative gaps and no best value has to be guessed). Numerical ties then stand.
 - Both suit work whose judgement needs a reader while one continuous optimisation quantity keeps rewarding a better method, never a discrete choice or formula a weight-2 point already covers. Add weighted \`code\` items for that quantity alone. Valid work is then ranked by the mean of both.`;
 const LANE_CODE =
@@ -226,7 +239,7 @@ ${lane === "judged" ? `- ${ASKED}\n- Where points rank the work, this is how the
 - ${ORACLE_GROUNDING} Where \`[0, 1]\` code items score, scale averaged excess losses linearly (clipped affine, never \`1 / (1 + r)\`, \`exp(-c * r)\`, or flat-top deadbands).`,
     `## Difficulty Calibration\n${DIFFICULTY_SCALE}`,
     `## Check Program
-- Write \`evaluator.py\` in Python: \`check(check_id, request, runtime)\`, and where code scores, \`score(item_id, request, runtime)\` in \`[0, 1]\` or scalar \`objective(request, runtime)\`. \`CHECKS\`/\`SCORES\` dicts take precedence.
+${lane === "judged" ? "- On a points-only exam (one `judge` item, no code items), omit `evaluator`, `checks` and `reject_controls`, and put each task's required relative file paths in `hidden.deliverables`: the host supplies the fixed delivery check.\n" : ""}- Where code scores (or a domain requires hard-limit checks beyond deliverable readability), write \`evaluator.py\` in Python: \`check(check_id, request, runtime)\`, and where code scores, \`score(item_id, request, runtime)\` in \`[0, 1]\` or scalar \`objective(request, runtime)\`. \`CHECKS\`/\`SCORES\` dicts take precedence.
 - This one evaluator scores every task of the campaign, and none can be added later, so keep it small and sure! A few plain readers that each do one thing well carry every kind of work the commission calls for. Later tasks ask for other files than these examples do, so the check that a required file is there passes a workbook, a Word report, slides and a PDF as readily as text. Where code scores, let it read figures, dates, identifiers and a choice whose exact words the request gives.${lane === "judged" ? " What it asks for in free words or a free layout needs no code: make a point of the mistake that would matter there, since a marker reads it far better." : ""} Read each task's file names and field names, requested results, references, options, payoffs, limits and tolerances from \`hidden\`, never from a family name. Answer an audit finding with a simpler reader or none, never with one more special case. What a removed reader covered ${lane === "judged" ? "becomes a point" : "leaves the request too"}. Every required file is read by code${lane === "judged" ? " or by a point" : ""}, and no tolerance rests on a reference that can be zero.
 - Checks run offline under the installed \`python3\` of your shell, with its libraries but without anything you add to it. Where \`openpyxl\` is there, a check opens a workbook as easily as a CSV file. Let the reader of a delivery decide its form, never the scorer.
 - The host copies each file the Solver adds or changes to \`submitted/\` inside read-only \`request["dir"]\`, and the task's own files stand in \`workspace/\`. So a file that the request and your controls call \`memo.docx\` is read at \`submitted/memo.docx\`, and no request names either folder. Install OSS engines into \`.toolchain/bin/<engine>\` (\`<= ${String(PER_CHECK_MS / 60_000)} min\`, deterministic). Return \`{"pass": False, "detail": ...}\` for invalid submissions.`,
@@ -343,13 +356,23 @@ export function draftFaults(draft: Draft, lane: RubricLane = "judged"): string[]
     faults.push(
       `the draft holds ${plural(draft.tasks.length, "example task")}, and at least ${String(EXAMPLES)} are needed`,
     );
+  if (draft.checks.length === 0)
+    faults.push(
+      "supply at least one check (or omit `evaluator` and `checks` on a points-only exam to use the host delivery check)",
+    );
   if (draft.tasks.some((t) => t.hidden === null))
     faults.push("every example needs `hidden` values, since the evaluator scores later tasks from theirs");
-  else if (hasJudge(draft.objective))
+  else if (hasJudge(draft.objective)) {
+    const hostDelivery = isHostDeliveryCheck(draft.evaluator);
     for (const [i, { hidden }] of draft.tasks.entries()) {
       const fault = pointsFault(hidden);
       if (fault !== null) faults.push(`example ${String(i)}: ${fault}`);
+      if (hostDelivery) {
+        const missing = deliverablesFault(hidden);
+        if (missing !== null) faults.push(`example ${String(i)}: ${missing}`);
+      }
     }
+  }
   const seen = new Map<string, number>();
   for (const [i, { publicInput }] of draft.tasks.entries()) {
     if (publicInput === null) faults.push(`example ${String(i)} has no public input`);
@@ -383,6 +406,20 @@ function draftedFrom(args: DraftArgs): Draft {
         }
       : undefined;
   const { domain, scope, conventions, rules } = args;
+  const hostDelivery =
+    hasJudge(objective) &&
+    codeObjective(objective) === undefined &&
+    args.evaluator === undefined &&
+    (args.checks === undefined || args.checks.length === 0);
+  const checks = hostDelivery
+    ? [
+        {
+          id: DELIVERY_CHECK_ID,
+          rule: rules[0]?.id ?? "R1",
+          assertion: "Every file in hidden.deliverables exists, is non-empty, and opens cleanly.",
+        },
+      ]
+    : (args.checks ?? []);
   return {
     domain,
     scope,
@@ -390,8 +427,8 @@ function draftedFrom(args: DraftArgs): Draft {
     rules,
     evaluatorLanguage: "python",
     submittedDir: "submitted",
-    checks: args.checks,
-    ...checkerFields(args),
+    checks,
+    ...checkerFields(args, hostDelivery),
     ...keyIfDefined("objective", objective),
     ...keyIfDefined("objectiveTools", tools),
   };
@@ -516,13 +553,17 @@ export const witnessFingerprints = ({ files = [] }: Witness): string[] =>
     return bytes >= PLANTED_TEXT_MIN_BYTES ? [hashJsonValue(file.text ?? file.base64)] : [];
   });
 
-function checkerFields(args: CheckerSource) {
+function checkerFields(args: CheckerSource, hostDelivery = false) {
   const controlOf = ({ task, files }: CheckerSource["accept_controls"][number]) => ({
     task,
     ...deliveryOf(files),
   });
+  const reject =
+    hostDelivery && (args.reject_controls === undefined || args.reject_controls.length === 0)
+      ? [{ task: 0, answer: { files: [] }, files: [], check: DELIVERY_CHECK_ID }]
+      : (args.reject_controls ?? []).map((row) => ({ ...controlOf(row), check: row.check }));
   return {
-    evaluator: textOf(args.evaluator),
+    evaluator: hostDelivery ? DELIVERY_CHECK_PY : textOf(args.evaluator),
     tasks: args.tasks.map(({ family, public_input, hidden }) => ({
       family,
       // SAFETY: draft_exam task public_input and hidden are JSON values resolved by fromHome.
@@ -532,7 +573,7 @@ function checkerFields(args: CheckerSource) {
     })),
     accept: args.accept_controls.map(controlOf),
     ...keyIfDefined("baseline", args.baseline_controls?.map(controlOf)),
-    reject: args.reject_controls.map((row) => ({ ...controlOf(row), check: row.check })),
+    reject,
   };
 }
 

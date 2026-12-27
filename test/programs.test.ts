@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "../src/meta/os.ts";
 import { join, relative } from "../src/meta/path.ts";
 import {
+  firstSummaryLine,
   formatBytes,
   formatHarnessInventory,
   harnessCapabilities,
@@ -20,6 +21,7 @@ import {
   installedDocs,
   installedPrograms,
   latestHarnessInventory,
+  modulesOf,
   openHarness,
   programsOf,
 } from "../src/harness/programs.ts";
@@ -281,6 +283,9 @@ describe("the programs a harness installed", () => {
       envScript: true,
       docs: ["survey.md"],
       hasBuild: false,
+      programIndex: [{ name: "svy-est", summary: null }],
+      moduleIndex: [{ name: "anastat.survey", path: "lib/anastat/survey.py", summary: null, defs: [] }],
+      otherLibraryDirs: [{ dir: "R/", count: 1 }],
     });
     const withTool = {
       name: "svy_est",
@@ -319,5 +324,85 @@ describe("the programs a harness installed", () => {
         hasBuild: false,
       });
     }
+  });
+
+  it("extracts 1-line summaries, skips boilerplate headers and binaries, and lists up to 6 public Python defs per module", () => {
+    const state = folder();
+    const tree = join(state, ".toolchain");
+    program(
+      join(tree, "lib", "stats.py"),
+      [
+        "# SPDX-License-Identifier: MIT",
+        "# Copyright 2026 Example",
+        "# Compute weighted survey estimates — résumé support.",
+        "def _private(x): return x",
+        "def load(path, sep=','): return path",
+        "def fit(rows, weights=None): return rows",
+        "def f3(a): return a",
+        "def f4(a): return a",
+        "def f5(a): return a",
+        "def f6(a): return a",
+        "def f7(a): return a",
+      ].join("\n"),
+      0o644,
+    );
+    program(join(tree, "lib", "empty.py"), "", 0o644);
+    program(join(tree, "lib", "binmod.py"), Buffer.from([0x00, 0x64, 0x65, 0x66]), 0o644);
+    program(join(tree, "lib", "longhead.py"), `"""${"a".repeat(200)}"""\n${"x = 1\n".repeat(1000)}`, 0o644);
+    program(join(tree, "lib", "pkg", "__init__.py"), '"""Package summary."""\ndef top(): pass\n', 0o644);
+    program(join(tree, "lib", "pkg", "sub.py"), "def helper(x):\n    return x\n", 0o644);
+    program(join(tree, "bin", "run-stats"), '#!/usr/bin/env python3\n"""Run stats cleanly."""\n');
+    program(join(tree, "bin", "native-tool"), "#!/bin/sh\n# Hidden when registered.\n");
+    program(join(tree, "venv", "bin", "pytest"), "#!/bin/sh\n");
+
+    const mods = modulesOf(state);
+    expect(mods.find((m) => m.name === "stats")).toEqual({
+      name: "stats",
+      path: "lib/stats.py",
+      summary: "Compute weighted survey estimates — résumé support.",
+      defs: ["load(path, sep=',')", "fit(rows, weights=None)", "f3(a)", "f4(a)", "f5(a)", "f6(a)"],
+    });
+    expect(mods.find((m) => m.name === "empty")).toEqual({
+      name: "empty",
+      path: "lib/empty.py",
+      summary: null,
+      defs: [],
+    });
+    expect(mods.find((m) => m.name === "binmod")).toEqual({
+      name: "binmod",
+      path: "lib/binmod.py",
+      summary: null,
+      defs: [],
+    });
+    const longMod = mods.find((m) => m.name === "longhead");
+    expect(longMod?.summary?.length).toBeLessThanOrEqual(110);
+    expect(longMod?.summary?.endsWith("...")).toBe(true);
+    expect(mods.find((m) => m.name === "pkg")?.summary).toBe("Package summary.");
+    expect(mods.find((m) => m.name === "pkg.sub")?.defs).toEqual(["helper(x)"]);
+    expect(firstSummaryLine("SPDX-License-Identifier: MIT\n\nReal summary.\nMore.")).toBe("Real summary.");
+
+    const caps = harnessCapabilities(state, {
+      presets: ["bash"],
+      tools: [
+        { name: "native-tool", description: "Native.", parameters: { type: "object", properties: {} } },
+      ],
+      toolTree: tree,
+    });
+    expect(caps.programIndex).toEqual([{ name: "run-stats", summary: "Run stats cleanly." }]);
+    expect(caps.thirdPartyBins).toEqual([{ dir: "venv/bin/", count: 1 }]);
+
+    const regOnly = folder();
+    const regTree = join(regOnly, ".toolchain");
+    program(join(regTree, "bin", "native-tool"), "#!/bin/sh\n# Registered.\n");
+    program(join(regTree, "venv", "bin", "pytest"), "#!/bin/sh\n");
+    const regCaps = harnessCapabilities(regOnly, {
+      presets: ["bash"],
+      tools: [
+        { name: "native-tool", description: "Native.", parameters: { type: "object", properties: {} } },
+      ],
+      toolTree: regTree,
+    });
+    expect(regCaps.programIndex).toEqual([]);
+    expect(regCaps.thirdPartyBins).toEqual([{ dir: "venv/bin/", count: 1 }]);
   });
 });

@@ -2,7 +2,13 @@ import { reviewWritten } from "#src/audit/batch.ts";
 import { auditPractice, practiceAdvice } from "#src/audit/practice-audit.ts";
 import { Type } from "typebox";
 import { formatComparisonHistory } from "#src/builder/prompt.ts";
-import { type BuildRequest, layPractice, openingFor, writeOpening } from "#src/builder/session.ts";
+import {
+  type BuildRequest,
+  layPractice,
+  openingFor,
+  publishShared,
+  writeOpening,
+} from "#src/builder/session.ts";
 import {
   comparisonProgramUsageMap,
   exactPracticeSummary,
@@ -24,6 +30,7 @@ import { CRASHES_IN_A_ROW, nextAction } from "#src/campaign/scheduler.ts";
 import { campaignOf, isTalliedComparison } from "#src/campaign/summary.ts";
 import { conversing, examine } from "#src/examiner/session.ts";
 import { openHarness } from "#src/harness/programs.ts";
+import { sharedContractHash } from "#src/kernel/contract.ts";
 import {
   append,
   CALL_KINDS,
@@ -45,6 +52,7 @@ import { deliverablesSummary, ended as endedSolves, practiceRan, solvesIn } from
 import { taskSets } from "#src/kernel/task.ts";
 import { comparisonToolErrors, isHighToolErrorRate } from "#src/kernel/trace.ts";
 import { asString, isString, keyIfDefined } from "#src/meta/json-shape.ts";
+import { join } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/process.ts";
 import { plural } from "#src/meta/text.ts";
 import { waitOut } from "#src/solver/run.ts";
@@ -74,7 +82,15 @@ import {
   waitCrashed,
   waitPaused,
 } from "./campaign-terms.ts";
-import { type Campaign, packaged, releasedPractice, runCheckpoint, type Seated, solved } from "./round.ts";
+import {
+  type Campaign,
+  packaged,
+  releasedPractice,
+  runCheckpoint,
+  type Seated,
+  solved,
+  splitReleasedPractice,
+} from "./round.ts";
 
 export interface CampaignContext {
   readonly log: string;
@@ -92,6 +108,7 @@ export interface CampaignContext {
   examining?: { session: string; readonly done: Promise<void>; awaited?: boolean } | null;
   releasing?: Promise<void>;
   examiner?: ReturnType<typeof conversing>;
+  examSharedTasks?: ReturnType<typeof releasedPractice>;
 }
 
 const COMPARE_SKIP = new Set([...CALL_KINDS].filter((k) => k !== "solve.call"));
@@ -141,12 +158,27 @@ function halted(c: CampaignContext, b: Bench) {
 const statusOf = (c: CampaignContext, b: Bench, omit = false) =>
   formatCampaignStatus(halted(c, b).turn, c.examining?.session, undefined, omit);
 
+function syncExamShared(c: CampaignContext, b: Bench, events: readonly LogEvent[]): string {
+  const dir = join(b.staged, "exam-shared");
+  if (c.examSharedTasks === undefined) publishShared(dir, c.campaign.contract, c.campaign.resources);
+  const released = releasedPractice(events, packaged(c.campaign));
+  layPractice({ sharedDir: dir, tasks: released }, c.examSharedTasks ?? []);
+  c.examSharedTasks = released;
+  return dir;
+}
+
 async function refreshCampaign(c: CampaignContext, b: Bench): Promise<void> {
   const { campaign } = c;
   const events = readCompact(campaign.log, TRACE_KINDS);
-  const tasks = releasedPractice(events, packaged(campaign));
+  const { open: tasks, sealed } = splitReleasedPractice(
+    events,
+    packaged(campaign),
+    sharedContractHash(campaign.contract),
+  );
   layPractice({ home: b.home, sharedDir: b.sharedDir, tasks }, b.tasks);
+  syncExamShared(c, b, events);
   b.tasks = tasks;
+  b.sealedTasks = sealed;
   const { dir } = await resolveCheckpoint(campaign, "--reference", REFERENCE);
   b.reference = { dir, harness: await openHarness(dir) };
   seedSavedHarnesses(b.home, b.request.states, events, b.parent);
@@ -203,7 +235,7 @@ function launchExamPass(c: CampaignContext, b: Bench, passTurn: Turn, passDec: S
             halted(c, b);
           },
         },
-        wall && { ...wall, sharedDir: b.sharedDir },
+        wall && { ...wall, sharedDir: syncExamShared(c, b, passTurn.events) },
       ),
   }).then(() => refreshCampaign(c, b));
   return { session: id, work, onRecord, held: new Set(taskSets(passTurn.events).held) };
@@ -410,6 +442,7 @@ async function review(c: CampaignContext, b: Bench, place: "before" | "after", c
       contract,
       reviewer,
       sharedDir: b.sharedDir,
+      examSharedDir: syncExamShared(c, b, events),
       trace: (solves) => traceTool(b, solves),
       signal: b.kill,
     }),

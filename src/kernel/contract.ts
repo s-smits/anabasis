@@ -140,3 +140,15 @@ export const publicContractHash = (contract: Contract): string => {
   validateContractIdentity(contract);
   return hashJsonValue(publicContract(contract));
 };
+
+export const sharedContract = (contract: Contract) => {
+  const { objective, ...shown } = publicContract(contract);
+  const items = objective?.items?.map(({ id, kind }) => ({ id, ...keyIfDefined("kind", kind) }));
+  const unweighed = objective === undefined ? undefined : { ...objective, ...keyIfDefined("items", items) };
+  return { ...shown, ...keyIfDefined("objective", unweighed) };
+};
+
+export const sharedContractHash = (contract: Contract): string => {
+  validateContractIdentity(contract);
+  return hashJsonValue(sharedContract(contract));
+};

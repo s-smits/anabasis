@@ -67,13 +67,36 @@ const TOOL_NAME = /^[a-zA-Z][a-zA-Z0-9_-]{0,44}$/u;
 const PARAMETER_KEYS = new Set(["type", "description", "optional", "enum"]);
 
 const HEAD_BYTES = 4096;
+const DEF_BYTES = 32 * 1024;
+const MAX_SUMMARY_CHARS = 110;
+const MAX_MODULE_DEFS = 6;
+const MAX_SIG_CHARS = 50;
 const NUL = String.fromCodePoint(0);
 const SHEBANG = /^#!.*\n?/u;
 const OPENING = /^\s*(?:((?:[ \t]*(?:#|\/\/).*\n?)+)|"""([\s\S]*?)"""|'''([\s\S]*?)'''|\/\*([\s\S]*?)\*\/)/u;
 const MARK = /^[ \t]*(?:#|\/\/|\*) ?/u;
+const PUBLIC_DEF = /^def ([A-Za-z][A-Za-z0-9_]*)\(([^)\n]*)\)/gmu;
+const BOILERPLATE_HEAD = /^(?:SPDX-License-Identifier:|Copyright\b|-?\*-)/iu;
 const GUIDE_PATH = `${AGENT_DIR}${GUIDE_FILE}`;
 const MAX_NAMED_PROGRAMS = 8;
 const DIGEST_DIR = /^[0-9a-f]{64}$/u;
+
+export interface ProgramSummary {
+  readonly name: string;
+  readonly summary: string | null;
+}
+
+export interface ModuleSummary {
+  readonly name: string;
+  readonly path: string;
+  readonly summary: string | null;
+  readonly defs: readonly string[];
+}
+
+export interface DirCount {
+  readonly dir: string;
+  readonly count: number;
+}
 
 export interface HarnessCapabilities {
   readonly registered?: boolean;
@@ -83,6 +106,10 @@ export interface HarnessCapabilities {
   readonly envScript: boolean;
   readonly docs: readonly string[];
   readonly hasBuild: boolean;
+  readonly programIndex?: readonly ProgramSummary[];
+  readonly thirdPartyBins?: readonly DirCount[];
+  readonly moduleIndex?: readonly ModuleSummary[];
+  readonly otherLibraryDirs?: readonly DirCount[];
 }
 
 export interface HarnessInventory {
@@ -232,6 +259,93 @@ export function programsOf(stateDir: string) {
   });
 }
 
+export function firstSummaryLine(account: string | null): string | null {
+  if (account === null) return null;
+  const line = account
+    .split("\n")
+    .map((each) => each.trim())
+    .find((each) => each !== "" && !BOILERPLATE_HEAD.test(each));
+  if (line === undefined) return null;
+  return line.length <= MAX_SUMMARY_CHARS ? line : `${line.slice(0, MAX_SUMMARY_CHARS - 3).trimEnd()}...`;
+}
+
+function publicPythonDefs(at: string, root: string): string[] {
+  try {
+    const real = containedReal(at, root);
+    if (real === null || real.slice(root.length).includes(`/${CORRECTNESS_MODEL_DIR}`)) return [];
+    const text = readHeadSync(real, DEF_BYTES).toString("utf8");
+    if (text.includes(NUL)) return [];
+    const found: string[] = [];
+    for (const match of text.matchAll(PUBLIC_DEF)) {
+      const [name = "", rawArgs = ""] = [match[1], match[2]];
+      const args = rawArgs.replaceAll(/\s+/gu, " ").trim();
+      const full = `${name}(${args})`;
+      found.push(full.length <= MAX_SIG_CHARS ? full : `${name}(...)`);
+      if (found.length >= MAX_MODULE_DEFS) break;
+    }
+    return found;
+  } catch {
+    return [];
+  }
+}
+
+function moduleNameFor(libraryPath: string): string | null {
+  if (!libraryPath.endsWith(".py")) return null;
+  const underLib = libraryPath.startsWith("lib/") ? libraryPath.slice(4) : null;
+  if (underLib === null) return null;
+  const stem = underLib.slice(0, -3);
+  const parts = stem.split("/");
+  const clean = parts.at(-1) === "__init__" ? parts.slice(0, -1) : parts;
+  return clean.length > 0 && clean.every((part) => /^[A-Za-z_][A-Za-z0-9_]*$/u.test(part))
+    ? clean.join(".")
+    : null;
+}
+
+export function modulesOf(stateDir: string): ModuleSummary[] {
+  const { root, paths } = ownFiles(stateDir);
+  if (root === "") return [];
+  const byName = new Map<string, ModuleSummary>();
+  for (const rel of paths.filter(isLibraryPath).toSorted(compareCodeUnits)) {
+    const name = moduleNameFor(rel);
+    if (name === null) continue;
+    const full = join(root, rel);
+    const summary = firstSummaryLine(accountAt(full, root));
+    const defs = publicPythonDefs(full, root);
+    if (rel.endsWith("/__init__.py") && summary === null && defs.length === 0) continue;
+    if (!byName.has(name)) byName.set(name, { name, path: rel, summary, defs });
+  }
+  return [...byName.values()];
+}
+
+function groupDirCounts(paths: readonly string[]): DirCount[] {
+  return [...Map.groupBy(paths, (rel) => dirname(rel))]
+    .map(([dir, files]) => ({ dir: dir === "." ? "." : `${dir}/`, count: files.length }))
+    .toSorted((a, b) => compareCodeUnits(a.dir, b.dir));
+}
+
+function externalBinsOf(
+  toolTree: string,
+  toolBuild: string | null,
+  exclude: ReadonlySet<string>,
+): DirCount[] {
+  const rels: string[] = [];
+  const treeReal = realpathSync(toolTree);
+  const buildReal = toolBuild !== null && existsSync(toolBuild) ? realpathSync(toolBuild) : null;
+  for (const [name, full] of programsAt(toolTree, toolBuild)) {
+    if (exclude.has(name)) continue;
+    const real = containedReal(full, treeReal);
+    if (real !== null) {
+      rels.push(relative(treeReal, real));
+      continue;
+    }
+    if (buildReal !== null) {
+      const built = containedReal(full, buildReal);
+      if (built !== null) rels.push(join("$ANA_TOOLCHAIN_BUILD", relative(buildReal, built)));
+    }
+  }
+  return groupDirCounts(rels);
+}
+
 export function harnessCapabilities(
   stateDir: string,
   { toolTree, tools, presets }: Pick<Harness, "toolTree" | "tools" | "presets">,
@@ -241,16 +355,40 @@ export function harnessCapabilities(
     return { programs: [], libraries: [], envScript: false, docs: [], hasBuild: false };
   }
   const bash = presets.includes("bash");
+  const canRead = bash || presets.includes("read");
   const own = bash ? installedPrograms(toolTree) : [];
+  const allPrograms = bash ? installedPrograms(toolTree, toolBuild) : [];
+  const registeredNames = new Set(tools.map(({ name }) => name));
+  const ownSet = new Set(
+    ownFiles(stateDir)
+      .paths.filter(isBinPath)
+      .map((path) => basename(path)),
+  );
+  const ownSummaries = bash
+    ? programsOf(stateDir)
+        .filter(({ name }) => ownSet.has(name) && !registeredNames.has(name))
+        .map(({ name, account }) => ({ name, summary: firstSummaryLine(account) }))
+    : [];
+  const libraries = canRead ? ownFiles(stateDir).paths.filter(isLibraryPath) : [];
+  const moduleIndex = canRead ? modulesOf(stateDir) : [];
+  const otherLibs = libraries.filter((rel) => moduleNameFor(rel) === null);
+  const thirdPartyBins = bash
+    ? externalBinsOf(toolTree, toolBuild, new Set([...ownSet, ...registeredNames]))
+    : [];
+  const otherLibraryDirs = groupDirCounts(otherLibs);
   return {
     editable:
       (bash || presets.includes("edit") || presets.includes("write")) && tools.length + own.length > 0,
     registered: bash && tools.length > 0,
-    programs: bash ? installedPrograms(toolTree, toolBuild) : [],
-    libraries: bash || presets.includes("read") ? ownFiles(stateDir).paths.filter(isLibraryPath) : [],
+    programs: allPrograms,
+    libraries,
     envScript: toolTreeEnv(toolTree) !== undefined,
     docs: installedDocs(toolTree).map(({ name }) => name),
     hasBuild: toolBuild !== null,
+    ...keysIf(allPrograms.length > 0, () => ({ programIndex: ownSummaries })),
+    ...keysIf(thirdPartyBins.length > 0, () => ({ thirdPartyBins })),
+    ...keysIf(libraries.length > 0, () => ({ moduleIndex })),
+    ...keysIf(otherLibraryDirs.length > 0, () => ({ otherLibraryDirs })),
   };
 }
 

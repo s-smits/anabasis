@@ -8,7 +8,7 @@ const PLANNER = "plan-rota";
 const TOOL = {
   name: PLANNER,
   description:
-    "Build a longest-first greedy rota from staff limits and shifts, check hours against caps, and save it as JSON.",
+    "Search for a rota within staff hour caps, save it as JSON, and report overtime with a lower bound.",
   parameters: {
     limits: { type: "string", description: "Path to JSON staff limits and shift lengths in hours." },
     out: { type: "string", description: "Path for the saved rota JSON." },
@@ -17,8 +17,17 @@ const TOOL = {
 
 export const EXAMPLE = {
   spec: { presets: [...CODING_TOOLS], tools: [TOOL] },
+  env: 'export PYTHONPATH="$ANA_TOOLCHAIN/lib${PYTHONPATH:+:$PYTHONPATH}"\n',
   libraries: {
-    "rota.py": `from collections import Counter
+    "rota.py": `"""Read, score and improve staff shift rotas against hour caps."""
+from collections import Counter
+from decimal import Decimal
+import json
+from pathlib import Path
+import time
+
+def load(path):
+    return json.loads(Path(path).read_text(), parse_float=Decimal)
 
 def plan(limits, key=lambda shift: -shift["hours"]):
     spare = {p["id"]: p["maxHours"] for p in limits["staff"]}
@@ -37,21 +46,49 @@ def assess(rota, limits):
         person, shift = row["staff"], row["shift"]
         if person not in caps:
             raise ValueError(f"unknown staff member {person}")
+        if shift not in uncovered:
+            raise ValueError(f"duplicate or unknown shift {shift}")
         used[person] += hours[shift]
-        uncovered.discard(shift)
+        uncovered.remove(shift)
     if uncovered:
         raise ValueError(f"uncovered shifts: {sorted(uncovered)}")
     return {p: (used[p], cap) for p, cap in caps.items()}
+
+def improve(limits, start=None, seconds=0.5):
+    rota = start if start is not None else plan(limits)
+    hours = {s["id"]: s["hours"] for s in limits["shifts"]}
+    caps = {p["id"]: p["maxHours"] for p in limits["staff"]}
+    over_of = lambda r: sum(max(Decimal(0), u - c) for u, c in assess(r, limits).values())
+    best, best_over = rota, over_of(rota)
+    lower = max(Decimal(0), sum(hours.values(), Decimal(0)) - sum(caps.values(), Decimal(0)))
+    deadline = time.monotonic() + seconds
+    while best_over > lower and time.monotonic() < deadline:
+        improved = False
+        rows = best["assignments"]
+        for i, row in enumerate(rows):
+            for staff in caps:
+                if staff == row["staff"]:
+                    continue
+                cand = {"assignments": [*rows[:i], {"staff": staff, "shift": row["shift"]}, *rows[i + 1:]]}
+                cand_over = over_of(cand)
+                if cand_over < best_over:
+                    best, best_over, improved = cand, cand_over, True
+                    break
+            if improved:
+                break
+        if not improved:
+            break
+    return {"rota": best, "over": best_over, "lower_bound": lower}
 `,
   },
   programs: {
     [PLANNER]: `#!/usr/bin/env python3
+"""plan-rota: search for a rota within hour caps; saves it with overtime and lower bound."""
 import json, sys
-from decimal import Decimal
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
-from rota import assess, plan
+from rota import assess, improve, load
 
 spec = json.loads(r'''${capturedJsonStringify(TOOL, null, 2)}''')
 
@@ -72,10 +109,10 @@ try:
         raise ValueError(f"unknown {', '.join(sorted(unknown))}")
     if missing := spec["parameters"].keys() - args.keys():
         raise ValueError(f"missing {', '.join(sorted(missing))}")
-    limits = json.loads(Path(args["limits"]).read_text(), parse_float=Decimal)
-    rota = plan(limits)
+    limits = load(args["limits"])
+    found = improve(limits)
+    rota, over, lower = found["rota"], found["over"], found["lower_bound"]
     hours = assess(rota, limits)
-    over = sum(max(0, used - cap) for used, cap in hours.values())
     out = Path(args["out"])
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(rota))
@@ -87,12 +124,13 @@ except (OSError, ValueError, LookupError, TypeError, AttributeError) as error:
     sys.exit(2)
 
 listed = ", ".join(f"{p} {used} of {cap}" for p, (used, cap) in hours.items())
-print(f"Saved heuristic (longest-first greedy) rota to {out}: {over} hours over the limits ({listed}). A better schedule may exist.")
+note = "Matches lower bound." if over == lower else f"Lower bound {lower} hours over; a better schedule may exist."
+print(f"Saved rota to {out}: {over} hours over the limits ({listed}). {note}")
 `,
   },
   guide: `# Operating Guide
 
-- \`plan-rota\` computes a longest-first greedy rota from staff limits and shifts and reports hours over cap; on tight limits a better schedule may exist.
+- \`plan-rota\` (and the \`rota\` library: \`load\`, \`assess\`, \`improve\`) searches for a rota within staff hour caps and reports overtime beside its lower bound.
 `,
 };
 
@@ -100,19 +138,23 @@ export const HARNESS_ACCOUNT = `# The Built Harness
 
 Everything under \`harness/\` is yours, and it is there on every task! Each solve starts fresh with the task, your harness and fixed host limits. The host supplies the solver model, \`submit\` and any enabled web search.
 
-## A few powerful tools
+## A toolkit that grows
 
-Build few tools, for repeated calculations that cut what the solver would otherwise write, debug and wait for. Offer them: say what a tool does, whether it searches exhaustively or uses a heuristic, and leave the choice to the solver. Keep domain algorithms in an importable library under \`.toolchain/lib/\` and wrap them in a thin CLI that takes explicit paths and parameters and fails clearly on unexpected columns or units. Make a tool for what keeps coming back, and try it on several released tasks. If the solver still writes the same code, the tool is too small, too rigid or comes at the wrong moment.
+Put the work in \`.toolchain/lib/\` as importable functions with explicit inputs, and add a thin program in \`.toolchain/bin/\` in front of the ones worth a command. Put \`export PYTHONPATH="$ANA_TOOLCHAIN/lib\${PYTHONPATH:+:$PYTHONPATH}"\` in \`.toolchain/env.sh\` so the Solver can either run the program or import the functions in working scripts and combine them its own way. The first line of each file's docstring is what the Solver sees in \`<harness_toolkit>\` when it chooses, so say what goes in, what comes out and what it saves.
 
-Put each calculation behind a command that writes its result files. The Solver's own scripts read those files and import nothing of yours. Deliver only code the request asks for. In a long calculation use \`$ANA_SOLVE_CPUS\` workers, and stop with what you have before a command would time out.
+Begin with the largest piece of work the Solver keeps doing by hand. When a later task needs a variation, widen the existing function before you add another (for example, after the Solver wrote its own swap search on three tasks, \`improve\` gained a \`start\` parameter so it can refine any starting rota). Offer tools clearly, state whether they search exhaustively or use a heuristic, and leave the choice to the Solver. Keep scratch scripts in \`$TMPDIR\` (never submitted); where a request asks for standalone delivered code, tell the Solver to copy the needed package folder cleanly beside it rather than importing from \`$ANA_TOOLCHAIN\`. In a long calculation use \`$ANA_SOLVE_CPUS\` workers, and stop with what you have before a command would time out.
 
-The example tool below rests on \`.toolchain/lib/rota.py\`:
+The example rests on \`.toolchain/env.sh\` and \`.toolchain/lib/rota.py\`:
+
+\`\`\`sh
+${EXAMPLE.env.trimEnd()}
+\`\`\`
 
 \`\`\`python
 ${EXAMPLE.libraries["rota.py"].trimEnd()}
 \`\`\`
 
-Test imports from a fresh workspace, including package dependencies. For this example, save the thin CLI as \`.toolchain/bin/${PLANNER}\` and run \`chmod +x .toolchain/bin/${PLANNER}\`.
+Test imports from a fresh workspace with \`check_harness\`, including package dependencies. For this example, save the thin CLI as \`.toolchain/bin/${PLANNER}\` and run \`chmod +x .toolchain/bin/${PLANNER}\`.
 
 \`\`\`python
 ${EXAMPLE.programs[PLANNER].trimEnd()}
@@ -120,7 +162,7 @@ ${EXAMPLE.programs[PLANNER].trimEnd()}
 
 ## Optional native registration
 
-Programs in \`.toolchain/bin/\` are already on PATH at zero turn cost. You only need \`agent/tools-spec.json\` (with \`presets\` chosen from \`${capturedJsonStringify(CODING_TOOLS)}\` and \`tools\`) if you want a program exposed as a native tool; each entry in \`tools\` invokes \`.toolchain/bin/<name>\` with one JSON object in \`argv[1]\` (matching \`${PLANNER}\`, which also accepts \`--limits\` / \`--out\` flags and prints its entry on \`--tool-spec\`). Its description and parameter schema load on every turn of every solve, so keep both short and run \`check_harness\` after changing the manifest. Tool names take up to 45 letters, digits, underscores or hyphens starting with a letter; parameter types are \`string\`, \`number\`, \`integer\`, \`boolean\` and \`string[]\` (plus \`optional\` or \`enum\`). Without a spec the solver gets the four defaults.
+Programs in \`.toolchain/bin/\` are already on PATH and listed in \`<harness_toolkit>\` at zero per-turn schema cost. Add \`agent/tools-spec.json\` (\`presets\` from \`${capturedJsonStringify(CODING_TOOLS)}\`, plus \`tools\`) only when a program benefits from native tool registration; each entry runs \`.toolchain/bin/<name>\` with one JSON object in \`argv[1]\`, and its schema loads on every turn, so keep it short and run \`check_harness\` after editing. Tool names take up to 45 letters, digits, underscores or hyphens starting with a letter; parameter types are \`string\`, \`number\`, \`integer\`, \`boolean\` and \`string[]\` (plus \`optional\` or \`enum\`). Without a spec the solver gets the four defaults.
 
 ## Other components
 

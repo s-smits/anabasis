@@ -4,7 +4,7 @@ import { claimRoot, endHolders, sessionDirs, type SolveDirs } from "../sandbox/p
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { Api, AssistantMessage, Model, Models, ThinkingLevel } from "@earendil-works/pi-ai";
-import { type Contract, publicContract } from "../kernel/contract.ts";
+import { type Contract, sharedContract } from "../kernel/contract.ts";
 import {
   append,
   CALL_KINDS,
@@ -25,6 +25,7 @@ import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, asString, isString, keyIfDefined, numberOf } from "../meta/json-shape.ts";
 import { dirname, join } from "../meta/path.ts";
 import { errorMessage } from "../meta/process.ts";
+import { plural } from "../meta/text.ts";
 import type { AuditFinding, AuditorConfig } from "../audit/auditor.ts";
 import type { TaskReview } from "../audit/batch.ts";
 import { type CommandSandbox, linkInput, networkReach, sandboxBase } from "../tools/command.ts";
@@ -101,6 +102,7 @@ export interface BuildRequest {
   readonly reference: string;
   readonly states: string;
   readonly tasks: readonly PracticeTask[];
+  readonly sealedTasks?: readonly PracticeTask[] | undefined;
   readonly contract: Contract;
   readonly resources: readonly PublicResource[];
   readonly model: Model<Api>;
@@ -179,18 +181,15 @@ export function publishShared(
   resources: readonly PublicResource[],
 ): void {
   mkdirSync(sharedDir, { recursive: true });
-  const { objective, ...shown } = publicContract(contract);
-  const items = objective?.items?.map(({ id, kind }) => ({ id, ...keyIfDefined("kind", kind) }));
-  const unweighed = { ...objective, ...keyIfDefined("items", items) };
   replaceFile(
     join(sharedDir, "contract.json"),
-    `${capturedJsonStringify({ ...shown, ...keyIfDefined("objective", objective && unweighed) }, null, 2)}\n`,
+    `${capturedJsonStringify(sharedContract(contract), null, 2)}\n`,
   );
   replaceFile(join(sharedDir, "resources.json"), `${capturedJsonStringify(resources, null, 2)}\n`);
 }
 
 export function layPractice(
-  { home, sharedDir, tasks }: Pick<Bench, "home" | "sharedDir" | "tasks">,
+  { home, sharedDir, tasks }: Pick<Bench, "sharedDir" | "tasks"> & { readonly home?: string | undefined },
   previous: readonly PracticeTask[] = [],
 ): void {
   const into = join(sharedDir, "practice");
@@ -212,7 +211,7 @@ export function layPractice(
     replaceFile(join(into, `${slug}.json`), `${json}\n`);
   }
   for (const name of stale) rmSync(join(into, name), { recursive: true });
-  linkInput(join(home, "shared"), sharedDir);
+  if (home !== undefined) linkInput(join(home, "shared"), sharedDir);
 }
 
 async function makeBench(request: BuildRequest, parent: string, began: number, staged: string, home = "") {
@@ -224,6 +223,19 @@ async function makeBench(request: BuildRequest, parent: string, began: number, s
     request,
     modePrompts: MODE_PROMPTS[request.campaign === undefined ? "host" : "builder"],
     tasks: request.tasks,
+    sealedTasks: request.sealedTasks ?? [],
+    openSealed: (opened) => {
+      if (opened.length === 0) return;
+      const openedSet = new Set(opened.map(({ version }) => version));
+      const nextTasks = [
+        ...bench.tasks,
+        ...opened.filter((t) => !bench.tasks.some((o) => o.version === t.version)),
+      ];
+      layPractice({ home: bench.home, sharedDir: bench.sharedDir, tasks: nextTasks }, bench.tasks);
+      bench.tasks = nextTasks;
+      bench.sealedTasks = bench.sealedTasks.filter(({ version }) => !openedSet.has(version));
+      layWork(bench);
+    },
     reference,
     home,
     staged,
@@ -276,7 +288,9 @@ export async function session(
     throw new Error("This campaign already opened its Builder conversation. The host cannot start another.");
   }
   const states = taskStates(before);
-  const exam = request.tasks.find(({ version }) => states.get(version) !== "released");
+  const exam = [...request.tasks, ...(request.sealedTasks ?? [])].find(
+    ({ version }) => states.get(version) !== "released",
+  );
   if (exam !== undefined) {
     throw new Error(
       `task ${exam.task.taskId} is ${states.get(exam.version) ?? "not proposed"}, and a Builder practises on released tasks only`,
@@ -372,7 +386,14 @@ export async function openingFor(bench: Bench, preview?: Room): Promise<string> 
   );
   return firstMessage(
     request.contract,
-    listedPractice(recorded, bench.tasks, practice, request.contract),
+    [
+      ...listedPractice(recorded, bench.tasks, practice, request.contract),
+      ...(bench.sealedTasks.length === 0
+        ? []
+        : [
+            `(${plural(bench.sealedTasks.length, "sealed unseen task")} available via practice({ fresh: true }) — 1 solve per side, totals only, then opens into shared/practice/)`,
+          ]),
+    ],
     {
       ...request.limits,
       practiceSolves: room.practiceLeft,

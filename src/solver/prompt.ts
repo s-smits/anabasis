@@ -7,10 +7,10 @@ import { sha256 } from "../meta/digest.ts";
 import { mkdirSync, writeFileSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
-import { basename, dirname, join } from "../meta/path.ts";
+import { dirname, join } from "../meta/path.ts";
 import type { PublicResource } from "../tools/answer.ts";
 import { INSTALLER_NOTE, type NetworkReach, reserveSeconds } from "../tools/command.ts";
-import type { HarnessCapabilities } from "../harness/programs.ts";
+import type { DirCount, HarnessCapabilities, ModuleSummary, ProgramSummary } from "../harness/programs.ts";
 
 export interface PublicTask {
   readonly taskId: string;
@@ -34,9 +34,7 @@ export interface SolvePromptContext {
 }
 
 export const NUDGE = "Finish the task with the available tools, then submit your answer.";
-const LISTED_CAPABILITIES = 20;
-const LISTED_FOLDERS = 8;
-const LISTED_FILES = 12;
+export const INDEX_BYTES = 12_288;
 
 const jsonText = (value: JsonValue): string => capturedJsonStringify(value, null, 2);
 const jsonBlock = (value: JsonValue): string => `\`\`\`json\n${jsonText(value)}\n\`\`\``;
@@ -69,72 +67,112 @@ function duty({ wallSeconds, limits }: SolvePromptContext): string {
   ].join(" ");
 }
 
-const upTo = (limit: number, lines: readonly string[], rest: (left: number) => string): string[] =>
-  lines.length > limit ? [...lines.slice(0, limit), rest(lines.length - limit)] : [...lines];
+const dirList = (items: readonly DirCount[]): string =>
+  items.map(({ dir, count }) => `\`${dir}\` (${String(count)})`).join(", ");
 
-const listedInline = (items: readonly string[], limit = LISTED_CAPABILITIES): string =>
-  upTo(
-    limit,
-    items.map((name) => `\`${name}\``),
-    (left) => `and ${String(left)} more`,
-  ).join(", ");
+function programEntriesOf(capabilities: HarnessCapabilities): readonly ProgramSummary[] {
+  if (capabilities.programIndex !== undefined) return capabilities.programIndex;
+  return capabilities.programs.map((name) => ({ name, summary: null }));
+}
 
-const groupedLibraries = (paths: readonly string[]): string[] =>
-  upTo(
-    LISTED_FOLDERS,
-    [...Map.groupBy(paths, (rel) => dirname(rel))].map(
-      ([dir, files]) =>
-        `- \`${dir}/\`: ${listedInline(
-          files.map((file) => basename(file)),
-          LISTED_FILES,
-        )}`,
-    ),
-    (left) => `- ...and ${String(left)} more directories`,
-  );
+function moduleEntriesOf(capabilities: HarnessCapabilities): readonly ModuleSummary[] {
+  if (capabilities.moduleIndex !== undefined) return capabilities.moduleIndex;
+  return capabilities.libraries
+    .filter((rel) => rel.startsWith("lib/") && rel.endsWith(".py") && !rel.endsWith("/__init__.py"))
+    .map((path) => ({ name: path.slice(4, -3).replaceAll("/", "."), path, summary: null, defs: [] }));
+}
+
+function otherLibDirsOf(capabilities: HarnessCapabilities): readonly DirCount[] {
+  if (capabilities.otherLibraryDirs !== undefined) return capabilities.otherLibraryDirs;
+  const rest = capabilities.libraries.filter((rel) => !(rel.startsWith("lib/") && rel.endsWith(".py")));
+  return [...Map.groupBy(rest, (rel) => dirname(rel))].map(([dir, files]) => ({
+    dir: dir === "." ? "." : `${dir}/`,
+    count: files.length,
+  }));
+}
+
+function renderToolkit(
+  capabilities: HarnessCapabilities,
+  detail: "full" | "summaries" | "names",
+): string | null {
+  const programs = programEntriesOf(capabilities);
+  const modules = moduleEntriesOf(capabilities);
+  const otherDirs = otherLibDirsOf(capabilities);
+  const thirdParty = capabilities.thirdPartyBins ?? [];
+  const lines: string[] = [];
+  if (capabilities.editable === true) {
+    lines.push(
+      "You may edit tools under `$ANA_TOOLCHAIN` for this task. Calls use your edits immediately. Registered names and parameters stay fixed.",
+    );
+  }
+  const regNote =
+    capabilities.registered === true
+      ? `Registered tools also accept one JSON argument on PATH: \`"$ANA_TOOLCHAIN/bin/NAME" '{"field": "value"}'\`.`
+      : "";
+  if (programs.length > 0) {
+    const suffix = regNote === "" ? "" : ` ${regNote}`;
+    if (detail === "names") {
+      lines.push(
+        `Programs on PATH (\`NAME --help\` shows arguments): ${programs.map(({ name }) => `\`${name}\``).join(", ")}.${suffix}`,
+      );
+    } else {
+      lines.push(
+        [
+          `Programs on PATH (\`NAME --help\` shows arguments):${suffix}`,
+          ...programs.map(({ name, summary }) =>
+            summary === null ? `- \`${name}\`` : `- \`${name}\`: ${summary}`,
+          ),
+        ].join("\n"),
+      );
+    }
+  } else if (regNote !== "") {
+    lines.push(regNote);
+  }
+  if (thirdParty.length > 0) lines.push(`Other executables on PATH: ${dirList(thirdParty)}.`);
+  if (modules.length > 0) {
+    const importNote =
+      "Python modules (import by name in working scripts; keep scratch in `$TMPDIR`; when a request asks for standalone delivered code, copy the needed package folder cleanly beside it):";
+    if (detail === "names") {
+      lines.push(`${importNote} ${modules.map(({ name }) => `\`${name}\``).join(", ")}.`);
+    } else {
+      lines.push(
+        [
+          importNote,
+          ...modules.map(({ name, summary, defs }) => {
+            const head = summary === null ? `- \`${name}\`` : `- \`${name}\`: ${summary}`;
+            const sigs =
+              detail === "full" && defs.length > 0 ? ` ${defs.map((d) => `\`${d}\``).join(", ")}` : "";
+            return `${head}${sigs}`;
+          }),
+        ].join("\n"),
+      );
+    }
+  }
+  const envNotes = [
+    ...(capabilities.envScript ? ["`$ANA_TOOLCHAIN/env.sh` is sourced automatically (`BASH_ENV`)."] : []),
+    ...(capabilities.hasBuild
+      ? ["Per-machine build artifacts are read-only under `$ANA_TOOLCHAIN_BUILD`."]
+      : []),
+  ];
+  if (envNotes.length > 0) lines.push(envNotes.join(" "));
+  if (otherDirs.length > 0) lines.push(`Other files under \`$ANA_TOOLCHAIN\`: ${dirList(otherDirs)}.`);
+  if (capabilities.docs.length > 0) {
+    lines.push(
+      `Reference docs (\`$ANA_HARNESS_DOCS\`): ${capabilities.docs.map((name) => `\`${name}\``).join(", ")}.`,
+    );
+  }
+  return lines.length === 0 ? null : `<harness_toolkit>\n${lines.join("\n\n")}\n</harness_toolkit>`;
+}
 
 function harnessCapabilitiesBlock(capabilities: HarnessCapabilities | undefined): string | null {
   if (capabilities === undefined) return null;
-  const groups = [
-    ...(capabilities.editable === true
-      ? [
-          "You may edit tools under `$ANA_TOOLCHAIN` for this task. Calls use your edits immediately. Registered names and parameters stay fixed.",
-        ]
-      : []),
-    ...(capabilities.programs.length === 0
-      ? []
-      : [
-          `Harness executables on PATH: ${listedInline(capabilities.programs)}. You can also use them in scripts and pipelines.${
-            capabilities.registered === true
-              ? ` There a registered tool takes its parameters as one JSON argument, without the ones you leave unset: \`"$ANA_TOOLCHAIN/bin/NAME" '{"field": "value"}'\`.`
-              : ""
-          }`,
-        ]),
-    ...(capabilities.libraries.length === 0 && !capabilities.envScript && !capabilities.hasBuild
-      ? []
-      : [
-          [
-            "## Libraries and runtime environment",
-            ...(capabilities.envScript
-              ? ["`$ANA_TOOLCHAIN/env.sh` is sourced automatically (`BASH_ENV`)."]
-              : []),
-            ...(capabilities.hasBuild
-              ? ["Per-machine build artifacts are read-only under `$ANA_TOOLCHAIN_BUILD`."]
-              : []),
-            ...(capabilities.libraries.length === 0
-              ? []
-              : [
-                  "Reusable files under `$ANA_TOOLCHAIN` (inspect with `read` or `bash`; delivered scripts must run without `$ANA_TOOLCHAIN`: read the result files, do not import these modules):",
-                  ...groupedLibraries(capabilities.libraries),
-                ]),
-          ].join("\n"),
-        ]),
-    ...(capabilities.docs.length === 0
-      ? []
-      : [`## Reference docs (\`$ANA_HARNESS_DOCS\`)\nInstalled docs: ${listedInline(capabilities.docs)}.`]),
-  ];
-  return groups.length === 0
-    ? null
-    : `<harness_capabilities>\n${groups.join("\n\n")}\n</harness_capabilities>`;
+  for (const detail of ["full", "summaries", "names"] as const) {
+    const rendered = renderToolkit(capabilities, detail);
+    if (rendered === null || Buffer.byteLength(rendered, "utf8") <= INDEX_BYTES || detail === "names") {
+      return rendered;
+    }
+  }
+  return null;
 }
 
 type SandboxEnvironmentArgs =

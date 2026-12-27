@@ -11,7 +11,13 @@ import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { publicResource } from "../src/tools/answer.ts";
 import type { NetworkReach } from "../src/tools/command.ts";
-import { firstTurn, seedHome, type SolvePromptContext, systemPrompt } from "../src/solver/prompt.ts";
+import {
+  firstTurn,
+  INDEX_BYTES,
+  seedHome,
+  type SolvePromptContext,
+  systemPrompt,
+} from "../src/solver/prompt.ts";
 import { DELIVERABLES, taskFiles } from "../src/kernel/answer-files.ts";
 
 const TOLD: SolvePromptContext = {
@@ -66,8 +72,8 @@ describe("the solver's system prompt", () => {
     expect(prompt).not.toContain("instead of cat or sed");
   });
 
-  it("states the command limits and progressively injects grouped harness capabilities without host paths", () => {
-    expect(systemPrompt(TOLD)).not.toContain("<harness_capabilities>");
+  it("states the command limits and progressively injects <harness_toolkit> without host paths", () => {
+    expect(systemPrompt(TOLD)).not.toContain("<harness_toolkit>");
     expect(systemPrompt(TOLD)).not.toContain("built on other tasks of related kinds");
     const prompt = systemPrompt({
       ...TOLD,
@@ -82,36 +88,61 @@ describe("the solver's system prompt", () => {
     ] as const) {
       expect(commandLimits(systemPrompt({ ...TOLD, wallSeconds }))).toEqual([300, 900, reserve]);
     }
-    expect(prompt).toContain("Harness executables on PATH: `inspect_table`.");
+    expect(prompt).toContain("<harness_toolkit>");
+    expect(prompt).toContain("- `inspect_table`");
     expect(prompt).toContain("built on other tasks of related kinds");
     expect(prompt).toContain("trust your check");
     expect(prompt).not.toContain("before writing custom code");
-    expect(prompt).not.toContain("## CLI programs");
 
     const libOnly = systemPrompt({
       ...TOLD,
       capabilities: caps({ envScript: true, libraries: ["lib/anastat/survey.py", "R/fit.R"] }),
     });
-    expect(libOnly).toContain("## Libraries and runtime environment");
     expect(libOnly).toContain("`$ANA_TOOLCHAIN/env.sh` is sourced automatically");
-    expect(libOnly).toContain(
-      "Reusable files under `$ANA_TOOLCHAIN` (inspect with `read` or `bash`; delivered scripts must run without `$ANA_TOOLCHAIN`: read the result files, do not import these modules):",
-    );
-    expect(libOnly).toContain("- `lib/anastat/`: `survey.py`");
-    expect(libOnly).toContain("- `R/`: `fit.R`");
-    expect(libOnly).not.toContain("## CLI programs");
+    expect(libOnly).toContain("import by name in working scripts");
+    expect(libOnly).toContain("copy the needed package folder cleanly beside it");
+    expect(libOnly).toContain("- `anastat.survey`");
+    expect(libOnly).toContain("Other files under `$ANA_TOOLCHAIN`: `R/` (1).");
+    expect(libOnly).not.toContain("do not import these modules");
     expect(libOnly).not.toContain("$ANA_TOOLCHAIN_BUILD");
     expect(systemPrompt({ ...TOLD, capabilities: caps({ hasBuild: true }) })).toContain(
       "$ANA_TOOLCHAIN_BUILD",
     );
-    for (const [folders, rest] of [
-      [8, 0],
-      [9, 1],
+  });
+
+  it("scales <harness_toolkit> across 0-60 programs and 0-30 modules within INDEX_BYTES while never dropping own names", () => {
+    for (const [nProg, nMod] of [
+      [0, 0],
+      [4, 1],
+      [18, 7],
+      [35, 15],
+      [60, 30],
     ] as const) {
-      const libraries = Array.from({ length: folders }, (_, i) => `lib${String(i)}/fit.R`);
-      const listed = systemPrompt({ ...TOLD, capabilities: caps({ libraries }) });
-      expect(listed.split("`fit.R`")).toHaveLength(9);
-      expect(/and (\d+) more/u.exec(listed)?.[1]).toBe(rest === 0 ? undefined : String(rest));
+      const programIndex = Array.from({ length: nProg }, (_, i) => ({
+        name: `tool-${String(i)}`,
+        summary: `Compute domain step ${String(i)} on structured inputs and save summary output cleanly.`,
+      }));
+      const moduleIndex = Array.from({ length: nMod }, (_, i) => ({
+        name: `mod_${String(i)}`,
+        path: `lib/mod_${String(i)}.py`,
+        summary: `Reusable calculations for family ${String(i)} with explicit arguments and checked units.`,
+        defs: Array.from({ length: 6 }, (_fn, j) => `fn_${String(i)}_${String(j)}(data, opts=None)`),
+      }));
+      const prompt = systemPrompt({
+        ...TOLD,
+        capabilities: caps({ programs: programIndex.map((p) => p.name), programIndex, moduleIndex }),
+      });
+      if (nProg === 0 && nMod === 0) {
+        expect(prompt).not.toContain("<harness_toolkit>");
+        continue;
+      }
+      const match = /<harness_toolkit>[\s\S]*<\/harness_toolkit>/u.exec(prompt);
+      expect(match).not.toBeNull();
+      const block = match?.[0] ?? "";
+      expect(Buffer.byteLength(block, "utf8")).toBeLessThanOrEqual(INDEX_BYTES);
+      for (const { name } of programIndex) expect(block).toContain(`\`${name}\``);
+      for (const { name } of moduleIndex) expect(block).toContain(`\`${name}\``);
+      expect(block).not.toMatch(/\/Users\/|\/home\/|\/tmp\//u);
     }
   });
 });
@@ -250,10 +281,20 @@ describe("what a solve opens with", () => {
     expect(Buffer.byteLength(message, "utf8")).toBeLessThan(70 * 1024);
   });
 
-  it("lists installed .toolchain/docs/ in <harness_capabilities> only when present", () => {
-    expect(systemPrompt(TOLD)).not.toContain("## Reference docs");
+  it("lists installed .toolchain/docs/ in <harness_toolkit> only when present and omits Programs on PATH when programIndex is empty", () => {
+    expect(systemPrompt(TOLD)).not.toContain("Reference docs");
     const withDocs = systemPrompt({ ...TOLD, capabilities: caps({ docs: ["audit.md"] }) });
-    expect(withDocs).toContain("## Reference docs (`$ANA_HARNESS_DOCS`)");
-    expect(withDocs).toContain("Installed docs: `audit.md`.");
+    expect(withDocs).toContain("Reference docs (`$ANA_HARNESS_DOCS`): `audit.md`.");
+    const regOnly = systemPrompt({
+      ...TOLD,
+      capabilities: caps({
+        registered: true,
+        programs: ["native-tool", "pytest"],
+        programIndex: [],
+        thirdPartyBins: [{ dir: "venv/bin/", count: 1 }],
+      }),
+    });
+    expect(regOnly).not.toContain("Programs on PATH");
+    expect(regOnly).toContain("Other executables on PATH: `venv/bin/` (1).");
   });
 });

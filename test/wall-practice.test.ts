@@ -14,14 +14,20 @@ import { compared, NO_LABELS } from "../src/campaign/comparison.ts";
 import { checkpoint, scoredSet } from "../src/campaign/round.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { scored } from "../src/kernel/compare.ts";
-import { type Contract, contractHash, publicContractHash } from "../src/kernel/contract.ts";
-import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
+import {
+  type Contract,
+  contractHash,
+  publicContractHash,
+  sharedContractHash,
+} from "../src/kernel/contract.ts";
+import { append, type EventKind, type LogEvent, read, readCompact, TRACE_KINDS } from "../src/kernel/log.ts";
 import {
   freshPractice,
   headroomStatus,
   lastReports,
   pairsReported,
   poolOf,
+  practiceSplit,
   publicDraw,
 } from "../src/kernel/reports.ts";
 import { taskVersion } from "../src/kernel/task.ts";
@@ -40,6 +46,7 @@ import {
   keyIfDefined,
   keysIf,
   numberOf,
+  textOf,
 } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
@@ -1928,4 +1935,237 @@ it("releases the same tasks after a comparison, whichever of them a ruling is st
       expect(waiting).toBe(rulings.filter((ruling) => ruling === "unclear").length);
     }
   expect(after([], "check-defects").released).toEqual([]);
+});
+
+describe("sealed practice splits and bidirectional Rule 3 wall invariants", () => {
+  it("partitions active released tasks by whole family monotonically across every prefix and ignores hidden/point/mark perturbations", () => {
+    const buildLog = (hiddenSalt: string, markShare: number): { events: LogEvent[]; seed: string } => {
+      const contract: Contract = {
+        rules: [{ id: "R1", statement: "Deliver valid outputs." }],
+        scope: "office",
+        conventions: "",
+        objective: {
+          quantity: "quality",
+          direction: "higher",
+          scale: "unit",
+          items: [{ id: "judge", kind: "judge", weight: 1, criterion: `secret-${hiddenSalt}` }],
+        },
+      };
+      const seed = publicContractHash(contract);
+      const specs = [
+        ["a1", "fam-a"],
+        ["a2", "fam-a"],
+        ["b1", "fam-b"],
+        ["c1", "fam-c"],
+        ["d1", "fam-d"],
+        ["e1", "fam-e"],
+        ["f1", "fam-f"],
+        ["g1", "fam-g"],
+        ["h1", "fam-h"],
+      ] as const;
+      const versions = specs.map(([taskId, family]) => {
+        const task = {
+          taskId,
+          family,
+          ruleIds: ["R1"],
+          checks: "k1",
+          publicInput: { prompt: `Do ${taskId}` },
+          hidden: { key: hiddenSalt, deliverables: ["out.md"], points: [{ point: hiddenSalt, weight: 1 }] },
+        };
+        return { taskId, family, version: taskVersion(task), task };
+      });
+      const events: LogEvent[] = [
+        ...versions.flatMap(({ version, taskId, task }) => [
+          event("task.proposed", { version, taskId, task }),
+          event("task.gate", { version, gate: 1, outcome: "passed" }),
+        ]),
+        event("task.state", { versions: versions.slice(0, 6).map((v) => v.version), state: "released" }),
+        event("task.state", { versions: versions.slice(6).map((v) => v.version), state: "released" }),
+      ];
+      const firstSplit = practiceSplit(events, seed);
+      const sealedOne = firstSplit.sealed[0];
+      if (sealedOne === undefined) throw new Error("expected at least one sealed task");
+      const openOne = firstSplit.open[0];
+      if (openOne === undefined) throw new Error("expected at least one open task");
+      const addSolve = (solve: string, version: string, harness: string) => {
+        const cond = conditionOf(version, harness);
+        const cid = hashJsonValue(cond);
+        events.push(
+          event("condition.recorded", { id: cid, condition: requireJsonValue(cond) }),
+          event("solve.started", { solve, condition: cid }),
+          event("solve.finished", { solve, ending: { outcome: "pass" }, billed: 0.4 }),
+          event("referee.marks", { task: version, solve, share: markShare, marks: [] }),
+        );
+      };
+      addSolve("s-one", sealedOne, REFERENCE);
+      events.push(event("task.state", { version: openOne, state: "disputed" }));
+      addSolve("s-two", sealedOne, OTHER);
+      return { events, seed };
+    };
+
+    const first = buildLog("alpha", 0.25);
+    const perturbed = buildLog("omega-secret-999", 0.99);
+    expect(first.seed).toBe(perturbed.seed);
+
+    let priorOpen = new Set<string>();
+    const familyByVersion = new Map(
+      first.events
+        .filter((e) => e.kind === "task.proposed")
+        .map((e) => [textOf(e.data.version), textOf(asRecord(e.data.task)?.family)]),
+    );
+    for (let upTo = 0; upTo <= first.events.length; upTo += 1) {
+      const splitA = practiceSplit(first.events, first.seed, upTo);
+      const splitB = practiceSplit(perturbed.events, perturbed.seed, upTo);
+      expect(splitA.open.length).toBe(splitB.open.length);
+      expect(splitA.sealed.length).toBe(splitB.sealed.length);
+      const openSet = new Set(splitA.open);
+      const sealedSet = new Set(splitA.sealed);
+      for (const v of openSet) expect(sealedSet.has(v)).toBe(false);
+      for (const prev of priorOpen) expect(sealedSet.has(prev)).toBe(false);
+      if (upTo <= first.events.findIndex((e) => e.kind === "solve.started")) {
+        for (const fam of new Set(splitA.sealed.map((v) => familyByVersion.get(v)))) {
+          const inOpen = splitA.open.some((v) => familyByVersion.get(v) === fam);
+          expect(inOpen).toBe(false);
+        }
+      }
+      priorOpen = new Set([...priorOpen, ...openSet]);
+    }
+    const finalSplit = practiceSplit(first.events, first.seed);
+    expect(finalSplit.sealed.length).toBeLessThan(
+      practiceSplit(first.events, first.seed, first.events.length - 4).sealed.length,
+    );
+  });
+
+  it("keeps work Practice Auditor blind to sealed released tasks and hidden marks while exam side sees all released tasks and stays blind to harness changes", async () => {
+    const runBoth = async (opts: {
+      readonly secret: string;
+      readonly harnessCode: string;
+      readonly leakWork?: boolean;
+    }) => {
+      const dir = mkdtempSync(join(tmpdir(), "ana-wall-sealed-"));
+      const [log, sharedDir, examSharedDir] = [
+        join(dir, "log.jsonl"),
+        join(dir, "shared"),
+        join(dir, "exam-shared"),
+      ];
+      for (const sub of [
+        "shared/practice",
+        "exam-shared/practice",
+        "states/h1",
+        "states/h2/agent",
+        "states/h2/.toolchain/bin",
+      ]) {
+        mkdirSync(join(dir, sub), { recursive: true });
+      }
+      writeFileSync(join(dir, "states/h2/agent/BUILT_AGENTS.md"), opts.harnessCode);
+      append(log, "campaign.opened", { prompt: "Build a harness.", budget: { dollars: 10, reserve: 1 } });
+      if (opts.leakWork === true) {
+        append(log, "referee.batch", { reviewed: [], returned: 0 });
+        append(log, "solve.turn", { solve: "s-pre", turn: 1 });
+        append(log, "solve.call", { solve: "s-pre", turn: 1, tool: "bash", args: { command: "true" } });
+      }
+      const contract: Contract = {
+        rules: [{ id: "R1", statement: "Valid work." }],
+        scope: "office",
+        conventions: "",
+        objective: {
+          quantity: "quality",
+          direction: "higher",
+          scale: "unit",
+          items: [
+            { id: "code-item", kind: "code", weight: opts.leakWork === true ? 9 : 1 },
+            { id: "judge", kind: "judge", weight: 1, criterion: opts.secret },
+          ],
+        },
+      };
+      const seed = sharedContractHash(contract);
+      const versions = ["t1", "t2", "t3", "t4"].map((id) => {
+        const task = {
+          taskId: id,
+          family: `fam-${id}`,
+          ruleIds: ["R1"],
+          checks: "k1",
+          publicInput: { prompt: `task-${id}` },
+          hidden: { key: opts.secret, points: [{ point: opts.secret, weight: 1 }] },
+        };
+        const version = taskVersion(task);
+        append(log, "task.proposed", { version, taskId: id, task });
+        append(log, "task.gate", { version, gate: 1, outcome: "passed" });
+        return { id, version };
+      });
+      append(log, "task.state", { versions: versions.map((v) => v.version), state: "released" });
+      append(log, "comparison.reported", {
+        session: "g-1",
+        old: REFERENCE,
+        fresh: OTHER,
+        starter: REFERENCE,
+        reading: "no-step",
+      });
+      const split = practiceSplit(readCompact(log, null), seed);
+      expect(split).toEqual(practiceSplit(readCompact(log, TRACE_KINDS), seed));
+      const sealedVersion = split.sealed[0] ?? "";
+      for (const { id, version } of versions) {
+        writeFileSync(join(examSharedDir, "practice", `${id}.json`), JSON.stringify({ taskId: id }));
+        if (split.open.includes(version)) {
+          writeFileSync(join(sharedDir, "practice", `${id}.json`), JSON.stringify({ taskId: id }));
+        }
+      }
+      for (const { id, version } of versions) {
+        const condRef = conditionOf(version, REFERENCE);
+        const condCand = conditionOf(version, OTHER);
+        const [cidRef, cidCand] = [hashJsonValue(condRef), hashJsonValue(condCand)];
+        append(log, "condition.recorded", { id: cidRef, condition: requireJsonValue(condRef) });
+        append(log, "condition.recorded", { id: cidCand, condition: requireJsonValue(condCand) });
+        append(log, "solve.started", { solve: `s-ref-${id}`, condition: cidRef, comparison: "g-1" });
+        append(log, "solve.finished", { solve: `s-ref-${id}`, ending: { outcome: "pass" }, billed: 0.3 });
+        append(log, "verdict", { solve: `s-ref-${id}`, kind: "pass", files: [] });
+        append(log, "referee.marks", { task: version, solve: `s-ref-${id}`, share: 0.8, marks: [] });
+        append(log, "solve.started", { solve: `s-cand-${id}`, condition: cidCand, comparison: "g-1" });
+        append(log, "solve.finished", { solve: `s-cand-${id}`, ending: { outcome: "pass" }, billed: 0.3 });
+        append(log, "verdict", { solve: `s-cand-${id}`, kind: "pass", files: [] });
+        append(log, "referee.marks", { task: version, solve: `s-cand-${id}`, share: 0.9, marks: [] });
+      }
+      const seen = { work: "", exam: "" };
+      const capture = async (ctx: TranscriptContext) => {
+        const role = JSON.stringify(getCurrentSystemPrompt(ctx.messages));
+        const user = JSON.stringify(ctx.messages.filter((m) => m.role === "user").map((m) => m.content));
+        if (role.includes("Practice Auditor for the exam")) seen.exam = user;
+        else seen.work = user;
+        return null;
+      };
+      const reviewer = scriptedModel([{ wait: capture }, { wait: capture }]);
+      const bench = { tasks: [], sealedTasks: [], request: { log, contract } };
+      await auditPractice({
+        log,
+        repoRoot: join(import.meta.dir, ".."),
+        sharedDir,
+        examSharedDir,
+        contract,
+        practiceSeed: seed,
+        place: "after",
+        last: "g-1",
+        old: REFERENCE,
+        fresh: OTHER,
+        // SAFETY: `read_trace` reads bench tasks, contract and log only.
+        trace: (listed) => traceTool(bench as unknown as Parameters<typeof traceTool>[0], listed),
+        signal: new AbortController().signal,
+        reviewer: { ...reviewer, effort: "medium", wallSeconds: 30, sleep: async () => undefined },
+      });
+      rmSync(dir, { recursive: true, force: true });
+      return { seen, sealedId: versions.find((v) => v.version === sealedVersion)?.id ?? "" };
+    };
+
+    const a = await runBoth({ secret: "SECRET-ONE", harnessCode: "# Guide Alpha\n" });
+    const b = await runBoth({ secret: "SECRET-TWO", harnessCode: "# Guide Beta\n", leakWork: true });
+    expect(a.sealedId).not.toBe("");
+    expect(a.sealedId).toBe(b.sealedId);
+    expect(a.seen.work).not.toContain(`task ${a.sealedId}`);
+    expect(a.seen.work).not.toContain("SECRET-ONE");
+    expect(b.seen.work).not.toContain("SECRET-TWO");
+    expect(a.seen.work).toBe(b.seen.work);
+    expect(a.seen.exam).toContain("on 4 released tasks");
+    expect(a.seen.exam).not.toContain("Guide Alpha");
+    expect(b.seen.exam).not.toContain("Guide Beta");
+    expect(a.seen.exam).toBe(b.seen.exam);
+  });
 });

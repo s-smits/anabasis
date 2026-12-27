@@ -39,10 +39,9 @@ discover and install real OSS domain engines into `.toolchain/`, which `stageToo
 ### Tools
 
 `update_taskset` accepts a JSON edit inline or via `from_file`. Use `add` for witnessed
-instances, `remove` for private discard by ID and `practice` for whole-family release by ID. A new task
-may return to a released family in a later call.
+instances and `remove` for private discard by ID. The host owns practice release (`releasePendingPractice`); a new task may return to a released family in a later call.
 Omission keeps a task. Each successful addition stands. A failed addition prevents the removal
-and release parts of that edit. The response reports supply, family concentration and reference
+part of that edit. The response reports supply, family concentration and reference
 outcomes. The host alone validates and records the changes.
 
 - **Examiner** (`src/examiner/write.ts`): standard coding tools (`bash`, `read`, `write`) in its home (where the host writes `opening.md`, `metrics.json`, `reviews.json`, `tasks/*.json` and, after the opening trial or a comparison, the reference’s delivered files under `plain-answers/`, beside the frozen check program, read-only, under `checks/`), plus `update_taskset` and `finish`. A task goes in with the Examiner’s own answer beside it. The host runs the checks on that answer, logs a pass as `task.feasible` and tells the score. Where a marker reads the work, each task carries 3 to 12 private `points` (`src/kernel/points.ts`): what must be true of the work, what shows it, why it holds, and weight 2 where a miss sinks the decision. The Examiner has no tool that solves under the reference harness: reference outcomes reach it only through the host's trial of the opening, comparisons and `metrics.json`. Logs written before v0.14 may hold session-tagged `try_reference` solves; `countedSolves` still excludes them from every fold. A drafting session exposes `draft_exam` in place of the task gate (`src/examiner/shell.ts`). Where a dedicated tool only edits structured state the seat could keep in a home file, prefer the file.

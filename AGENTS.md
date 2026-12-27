@@ -86,7 +86,7 @@ One persistent Builder (`tools/campaign/harness-builder.ts`) drives `compare`; h
 
 ## 6. A campaign's commands
 
-`tools/campaign/harness-builder.ts` runs unattended to typed endings (`Ending`, `src/campaign/admission.ts`); steer via `tools/campaign/signal.ts`. In new Examiner campaigns, `update_taskset` admits additions, discards named tasks privately and releases whole families for practice. A practised family may return in a task written later, and the reading shows practised and new kinds apart. The Auditor may return a new task before registration. Otherwise only the Examiner chooses what to remove. Moves clear admission and stop rules before appending (`campaign-mechanics`).
+`tools/campaign/harness-builder.ts` runs unattended to typed endings (`Ending`, `src/campaign/admission.ts`); steer via `tools/campaign/signal.ts`. In new Examiner campaigns, `update_taskset` admits additions and discards named tasks privately, while the host owns practice release (`releasePendingPractice`). A practised family may return in a task written later, and the reading shows practised and new kinds apart. The Auditor may return a new task before registration. Otherwise only the Examiner chooses what to remove. Moves clear admission and stop rules before appending (`campaign-mechanics`).
 
 ## 7. How a comparison is read
 

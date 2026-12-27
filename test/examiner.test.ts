@@ -720,68 +720,34 @@ describe("a session that writes tasks", () => {
     expect(poolOf(read(s.log)).frontier).toEqual(examined.held.slice(1));
   });
 
-  it("asks for the next call when one call both releases a family and adds to it", async () => {
-    const s = seat("write", []);
-    const update = toolOf(writing(s.request, undefined, { home: dirname(s.log) }));
-    const own = (base: number) => ({ ...instance(base), family: "own" });
-    await invoke(update, "one", { add: [own(2)] });
-    await expect(invoke(update, "two", { add: [own(3)], practice: ["x-1-001"] })).rejects.toThrow(
-      "Add its new task in the next call",
-    );
-    expect(poolOf(read(s.log)).frontier).toHaveLength(1);
-    await invoke(update, "three", { practice: ["x-1-001"] });
-    expect(poolOf(read(s.log)).frontier).toHaveLength(0);
-    await invoke(update, "four", { add: [own(3)] });
-    expect(poolOf(read(s.log)).frontier).toHaveLength(1);
-  });
-
-  it("keeps the same public work out of both practice and the draw regardless of family or order", async () => {
-    for (const order of ["before", "together", "after"]) {
-      const s = seat("write", []);
-      const update = toolOf(writing(s.request, undefined, { home: dirname(s.log) }));
-      const withFile = (file: JsonObject) => ({
-        ...instance(7),
-        public_input: posed(7, { files: [{ path: "tides.csv", ...file }] }),
-      });
-      const copy = { ...withFile({ base64: btoa("1\n") }), family: "another", hidden: { seed: 2 } };
-      const practice = ["x-1-001"];
-      await invoke(update, "first", { add: [withFile({ text: "1\n" })] });
-      if (order === "before") {
-        await invoke(update, "copy", { add: [copy] });
-        await expect(invoke(update, "release", { practice })).rejects.toThrow("same public input");
-        expect(taskSets(read(s.log)).released).toHaveLength(0);
-        await invoke(update, "resolve", { practice, remove: ["x-1-002"] });
-      } else {
-        if (order === "after") await invoke(update, "release", { practice });
-        const result = await invoke(update, "copy", {
-          add: [copy],
-          ...(order === "together" ? { practice } : {}),
-        });
-        expect(JSON.stringify(result.output)).toContain("released for practice");
-        if (order === "together") await invoke(update, "release", { practice });
-      }
-      const state = taskSets(read(s.log));
-      expect(state.released).toHaveLength(1);
-      expect(state.held).toHaveLength(0);
-      await invoke(update, "fresh", { add: [{ ...instance(8), family: "another" }] });
-      expect(taskSets(read(s.log)).held).toHaveLength(1);
-    }
-  });
-
-  it("does not quarantine the public inputs of a discarded sibling", async () => {
+  it("keeps released public inputs out of the draw without quarantining discarded tasks", async () => {
     const s = seat("write", []);
     const limits = { ...s.request.limits, puts: 3 };
     const update = toolOf(writing({ ...s.request, limits }, undefined, { home: dirname(s.log) }));
+    const withFile = (file: JsonObject) => ({
+      ...instance(7),
+      public_input: posed(7, { files: [{ path: "tides.csv", ...file }] }),
+    });
+    const copy = { ...withFile({ base64: btoa("1\n") }), family: "another", hidden: { seed: 2 } };
+    await invoke(update, "first", { add: [withFile({ text: "1\n" }), instance(8)] });
+    const [firstVersion = "", secondVersion = ""] = taskSets(read(s.log)).held;
+    await invoke(update, "remove", { remove: ["x-1-002"] });
     append(s.log, PROPOSED, { version: "v-host", taskId: "e-1", family: "example" });
     append(s.log, TASK_ADMISSION, { version: "v-host", gate: 1, outcome: "passed" });
-    await invoke(update, "first", { add: [instance(7), instance(8)] });
-    await invoke(update, "host", { practice: ["e-1"] });
-    await invoke(update, "remove", { remove: ["x-1-001"] });
-    await invoke(update, "release", { practice: ["x-1-002"] });
-    await invoke(update, "fresh", { add: [{ ...instance(7), family: "another" }] });
+    append(s.log, "task.state", { versions: [firstVersion, "v-host"], state: "released" });
+    const dup = await invoke(update, "copy", { add: [copy] });
+    expect(JSON.stringify(dup.output)).toContain("released for practice");
+    const hostDup = await invoke(update, "host-copy", {
+      add: [{ ...instance(99), public_input: s.request.tasks[0]?.publicInput ?? posed(1) }],
+    });
+    expect(JSON.stringify(hostDup.output)).toContain("released for practice");
+    await invoke(update, "reuse-discarded", { add: [{ ...instance(8), family: "another" }] });
     const over = await invoke(update, "over", { add: [{ ...instance(9), family: "another" }] });
     expect(JSON.stringify(over.output)).toContain("this session can propose no further task");
-    expect(taskSets(read(s.log)).held).toHaveLength(1);
+    const state = taskSets(read(s.log));
+    expect(state.released).toEqual([firstVersion, "v-host"]);
+    expect(state.states.get(secondVersion)).toBe("refused");
+    expect(state.held).toHaveLength(1);
   });
 
   it("gives back the places of a batch that a comparison cuts short", async () => {
@@ -800,7 +766,7 @@ describe("a session that writes tasks", () => {
     expect(mode.counted()).toEqual({ proposed: 1, held: [], refused: [] });
   });
 
-  it("discards redundant siblings before family release and preserves existing tasks on refusal", async () => {
+  it("discards held tasks atomically with add and preserves existing tasks on refusal", async () => {
     const s = seat("write", []);
     const home = dirname(s.log);
     const mode = writing({ ...s.request, limits: { ...s.request.limits, puts: 40 } }, undefined, { home });
@@ -821,21 +787,28 @@ describe("a session that writes tasks", () => {
       expect(taskSets(read(s.log)).held).toHaveLength(count);
     }
     const before = taskSets(read(s.log));
-    for (const invalid of [{ remove: ["unknown"] }, { remove: ["x-1-001"], practice: ["x-1-001"] }]) {
-      await expect(invoke(update, "invalid", invalid)).rejects.toThrow();
-    }
-    await invoke(update, "failed", { add: [instance(null)], remove: ["x-1-003"], practice: ["x-1-001"] });
+    expect(() => {
+      validateToolArguments(update, {
+        type: "toolCall",
+        id: "reject-practice",
+        name: update.name,
+        arguments: { practice: ["x-1-001"] },
+      });
+    }).toThrow();
+    await expect(invoke(update, "invalid", { remove: ["unknown"] })).rejects.toThrow();
+    await invoke(update, "failed", { add: [instance(null)], remove: ["x-1-003"] });
     expect(taskSets(read(s.log)).held).toEqual(before.held);
-    writeFileSync(
-      join(home, "update.json"),
-      JSON.stringify({ add: [instance(99)], remove: ["x-1-003"], practice: ["x-1-001"] }),
-    );
+    writeFileSync(join(home, "update.json"), JSON.stringify({ add: [instance(99)], remove: ["x-1-003"] }));
     await invoke(update, "edit", { from_file: "update.json" });
     const after = taskSets(read(s.log));
-    expect(after.released).toEqual(before.held.slice(0, 2));
     expect(after.states.get(before.held[2] ?? "")).toBe("refused");
-    expect(after.held).toEqual([...before.held.slice(3), s.versionOf("x-1-033", 99)]);
+    expect(after.held).toEqual([
+      ...before.held.slice(0, 2),
+      ...before.held.slice(3),
+      s.versionOf("x-1-033", 99),
+    ]);
     expect(mode.result().held).toEqual([...after.held]);
+    append(s.log, "task.state", { versions: before.held.slice(0, 2), state: "released" });
     await expect(invoke(update, "released", { remove: ["x-1-001"] })).rejects.toThrow("is released");
     append(s.log, "task.state", { version: s.versionOf("x-1-033", 99), state: "disputed" });
     await expect(invoke(update, "disputed", { remove: ["x-1-033"] })).rejects.toThrow("is disputed");

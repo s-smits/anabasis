@@ -16,7 +16,7 @@ import {
   readCompact,
   TRACE_KINDS,
 } from "../kernel/log.ts";
-import { canonicalFamily, requireBetweenDraws } from "../kernel/reports.ts";
+import { requireBetweenDraws } from "../kernel/reports.ts";
 import {
   packageGate as checkPackage,
   publicInputIdentity,
@@ -319,14 +319,13 @@ function takeProposed(
   return { instance: { ...base, taskId }, ...carried };
 }
 
-function chooseTasks({ log, tasks }: Terms, remove: readonly string[], practice: readonly string[]) {
+function chooseTasks({ log, tasks }: Terms, remove: readonly string[]) {
   const events = readExaminerEvents(log, CALL_KINDS);
   requireBetweenDraws(events);
   const { held, states } = taskSets(events);
   const [eligible, proposals] = [new Set(held), proposalsOf(events)];
-  const rows = proposals.filter((t) => eligible.has(t.version));
   const byId = Map.groupBy(proposals, (t) => t.taskId);
-  const select = (id: string) => {
+  const removed = remove.map((id) => {
     const matches = byId.get(id) ?? [];
     const found = matches.filter((t) => eligible.has(t.version));
     if (found.length === 1 && found[0]) return found[0];
@@ -334,37 +333,20 @@ function chooseTasks({ log, tasks }: Terms, remove: readonly string[], practice:
     throw new Error(
       `${id} is ${state ?? "unknown or ambiguous"}. Choose a unique held task ID from metrics.json.`,
     );
-  };
-  if (practice.some((id) => remove.includes(id)))
-    throw new Error("Choose either remove or practice for each task ID.");
-  const removed = remove.map(select);
-  const selected = practice.map(select);
-  const family = (t: (typeof rows)[number]) => canonicalFamily(t.family ?? "");
-  const families = new Set(selected.map(family).filter(Boolean));
-  const released = rows.filter(
-    (t) => !removed.includes(t) && (selected.includes(t) || families.has(family(t))),
-  );
+  });
   const exposed = new Set(
     eventsOf(events, "task.state").flatMap(({ event }) => releasedVersions(event.data)),
   );
-  for (const row of released) exposed.add(row.version);
-  const published = proposals.filter((t) => exposed.has(t.version));
-  const inputOf = (row: (typeof rows)[number]) => {
-    const task = row.task ?? tasks.find((t) => t.taskId === row.taskId);
-    if (!task) throw new Error(`Cannot check public inputs for ${row.version}.`);
-    return publicInputIdentity(task.publicInput);
-  };
-  const releasedInputs = new Set(published.map(inputOf));
-  if (released.length > 0) {
-    const dup = rows.find(
-      (row) => !exposed.has(row.version) && !removed.includes(row) && releasedInputs.has(inputOf(row)),
-    );
-    if (dup !== undefined)
-      throw new Error(
-        `${dup.taskId ?? dup.version} has the same public input. Remove or release it in this call.`,
-      );
-  }
-  return { removed, released, leaving: new Set(released.map(family).filter(Boolean)), releasedInputs };
+  const releasedInputs = new Set(
+    proposals
+      .filter((t) => exposed.has(t.version))
+      .map((row) => {
+        const task = row.task ?? tasks.find((t) => t.taskId === row.taskId);
+        if (!task) throw new Error(`Cannot check public inputs for ${row.version}.`);
+        return publicInputIdentity(task.publicInput);
+      }),
+  );
+  return { removed, releasedInputs };
 }
 
 function updateTaskset(desk: Desk): AgentTool {
@@ -372,22 +354,16 @@ function updateTaskset(desk: Desk): AgentTool {
   return tool(
     fromHome(desk.home, {
       name: "update_taskset",
-      description: `Edit the exam. add takes tasks, each with your own complete answer as its witness, runs the checks on that answer and tells you its score. remove discards task IDs privately. practice takes task IDs and shares their families' public inputs except those in remove. Everything held in the family leaves evaluation, and a task written later may return to it. If additions fail, accepted ones stand and existing tasks stay unchanged. See metrics.json for IDs and reference outcomes.`,
+      description: `Edit the exam. add takes tasks, each with your own complete answer as its witness, runs the checks on that answer and tells you its score. remove discards task IDs privately. If additions fail, accepted ones stand and existing tasks stay unchanged. See metrics.json for IDs and reference outcomes.`,
       parameters: Type.Object(
-        { add: Type.Optional(Type.Array(INSTANCE, { minItems: 1 })), remove: ids, practice: ids },
+        { add: Type.Optional(Type.Array(INSTANCE, { minItems: 1 })), remove: ids },
         { minProperties: 1, additionalProperties: false },
       ),
-      execute: async ({ add = [], remove = [], practice = [] }, _api, context) => {
+      execute: async ({ add = [], remove = [] }, _api, context) => {
         const signal = combinedSignal(desk.stop, context.abortSignal);
         signal.throwIfAborted();
         const { log, id: session } = desk.request;
-        const { removed, released, leaving, releasedInputs } = chooseTasks(desk.request, remove, practice);
-        for (const { family } of add) {
-          if (leaving.has(canonicalFamily(family)))
-            throw new Error(
-              `This call releases "${family}" for practice. Add its new task in the next call.`,
-            );
-        }
+        const { removed, releasedInputs } = chooseTasks(desk.request, remove);
         let evaluated: EvaluatedDraft[];
         const priorPending = new Set(desk.pending.keys());
         const instances = add.map((given) => takeProposed(desk, given, releasedInputs));
@@ -410,29 +386,23 @@ function updateTaskset(desk: Desk): AgentTool {
         }
         const before = desk.held.length;
         const lines = commitEvaluatedBatch(desk, evaluated);
-        const complete = desk.held.length === before + add.length;
-        for (const [state, tasks] of [
-          ["refused", removed],
-          ["released", released],
-        ] as const) {
-          if (tasks.length === 0) continue;
-          const named = tasks.map((t) => t.taskId).join(", ");
-          if (!complete) {
+        if (removed.length > 0) {
+          const named = removed.map((t) => t.taskId).join(", ");
+          if (desk.held.length === before + add.length) {
+            const versions = removed.map((row) => row.version);
+            append(log, "task.state", { versions, state: "refused", session });
+            desk.held = desk.held.filter((version) => !versions.includes(version));
+            lines.push(`Discarded ${named}.`);
+          } else {
             lines.push(`Kept ${named} unchanged because some additions failed.`);
-            continue;
           }
-          const versions = tasks.map((row) => row.version);
-          append(log, "task.state", { versions, state, session });
-          desk.held = desk.held.filter((version) => !versions.includes(version));
-          lines.push(`${state === "refused" ? "Discarded" : "Released for practice"} ${named}.`);
         }
         const health = desk.refreshOpening();
         lines.push(
           `${String(desk.proposed)} proposed in this session (room for ${String(room(desk))} more).`,
           health,
         );
-        if (room(desk) === 0)
-          lines.push("Draft limit reached. You can still remove tasks or release practice.");
+        if (room(desk) === 0) lines.push("Draft limit reached. You can still remove tasks.");
         return text(lines.filter(Boolean).join("\n"));
       },
     }),

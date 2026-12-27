@@ -44,6 +44,7 @@ import {
   lstatSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -175,9 +176,13 @@ function stageTools(bundle: string, draft: Draft, sourceHome?: string): void {
         throw new Error(".toolchain/bin in your drafting home must be a directory, not a file or symlink");
       }
     }
-    rmSync(toolchain, { recursive: true, force: true });
+    const sameTree =
+      homeStat !== undefined &&
+      lstatSync(toolchain, { throwIfNoEntry: false })?.isDirectory() === true &&
+      realpathSync(homeTools) === realpathSync(toolchain);
+    if (!sameTree) rmSync(toolchain, { recursive: true, force: true });
     if (homeStat !== undefined) {
-      copyTree(homeTools, toolchain);
+      if (!sameTree) copyTree(homeTools, toolchain);
       refuseNamingHome(toolchain, sourceHome, TOOL_TREE_DIR);
     }
   }

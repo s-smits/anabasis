@@ -7,20 +7,19 @@ import { DELIVERABLES, readAnswerFiles } from "../kernel/answer-files.ts";
 import { type Engine, objectiveOf, scoresOf, type Task } from "../kernel/verify.ts";
 import { eventsOf, readCompact, TRACE_KINDS } from "../kernel/log.ts";
 import {
-  containsPath,
   copyTree,
   existsSync,
   lstatSync,
   mkdirSync,
   readFileSync,
+  realInside,
   realpathSync,
   replaceFile,
   rmSync,
-  statSync,
 } from "../meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "../meta/json-runtime.ts";
 import { isRecord, isString, type JsonObject, type JsonValue, keyIfDefined } from "../meta/json-shape.ts";
-import { dirname, join, resolve } from "../meta/path.ts";
+import { dirname, join } from "../meta/path.ts";
 import { availableParallelism } from "../meta/os.ts";
 import { errorMessage, warn } from "../meta/process.ts";
 import { EXAMINER_HOMES, examinerDirs, snapshotHome } from "../sandbox/policy.ts";
@@ -183,18 +182,17 @@ export function fromHome<Parameters extends TSchema>(
 function homeFile(home: string | undefined, path: string, encoding: "raw" | "json" | "base64"): JsonValue {
   if (home === undefined)
     throw new Error(`from_file names ${path}, and this session has no home: give the value inline`);
-  const root = realpathSync(home);
-  const file = resolve(root, path);
-  if (!containsPath(file, root))
-    throw new Error(
-      `from_file names ${path}, which lies outside your home: name a file under it, by its path relative to it`,
-    );
-  if (!existsSync(file)) throw new Error(`from_file names ${path}, and your home holds no such file`);
-  const real = realpathSync(file);
-  if (!containsPath(real, root))
-    throw new Error(`from_file names ${path}, which links outside your home: name a file under it`);
-  const stat = statSync(real);
-  if (!stat.isFile()) throw new Error(`from_file names ${path}, which is not a regular file`);
+  const found = realInside(home, path, { kind: "file" });
+  if (!found.ok) {
+    const why = {
+      outside: "which lies outside your home: name a file under it, by its path relative to it",
+      missing: "and your home holds no such file",
+      escapes: "which links outside your home: name a file under it",
+      kind: "which is not a regular file",
+    }[found.fault];
+    throw new Error(`from_file names ${path}, ${why}`);
+  }
+  const { path: real, stat } = found;
   if (stat.size > DELIVERABLES.bytes)
     throw new Error(
       `from_file names ${path} (${String(stat.size)} bytes), over the ${String(DELIVERABLES.bytes)}-byte limit`,

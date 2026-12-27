@@ -14,7 +14,7 @@ import {
   type Verifier,
   type VerifyResult,
 } from "../kernel/verify.ts";
-import { readFileSync, statSync } from "../meta/filesystem.ts";
+import { readFileSync } from "../meta/filesystem.ts";
 import { capturedJsonParse } from "../meta/json-runtime.ts";
 import { asRecord, asStrings, isString, type JsonValue, numberOf, textOf } from "../meta/json-shape.ts";
 import { errorMessage } from "../meta/process.ts";
@@ -84,8 +84,7 @@ const scored = (verdict: VerifyResult): string => {
 
 function hiddenAsEdited(cwd: string, slot: string): JsonValue {
   const path = `case/${slot}/task.json`;
-  const real = insideAuditRoot(cwd, path, path);
-  if (!statSync(real).isFile()) throw new Error(`${path} is not a regular file`);
+  const real = insideAuditRoot(cwd, path, path, "file");
   let row: ReturnType<typeof asRecord>;
   try {
     row = asRecord(capturedJsonParse(readFileSync(real, "utf8")));

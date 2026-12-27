@@ -1,5 +1,5 @@
 import { reviewWritten } from "#src/audit/batch.ts";
-import { auditPractice, practiceAdvice } from "#src/audit/draft-audit.ts";
+import { auditPractice, practiceAdvice } from "#src/audit/practice-audit.ts";
 import { Type } from "typebox";
 import { formatComparisonHistory } from "#src/builder/prompt.ts";
 import { type BuildRequest, layPractice, openingFor, writeOpening } from "#src/builder/session.ts";

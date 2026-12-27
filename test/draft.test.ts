@@ -35,6 +35,8 @@ import { TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
 import { hashJsonValue, sha256OfFile } from "../src/meta/digest.ts";
 import {
   chmodSync,
+  existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -640,6 +642,20 @@ describe.concurrent("staging and offline verifier cell reading", () => {
         customOk.read?.reading.checks[0]?.instrument,
         authoredFaults(customOk.read?.reading.checks ?? [], new Set(["check-product"])),
       ]).toEqual([[], "draft:scale-engine", []]);
+      const stagedCustom = stageExam(join(root, "custom-toolchain"), customDraft, customHome);
+      const restagedCustom = stageExam(join(root, "custom-toolchain"), customDraft, stagedCustom.bundle);
+      expect(existsSync(join(restagedCustom.bundle, TOOL_TREE_DIR, "bin", "scale-engine"))).toBe(true);
+      expect(
+        parseJsonAs<JsonObject>(
+          readFileSync(join(restagedCustom.bundle, TOOL_TREE_DIR, HOST_TOOLS_FILE), "utf8"),
+        ),
+      ).toEqual({ origin: "draft", tools: [] });
+      const linkedBundle = join(stagedCustom.bundle, TOOL_TREE_DIR);
+      rmSync(linkedBundle, { recursive: true, force: true });
+      symlinkSync(join(customHome, TOOL_TREE_DIR), linkedBundle);
+      stageExam(join(root, "custom-toolchain"), customDraft, customHome);
+      expect(lstatSync(linkedBundle).isSymbolicLink()).toBe(false);
+      expect(existsSync(join(customHome, TOOL_TREE_DIR, HOST_TOOLS_FILE))).toBe(false);
 
       mkdirSync(join(badHome, TOOL_TREE_DIR, "bin"), { recursive: true });
       const bin = join(badHome, TOOL_TREE_DIR, "bin", "scale-engine");

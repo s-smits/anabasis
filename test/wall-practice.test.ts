@@ -4,7 +4,8 @@ import { stopRule } from "../src/campaign/admission.ts";
 import { campaignOf } from "../src/campaign/summary.ts";
 import { notComparable } from "../tools/campaign/campaign-terms.ts";
 import { describe, expect, it } from "bun:test";
-import { auditPractice, practiceAdvice } from "../src/audit/draft-audit.ts";
+import { auditPractice, practiceAdvice } from "../src/audit/practice-audit.ts";
+import { keepAnswerFiles } from "../src/kernel/answer-files.ts";
 import { traceTool } from "../src/builder/tools.ts";
 import { scriptedModel } from "./helpers/fixture-pack.ts";
 import { getCurrentSystemPrompt, getCurrentTools, type TranscriptContext } from "@earendil-works/pi-ai";
@@ -24,7 +25,14 @@ import {
   publicDraw,
 } from "../src/kernel/reports.ts";
 import { taskVersion } from "../src/kernel/task.ts";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "../src/meta/filesystem.ts";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  storedZip,
+  symlinkSync,
+  writeFileSync,
+} from "../src/meta/filesystem.ts";
 import {
   asRecord,
   isString,
@@ -367,10 +375,20 @@ describe("the Practice Auditor", () => {
     expect(practiceAdvice([...next, later], "examiner")).toBe("Later.");
   });
 
-  it("compares cost on the work both harnesses did", async () => {
-    const priced = (task: string, harness: string, outcome: string, billed: number, seconds: number) =>
+  it("compares cost, turns, tokens read and sample size on the work both harnesses did", async () => {
+    const priced = (
+      task: string,
+      harness: string,
+      outcome: string,
+      cost: {
+        readonly billed: number;
+        readonly seconds: number;
+        readonly turns: number;
+        readonly tokens: { readonly input: number; readonly cacheRead: number };
+      },
+    ) =>
       solved(undefined, task, harness, outcome, [1]).map((each) =>
-        each.kind === "solve.finished" ? event(each.kind, { ...each.data, billed, seconds }) : each,
+        each.kind === "solve.finished" ? event(each.kind, { ...each.data, ...cost }) : each,
       );
     const released = ["p8", "p9"].map((version) => event("task.state", { version, state: "released" }));
     const { views } = await reviewed([
@@ -378,13 +396,240 @@ describe("the Practice Auditor", () => {
       ...heldOut("p8"),
       ...heldOut("p9"),
       ...released,
-      ...priced("p8", OTHER, "PPP", 0.6, 12),
-      ...priced("p8", REFERENCE, "P", 0.3, 6),
-      ...priced("p9", OTHER, "P", 0.5, 9),
+      ...priced("p8", OTHER, "PPP", {
+        billed: 0.6,
+        seconds: 12,
+        turns: 12,
+        tokens: { input: 3000, cacheRead: 270_000 },
+      }),
+      ...priced("p8", REFERENCE, "P", {
+        billed: 0.3,
+        seconds: 6,
+        turns: 9,
+        tokens: { input: 1000, cacheRead: 180_000 },
+      }),
+      ...priced("p9", OTHER, "P", {
+        billed: 0.5,
+        seconds: 9,
+        turns: 15,
+        tokens: { input: 2000, cacheRead: 210_000 },
+      }),
     ]);
     const shared = "on the 3 tasks both worked";
-    expect(views[1]?.[0]).toContain(`Candidate: 8 solves, on average 4 s and $0.20 ${shared}`);
-    expect(views[1]?.[0]).toContain(`Reference: 5 solves, on average 2 s and $0.10 ${shared}`);
+    expect(views[1]?.[0]).toContain(
+      `Candidate: 8 solves, on average 4 s, $0.20, 4.0 turns and 91k tokens read ${shared} (n=7).`,
+    );
+    expect(views[1]?.[0]).toContain(
+      `Reference: 5 solves, on average 2 s, $0.10, 3.0 turns and 60k tokens read ${shared} (n=5, small sample).`,
+    );
+  });
+
+  it("extracts office reports for the work audit while keeping hidden values, points and marks out", async () => {
+    const docx = storedZip([
+      {
+        path: "word/document.xml",
+        text: "<w:document><w:body><w:p><w:r><w:t>Withdraw figure 4 and halt site B.</w:t></w:r></w:p></w:body></w:document>",
+      },
+    ]);
+    const runWith = async (key: number, pointText: string, share: number) => {
+      const dir = mkdtempSync(join(tmpdir(), "ana-practice-review-"));
+      const [log, sharedDir] = [join(dir, "log.jsonl"), join(dir, "shared")];
+      for (const each of ["shared", "states/h1", "states/h2"])
+        mkdirSync(join(dir, each), { recursive: true });
+      append(log, "campaign.opened", { prompt: "Build a harness.", budget: { dollars: 5, reserve: 1 } });
+      const manifest = keepAnswerFiles(log, [{ path: "report.docx", base64: docx.toString("base64") }]);
+      const condRef = conditionOf("p0", REFERENCE);
+      const condCand = conditionOf("p0", OTHER);
+      const [idRef, idCand] = [hashJsonValue(condRef), hashJsonValue(condCand)];
+      append(log, "task.proposed", {
+        version: "p0",
+        taskId: "p0",
+        task: {
+          taskId: "p0",
+          family: "f",
+          publicInput: {},
+          hidden: { key, points: [{ point: pointText, shown: "memo", source: "input", weight: 1 }] },
+        },
+      });
+      append(log, "task.gate", { version: "p0", gate: 1, outcome: "passed" });
+      append(log, "task.state", { version: "p0", state: "released" });
+      append(log, "condition.recorded", { id: idRef, condition: requireJsonValue(condRef) });
+      append(log, "condition.recorded", { id: idCand, condition: requireJsonValue(condCand) });
+      for (const [solve, cond] of [
+        ["s-1", idRef],
+        ["s-2", idCand],
+      ] as const) {
+        append(log, "solve.started", { solve, condition: cond });
+        append(log, "solve.finished", { solve, ending: { outcome: "pass" } });
+        append(log, "verdict", {
+          solve,
+          kind: "pass",
+          answer: { files: ["report.docx"] },
+          files: requireJsonValue(manifest),
+        });
+        append(log, "referee.marks", {
+          solve,
+          share,
+          marks: [{ point: 1, met: share === 1, place: `hidden-${String(key)}` }],
+        });
+      }
+      const contexts: string[] = [];
+      let extracted = "";
+      const reviewer = scriptedModel(
+        Array.from({ length: 6 }, () => ({
+          wait: async (ctx: TranscriptContext) => {
+            contexts.push(JSON.stringify(ctx));
+            const asked = ctx.messages.slice(ctx.messages.findLastIndex(({ role }) => role === "user"));
+            const results = asked.flatMap(({ role, content }) =>
+              role === "toolResult" ? [JSON.stringify(content)] : [],
+            );
+            if (results.length === 0)
+              return ["bash", { command: "cat delivered/p0/*-extracted/report.docx.extracted.txt" }];
+            extracted = results[0] ?? "";
+            return null;
+          },
+        })),
+        4,
+        "faux",
+      );
+      const bench = { tasks: [], request: { log } };
+      try {
+        await auditPractice({
+          log,
+          repoRoot: join(import.meta.dir, ".."),
+          sharedDir,
+          contract: { objective: { quantity: "quality", direction: "higher" } },
+          place: "before",
+          last: "b-1",
+          old: REFERENCE,
+          fresh: OTHER,
+          // SAFETY: `read_trace` reads the bench's tasks and log only.
+          trace: (listed) => traceTool(bench as unknown as Parameters<typeof traceTool>[0], listed),
+          signal: new AbortController().signal,
+          reviewer: { ...reviewer, effort: "medium", wallSeconds: 75 },
+        });
+        return { extracted, contexts };
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    };
+    const [first, second] = await Promise.all([
+      runWith(91_827_341, "SECRET_POINT_A", 0.25),
+      runWith(91_827_342, "SECRET_POINT_B", 1),
+    ]);
+    expect(first.extracted).toContain("Withdraw figure 4 and halt site B.");
+    expect(plainContext(second.contexts)).toEqual(plainContext(first.contexts));
+    expect(plainContext(first.contexts).join("")).not.toMatch(/SECRET_POINT|hidden-91827341|91827341/u);
+  });
+
+  it("rechecks a revised harness once with harnesses/previous staged, keeps opening exam single-shot, contains stagedExamOf faults, and avoids double-billing an aborted recheck", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ana-practice-recheck-"));
+    const [log, sharedDir] = [join(dir, "log.jsonl"), join(dir, "shared")];
+    for (const [name, tag] of [
+      ["h1", "REF"],
+      ["h2", "REV_A"],
+      ["h3", "REV_B"],
+      ["h4", "REV_C"],
+    ] as const) {
+      mkdirSync(join(dir, "states", name, "agent"), { recursive: true });
+      writeFileSync(join(dir, "states", name, "agent/BUILT_AGENTS.md"), `Guide ${tag}\n`);
+    }
+    mkdirSync(join(dir, "states/tree-prev/bin"), { recursive: true });
+    writeFileSync(join(dir, "states/tree-prev/bin/prev-tool"), "#!/bin/sh\necho PREV_TOOL\n");
+    symlinkSync("../tree-prev", join(dir, "states/h2/.toolchain"));
+    mkdirSync(sharedDir, { recursive: true });
+    append(log, "campaign.opened", { prompt: "Build a harness.", budget: { dollars: 10, reserve: 1 } });
+    const draft = { tasks: [], evaluator: "" };
+    mkdirSync(join(dir, "exams", hashJsonValue(draft).slice(0, 16), "checks"), { recursive: true });
+    append(log, "exam.drafted", { draft });
+    const seen: string[] = [];
+    let abortOnSecond = false;
+    const halted = new AbortController();
+    const reviewer = scriptedModel(
+      Array.from({ length: 24 }, () => ({
+        wait: async (ctx: TranscriptContext) => {
+          const role = JSON.stringify(getCurrentSystemPrompt(ctx.messages));
+          const asked = ctx.messages.slice(ctx.messages.findLastIndex(({ role: r }) => r === "user"));
+          const results = asked.flatMap(({ role: r, content }) =>
+            r === "toolResult" ? [JSON.stringify(content)] : [],
+          );
+          if (role.includes("Practice Auditor for the exam")) return null;
+          if (results.length === 0) {
+            if (abortOnSecond) {
+              abortOnSecond = false;
+              halted.abort();
+            }
+            return [
+              "bash",
+              {
+                command:
+                  "ls harnesses; cat harnesses/candidate/agent/BUILT_AGENTS.md; [ -f harnesses/previous/agent/BUILT_AGENTS.md ] && cat harnesses/previous/agent/BUILT_AGENTS.md harnesses/previous/.toolchain/bin/prev-tool || true",
+              },
+            ];
+          }
+          seen.push(results[0] ?? "");
+          return null;
+        },
+      })),
+      4,
+      "faux",
+    );
+    const bench = { tasks: [], request: { log } };
+    const callAudit = (
+      fresh: string,
+      opts: {
+        readonly place?: "before" | "after";
+        readonly last?: string | null;
+        readonly signal?: AbortSignal;
+      } = {},
+    ) =>
+      auditPractice({
+        log,
+        repoRoot: join(import.meta.dir, ".."),
+        sharedDir,
+        contract: { objective: { quantity: "loss", direction: "lower" } },
+        place: opts.place ?? "before",
+        last: opts.last === undefined ? "b-1" : opts.last,
+        old: "h1",
+        fresh,
+        // SAFETY: `read_trace` reads the bench's tasks and log only.
+        trace: (listed) => traceTool(bench as unknown as Parameters<typeof traceTool>[0], listed),
+        signal: opts.signal ?? new AbortController().signal,
+        reviewer: { ...reviewer, effort: "medium", wallSeconds: 75 },
+      });
+    try {
+      await callAudit("h2", { last: null });
+      await callAudit("h3", { last: null });
+      await callAudit("h4", { last: null });
+      expect(notesIn(read(log)).map(({ reader, fresh }) => [reader, fresh])).toEqual([
+        ["practice-opening-before-work", "h2"],
+        ["practice-opening-before-exam", undefined],
+        ["practice-opening-before-2-work", "h3"],
+      ]);
+      expect(seen).toHaveLength(2);
+      expect(seen[0]).toContain("Guide REV_A");
+      expect(seen[0]).not.toContain("previous");
+      expect(seen[1]).toContain("Guide REV_B");
+      expect(seen[1]).toContain("Guide REV_A");
+      expect(seen[1]).toContain("PREV_TOOL");
+
+      await callAudit("h2", { last: "b-1" });
+      await callAudit("h2", { last: "b-1" });
+      abortOnSecond = true;
+      await callAudit("h3", { last: "b-1", signal: halted.signal });
+      rmSync(join(dir, "exams"), { recursive: true, force: true });
+      await callAudit("h2", { place: "after", last: "b-2" });
+      const events = read(log);
+      const afterWork = notesIn(events).find(({ reader }) => reader === "practice-b-2-after-work");
+      const afterExam = notesIn(events).find(({ reader }) => reader === "practice-b-2-after-exam");
+      const afterWorkTurns = events
+        .filter(({ kind, data }) => kind === "referee.turn" && data.reader === "practice-b-2-after-work")
+        .reduce((sum, { data }) => sum + numberOf(asRecord(asRecord(data.usage)?.cost)?.total), 0);
+      expect(numberOf(afterWork?.billed)).toBeCloseTo(afterWorkTurns, 9);
+      expect(isString(afterExam?.crash)).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("opens the work of the harness that each candidate met, without exposing built-reference tool traces", async () => {

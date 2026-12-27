@@ -1,4 +1,4 @@
-import { readAnswerFiles } from "../kernel/answer-files.ts";
+import { type AnswerFile, readAnswerFiles } from "../kernel/answer-files.ts";
 import type { LogEvent } from "../kernel/log.ts";
 import { type Ran, verdictsOf } from "../kernel/solves.ts";
 import { compareCodeUnits, sha256 } from "../meta/digest.ts";
@@ -21,6 +21,7 @@ export function layDelivered(
   { log, events }: { readonly log: string; readonly events: readonly LogEvent[] },
   solves: readonly Ran[],
   tasks: ReadonlyMap<string, string>,
+  onFiles?: (work: string, files: readonly AnswerFile[]) => void,
 ): void {
   mkdirSync(into, { recursive: true });
   const verdicts = verdictsOf(events);
@@ -33,10 +34,12 @@ export function layDelivered(
     const work = join(into, folder, name);
     if (existsSync(work)) continue;
     mkdirSync(work, { recursive: true });
-    for (const { path, base64 } of readAnswerFiles(log, judged.files ?? [])) {
+    const files = readAnswerFiles(log, judged.files ?? []);
+    for (const { path, base64 } of files) {
       mkdirSync(dirname(join(work, path)), { recursive: true });
       writeFileSync(join(work, path), Buffer.from(base64, "base64"));
     }
+    onFiles?.(work, files);
   }
   for (const [folder, rows] of sides) {
     const listed = Object.fromEntries(rows.toSorted(([a], [b]) => compareCodeUnits(a, b)));

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { practiceAdvice } from "../src/audit/draft-audit.ts";
+import { practiceAdvice } from "../src/audit/practice-audit.ts";
 import { formatComparisonHistory, formatPracticeFailures } from "../src/builder/prompt.ts";
 import { campaignOf } from "../src/campaign/summary.ts";
 import type { LogEvent } from "../src/kernel/log.ts";

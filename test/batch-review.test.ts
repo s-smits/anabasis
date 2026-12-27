@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { getCurrentTools, type TranscriptContext } from "@earendil-works/pi-ai";
 import { reviewBatch, reviewWritten, toReview } from "../src/audit/batch.ts";
-import { practiceAdvice } from "../src/audit/draft-audit.ts";
+import { practiceAdvice } from "../src/audit/practice-audit.ts";
 import { keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
 import type { Contract } from "../src/kernel/contract.ts";
 import { append, read } from "../src/kernel/log.ts";

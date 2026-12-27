@@ -474,8 +474,16 @@ export function drafting(
         if (trial !== undefined) {
           const noteBlock =
             notes.length > 0 ? `\n${[DRAFT_NOTES_HEADING, ...notes.map((n) => `- ${n}`)].join("\n")}` : "";
+          const judged = hasJudge(draft.objective);
+          const hasCode = codeObjective(draft.objective) !== undefined;
+          const codeClause = hasCode ? ", or let the quantity reward a better method further" : "";
+          const judgeClause = !judged
+            ? ""
+            : hasCode
+              ? " Drop any code item the trial nearly saturates and any point beside the decision that plain work already meets."
+              : " Drop any point beside the decision that plain work already meets.";
           return text(
-            `${trialText(trial)}${noteBlock}\n${hasJudge(draft.objective) ? "What this try earns in full ranks nobody and shrinks the gaps in the rest: drop any code item the trial nearly saturates (a weight-2 point already makes a wrong decision lose), and drop any point beside the decision that plain work already meets." : "Where this try already scores nearly full, no harness can show that it works better: let the quantity reward a better method further, or choose work with more to decide."} Revise the exam where this shows a problem, or put the same draft again to go on to the review. This one is not counted.`,
+            `${trialText(trial)}${noteBlock}\nWhere this try already scores nearly full, no harness can show that it works better: replace saturated work with a choice the files leave open (not more rows or steps)${codeClause}.${judgeClause} Revise the exam where this shows a problem, or put the same draft again to go on to the review. This one is not counted.`,
           );
         }
         if (unformed.length === 0) tries += 1;

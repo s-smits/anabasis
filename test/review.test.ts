@@ -1749,6 +1749,8 @@ console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: 
       }),
     );
     expect(direct.sent[0]).toContain("Valid work is ranked by its weighted share of the points");
+    expect(direct.sent[0]).not.toContain("joins parts one can miss separately");
+    expect(direct.sent[0]).toContain("ties or beats sound work");
     expect([covRes.verdict, covRes.findings.length]).toEqual(["defects", 3]);
     expect(refusedIn(covSeat.log, "referee.draft.refused")).toHaveLength(3);
     expect(covRes.findings.map((f) => formatDraftFinding(f))).toEqual([
@@ -1762,7 +1764,11 @@ console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: 
     expect(formatDraftFinding(withoutFamily, "arch")).toBe(
       "independent check audit (coverage-defect on t-1 [arch]): annex obligation unchecked",
     );
-    for (const previous of [undefined, { contract: CONTRACT, tasks: [TASK], summary: "missed t-1" }]) {
+    for (const [previous, priorFindings, expectOwn, expectDiff] of [
+      [undefined, undefined, true, false],
+      [undefined, ["independent check audit (coverage-defect on t-1): prior finding"], false, false],
+      [{ contract: CONTRACT, tasks: [TASK], summary: "missed t-1" }, undefined, false, true],
+    ] as const) {
       const revSeat = setup([
         writeAnswer({ span: 99, members: [{ area: 1 }] }, "t-2"),
         verifyTask("t-2"),
@@ -1783,11 +1789,19 @@ console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: 
             { ...CONTROL, taskId: "t-2", files: filed({ span: 10 }) },
           ],
           ...keyIfDefined("previous", previous && { ...previous, checks: revSeat.checks }),
+          ...keyIfDefined("priorFindings", priorFindings),
         }),
       );
-      expect([revChecked.verdict, refusedIn(revSeat.log, "referee.draft.refused")[0]?.data.why]).toEqual([
+      expect([
+        revChecked.verdict,
+        refusedIn(revSeat.log, "referee.draft.refused")[0]?.data.why,
+        revSeat.sent[0]?.includes("own small task"),
+        revSeat.sent[0]?.includes("case/changes.diff"),
+      ]).toEqual([
         "sound",
         "a sound verdict must conclusively probe every example (missing: t-1)",
+        expectOwn,
+        expectDiff,
       ]);
     }
   });

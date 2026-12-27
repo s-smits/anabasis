@@ -7,12 +7,19 @@ import { type EventKind, eventsOf, type LogEvent } from "./log.ts";
 import { examinerSessions } from "./solves.ts";
 import { ownersOf, ROLE_ENDS, unfinished } from "./trace.ts";
 
+interface PriceTier {
+  readonly inputTokensAbove: number;
+  readonly input: number;
+  readonly output: number;
+  readonly cacheRead: number;
+  readonly cacheWrite: number;
+}
 interface Price {
   readonly input: number;
   readonly output: number;
   readonly cacheRead: number;
   readonly cacheWrite: number;
-  readonly tiered?: true;
+  readonly tiers?: readonly PriceTier[];
 }
 export type PriceTable = Readonly<Record<string, Price>>;
 type Tokens = Readonly<Record<"input" | "output" | "cacheRead" | "cacheWrite" | "cacheWrite1h", number>>;
@@ -76,6 +83,14 @@ export function freezePrices(models: readonly Model<Api>[]): PriceTable {
       models.map((model) => {
         if (!priced(model)) throw new Error(`${priceKey(model)} has no list price to freeze`);
         const { input, output, cacheRead, cacheWrite, tiers } = model.cost;
+        const frozenTiers =
+          tiers !== undefined && tiers.length > 0
+            ? Object.freeze(
+                tiers.map(({ inputTokensAbove, input: ti, output: to, cacheRead: tcr, cacheWrite: tcw }) =>
+                  Object.freeze({ inputTokensAbove, input: ti, output: to, cacheRead: tcr, cacheWrite: tcw }),
+                ),
+              )
+            : undefined;
         return [
           priceKey(model),
           Object.freeze({
@@ -83,7 +98,7 @@ export function freezePrices(models: readonly Model<Api>[]): PriceTable {
             output,
             cacheRead,
             cacheWrite,
-            ...(tiers !== undefined && tiers.length > 0 ? { tiered: true as const } : {}),
+            ...(frozenTiers === undefined ? {} : { tiers: frozenTiers }),
           }),
         ];
       }),
@@ -106,7 +121,12 @@ const signed = (ledger: Ledger, sign: number) =>
 const totalOf = (ledger: Ledger): Spend =>
   sum(Object.values(ledger).map((spend) => ["", spend, 1] as const))[""] ?? NONE;
 const tokensOf = ({ dollars: _dollars, ...tokens }: Spend): Tokens => tokens;
-const sizeOf = ({ input, output, cacheRead, cacheWrite }: Tokens) => input + output + cacheRead + cacheWrite;
+const sizeOf = ({
+  input,
+  output,
+  cacheRead,
+  cacheWrite,
+}: Pick<Tokens, "input" | "output" | "cacheRead" | "cacheWrite">) => input + output + cacheRead + cacheWrite;
 
 export const ledgerOf = (entries: Iterable<readonly [string, Usage]>): Ledger =>
   sum(
@@ -169,6 +189,8 @@ export const durableSpend = (usage: Pick<UsageState, "models" | "tools">): Backe
   reported: null,
 });
 
+const isTiered = (price: Price): boolean => price.tiers !== undefined && price.tiers.length > 0;
+
 const costOf = (price: Price, used: Tokens) =>
   (price.input * (used.input + 2 * used.cacheWrite1h) +
     price.output * used.output +
@@ -180,10 +202,13 @@ export function billOf(prices: PriceTable, ledger: Ledger): number {
   let total = 0;
   for (const [key, spend] of Object.entries(ledger)) {
     const price = prices[key];
-    total +=
-      price === undefined || (price.tiered === true && spend.dollars > 0)
-        ? spend.dollars
-        : costOf(price, spend);
+    if (price === undefined) {
+      total += spend.dollars;
+      continue;
+    }
+    if (sizeOf(spend) === 0) continue;
+    const perTurn = isTiered(price) || key.startsWith("openai-codex/");
+    total += perTurn && spend.dollars > 0 ? spend.dollars : costOf(price, spend);
   }
   return total;
 }
@@ -193,7 +218,29 @@ export const sessionLedger = (backend: Ledger | null, filed: Ledger, served: Led
     ? served
     : sum([...signed(served, 1), ...signed(filed, -1), ...signed(backend, 1)]);
 
-const priceUsage = (model: Model<Api>, usage: Usage) =>
+export const scaleCost = (cost: Usage["cost"], factor: number): Usage["cost"] => {
+  if (factor === 1) return cost;
+  const input = cost.input * factor;
+  const output = cost.output * factor;
+  const cacheRead = cost.cacheRead * factor;
+  const cacheWrite = cost.cacheWrite * factor;
+  return { ...cost, input, output, cacheRead, cacheWrite, total: input + output + cacheRead + cacheWrite };
+};
+
+const servedCostFingerprints = new WeakMap<Usage["cost"], string>();
+
+const usageFingerprint = (key: string, usage: Usage): string =>
+  `${key}|${String(usage.input)}|${String(usage.output)}|${String(usage.cacheRead)}|${String(usage.cacheWrite)}|${String(usage.cacheWrite1h ?? 0)}`;
+
+export function markServedCost(key: string, usage: Usage): Usage["cost"] {
+  servedCostFingerprints.set(usage.cost, usageFingerprint(key, usage));
+  return usage.cost;
+}
+
+const hasServedCost = (key: string, usage: Usage): boolean =>
+  servedCostFingerprints.get(usage.cost) === usageFingerprint(key, usage);
+
+const priceFor = (model: Model<Api>, usage: Usage): Usage["cost"] =>
   calculateCost(model, { ...usage, cost: { ...usage.cost } });
 
 const snapshotModel = (model: Model<Api>): Model<Api> => ({
@@ -205,13 +252,15 @@ const snapshotModel = (model: Model<Api>): Model<Api> => ({
 });
 
 const DATED_SUFFIX = /-(?:\d{8}|\d{4}-\d{2}-\d{2})$/u;
+export const canonicalModelId = (id: string): string => id.replace(DATED_SUFFIX, "");
 
 export function sessionMeter(model: Model<Api>) {
   let prices = freezePrices([model]);
   const own = priceKey(model);
-  let byKey = new Map<string, Model<Api>>([[own, snapshotModel(model)]]);
+  const fallbackModel = snapshotModel(model);
+  let byKey = new Map<string, Model<Api>>([[own, fallbackModel]]);
   const canonicalKey = (key: string): string => {
-    const base = key.replace(DATED_SUFFIX, "");
+    const base = canonicalModelId(key);
     return base !== key && Object.hasOwn(prices, base) ? base : key;
   };
   const servedKey = ({ responseModel }: Turn) => {
@@ -220,17 +269,42 @@ export function sessionMeter(model: Model<Api>) {
     const key = canonicalKey(priceKey({ provider: model.provider, id: responseModel }));
     return Object.hasOwn(prices, key) ? key : base;
   };
-  const turnsOf = (turns: readonly Turn[], keyOf: (turn: Turn) => string) =>
+  const turnCost = (turn: Turn): Usage["cost"] => {
+    const key = servedKey(turn);
+    if (hasServedCost(key, turn.usage)) return turn.usage.cost;
+    const requestedKey = canonicalKey(priceKey({ provider: turn.provider, id: turn.model }));
+    const price = prices[key];
+    if (
+      key === requestedKey &&
+      !servedCostFingerprints.has(turn.usage.cost) &&
+      price !== undefined &&
+      isTiered(price) &&
+      sizeOf(turn.usage) > 0 &&
+      turn.usage.cost.total > 0
+    ) {
+      return markServedCost(key, turn.usage);
+    }
+    const cost = priceFor(byKey.get(key) ?? fallbackModel, turn.usage);
+    servedCostFingerprints.set(cost, usageFingerprint(key, turn.usage));
+    return cost;
+  };
+  const turnsOf = (turns: readonly Turn[], keyOf: (turn: Turn) => string, reprice: boolean) =>
     ledgerOf(
       turns.map((turn) => {
         const key = keyOf(turn);
-        const servedModel =
-          key !== priceKey({ provider: turn.provider, id: turn.model }) ? byKey.get(key) : undefined;
+        if (!reprice) return [key, turn.usage] as const;
+        if (hasServedCost(key, turn.usage)) return [key, turn.usage] as const;
+        const requestedKey = canonicalKey(priceKey({ provider: turn.provider, id: turn.model }));
+        const price = prices[key];
+        const needsPrice =
+          key !== requestedKey ||
+          servedCostFingerprints.has(turn.usage.cost) ||
+          (price !== undefined && isTiered(price) && turn.usage.cost.total <= 0);
         return [
           key,
-          servedModel === undefined
-            ? turn.usage
-            : { ...turn.usage, cost: priceUsage(servedModel, turn.usage) },
+          needsPrice
+            ? { ...turn.usage, cost: priceFor(byKey.get(key) ?? fallbackModel, turn.usage) }
+            : turn.usage,
         ] as const;
       }),
     );
@@ -240,8 +314,8 @@ export function sessionMeter(model: Model<Api>) {
       prices = freezePrices(listed);
       byKey = new Map(listed.map((each) => [priceKey(each), snapshotModel(each)]));
     },
-    turn: (turn: Turn) => billOf(prices, turnsOf([turn], servedKey)),
-    turns: (turns: readonly Turn[]) => turnsOf(turns, servedKey),
+    priceTurn: turnCost,
+    turns: (turns: readonly Turn[]) => turnsOf(turns, servedKey, true),
     canonical: (ledger: Ledger) =>
       sum(Object.entries(ledger).map(([key, spend]) => [canonicalKey(key), spend, 1] as const)),
     rows: (ledger: Ledger) =>
@@ -251,7 +325,7 @@ export function sessionMeter(model: Model<Api>) {
         cost: { total: billOf(prices, { [key]: spend }) },
       })),
     spent: (turns: readonly Turn[], backend: BackendSpend | null): Spent => {
-      const served = turnsOf(turns, servedKey);
+      const served = turnsOf(turns, servedKey, true);
       if (backend === null) {
         return {
           turns: turns.length,
@@ -260,7 +334,9 @@ export function sessionMeter(model: Model<Api>) {
           reportedCost: null,
         };
       }
-      const filed = backend.byServed ? served : turnsOf(turns, (turn) => `${turn.provider}/${turn.model}`);
+      const filed = backend.byServed
+        ? served
+        : turnsOf(turns, (turn) => `${turn.provider}/${turn.model}`, false);
       const ledger = sessionLedger(backend.ledger, filed, served);
       return {
         turns: turns.length,

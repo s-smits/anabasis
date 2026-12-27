@@ -109,7 +109,7 @@ interface AntigravitySeatContext {
   readonly workDir: string;
   readonly shutdown: AbortSignal;
   readonly stops: readonly AbortSignal[];
-  readonly meter: Pick<ReturnType<typeof sessionMeter>, "turn" | "spent">;
+  readonly meter: Pick<ReturnType<typeof sessionMeter>, "priceTurn" | "spent">;
   readonly sink: ReturnType<typeof traceSink> | undefined;
   readonly record: (message: AssistantMessage) => void;
   readonly over: () => boolean;
@@ -568,7 +568,7 @@ async function handleResult(state: StreamState, result: JsonObject): Promise<boo
     if (last !== undefined) {
       addUsage(state.recorded, residual);
       addUsage(last.usage, residual);
-      last.usage.cost = { ...last.usage.cost, total: run.meter.turn(last) };
+      last.usage.cost = run.meter.priceTurn(last);
     }
   }
   state.turnRecorded = false;

@@ -27,7 +27,7 @@ argument under its normal command limits. The same executable is on `PATH` for u
 `HARNESS.md` shows a complete declaration. The guide and spec must be regular files in `agent/`.
 The harness digest excludes `__pycache__` and compiled bytecode
 (`src/meta/bundle-layout.ts`); any other modification produces a distinct harness identity, so
-solves recorded under a previous digest do not carry over. Two solver states exist: `bareSolver` === `baseStarter` (`src/harness/starter.ts`, `writeStarter = writeBare`: the raw `pi-durable` agent with its four coding tools and no operating guide or programs; paired with Builder-only `HARNESS.md` it forms the Starter Pack), and `builtSolver` (promoted candidates). Internally, campaigns confirm every promoted `builtSolver` against `baseStarter`; externally, transfer is measured against `bareSolver`.
+solves recorded under a previous digest do not carry over. Two solver states exist: `bareSolver` === `baseStarter` (`src/harness/starter.ts`, `writeStarter`: the raw `pi-durable` agent with its four coding tools and no operating guide or programs; paired with Builder-only `HARNESS.md` it forms the Starter Pack), and `builtSolver` (promoted candidates). Internally, campaigns confirm every promoted `builtSolver` against `baseStarter`; externally, transfer is measured against `bareSolver`.
 
 Increasing the per-solve compute budget narrows the measurable gap between a built harness and the
 starter, because the solver under the starter has more turns to reconstruct domain tooling on its

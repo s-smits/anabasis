@@ -497,7 +497,7 @@ function aimMeasuredAndSaturation(
     taskIds(log.events),
     new Map<string, number>(),
   ];
-  for (const d of log.of("referee.pair")) {
+  for (const d of [...log.of("referee.pair"), ...log.of("referee.marks")]) {
     if (isString(d.comparison) && isString(d.task) && isNumber(d.billed)) {
       const k = `${d.comparison}:${d.task}`;
       judgeByCompTask.set(k, (judgeByCompTask.get(k) ?? 0) + d.billed);

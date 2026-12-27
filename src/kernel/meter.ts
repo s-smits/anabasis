@@ -47,6 +47,8 @@ const BILLED_KINDS: readonly EventKind[] = [
   "referee.practice",
   "referee.brief",
   "referee.pair",
+  "referee.marks",
+  "referee.batch",
   "diagnosis.recorded",
 ];
 const BUILD_STARTED = "build.started";

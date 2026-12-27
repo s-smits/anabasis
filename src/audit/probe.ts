@@ -259,7 +259,7 @@ function renderDraftDiff(prev: PriorDraftSnapshot, curr: Omit<PriorDraftSnapshot
   return shown === full ? full : `${shown}\n... (truncated)\n`;
 }
 
-function stageTargets(cwd: string, given: Parameters<typeof inAuditWorkspace>[0]): void {
+function stageTargets(cwd: string, given: Parameters<typeof inAuditWorkspace>[0]): () => void {
   const { checks, contract, targets, singleSlot, previous, toolsDigest } = given;
   const workspace = isWorkspaceContract(contract);
   const caseDir = join(cwd, "case");
@@ -278,22 +278,24 @@ function stageTargets(cwd: string, given: Parameters<typeof inAuditWorkspace>[0]
       renderDraftDiff(previous, { checks, contract, tasks: targets.map(({ task }) => task), toolsDigest }),
     );
   }
-  for (const target of targets) {
+  const written = targets.map((target) => {
     const caseSlot = singleSlot ? caseDir : join(caseDir, target.slot);
     mkdirSync(caseSlot, { recursive: true });
-    writeFileSync(
-      join(caseSlot, "task.json"),
-      `${capturedJsonStringify({
-        taskId: target.task.taskId,
-        family: target.task.family,
-        publicInput: unpackPublicInput(target.task.publicInput, join(caseSlot, "input")),
-        hidden: target.task.hidden,
-      })}\n`,
-    );
+    const publicInput = unpackPublicInput(target.task.publicInput, join(caseSlot, "input"));
     for (const [name, slot] of Object.entries({ original: target, ...target.extras })) {
       writeReferenceSlot(join(caseSlot, name), slot, workspace);
     }
-  }
+    return () => {
+      const { taskId, family, hidden } = target.task;
+      const shown = capturedJsonStringify({ taskId, family, publicInput, hidden }, null, 2);
+      writeFileSync(join(caseSlot, "task.json"), `${shown}\n`);
+    };
+  });
+  const writeTasks = () => {
+    for (const write of written) write();
+  };
+  writeTasks();
+  return writeTasks;
 }
 
 function collectDeliverables(dir: string, prefix = ""): { readonly path: string; readonly bytes: Buffer }[] {
@@ -416,24 +418,23 @@ export function verifyDirTool(given: {
 }): AgentTool {
   const { cwd, verify, targets, singleSlot, workspace = false, budget = PROBE_BUDGET, onRow, used } = given;
   const bySlot = new Map(targets.map((target) => [target.slot, target]));
-  const originals = new Map<string, Promise<VerifyResult>>();
+  const originals = new Map<Task, Promise<VerifyResult>>();
   const slotPath = singleSlot ? "work/" : "work/<task>/";
   const soleSlot = targets[0]?.slot ?? "";
   let nextId = 0;
   let inFlight = 0;
   const originalOf = async (
-    slot: string,
-    target: AuditCaseTarget,
+    { task, answer, files }: AuditCaseTarget,
     signal: AbortSignal | undefined,
   ): Promise<VerifyResult> => {
     try {
-      const pending = originals.get(slot) ?? verify(target.task, target.answer, signal, target.files);
-      originals.set(slot, pending);
+      const pending = originals.get(task) ?? verify(task, answer, signal, files);
+      originals.set(task, pending);
       const verdict = await pending;
-      if (!decides(verdict)) originals.delete(slot);
+      if (!decides(verdict)) originals.delete(task);
       return verdict;
     } catch (error) {
-      originals.delete(slot);
+      originals.delete(task);
       throw error;
     }
   };
@@ -478,7 +479,7 @@ export function verifyDirTool(given: {
         return `  probe ${String(used())} of ${String(budget)}: ${left === 0 ? "none left" : `${plural(left, "probe")} left`}`;
       };
       if (changes.length === 0) {
-        const before = await originalOf(slot, target, context.abortSignal);
+        const before = await originalOf(target, context.abortSignal);
         return text(
           [
             ...head,
@@ -492,7 +493,7 @@ export function verifyDirTool(given: {
       nextId += 1;
       const id = nextId;
       try {
-        const before = await originalOf(slot, target, context.abortSignal);
+        const before = await originalOf(target, context.abortSignal);
         const after = await verify(target.task, answer, context.abortSignal, files);
         const row: ProbeRow = {
           id,
@@ -585,6 +586,7 @@ export async function inAuditWorkspace<T>(
       resetSlot(join(baseDir, "work", singleSlot ? "" : target.slot), target, workspace);
     }
   };
+  let writeTasks = () => {};
   return inRoleWorkspace(
     {
       id: `audit-${id}-${crypto.randomUUID()}`,
@@ -594,7 +596,7 @@ export async function inAuditWorkspace<T>(
       directTools: ["read", "edit", "write"],
       sandboxTools: CODING_TOOLS,
       stage: ({ home }) => {
-        stageTargets(home, given);
+        writeTasks = stageTargets(home, given);
         resetAll(home);
       },
       wrapTools: async (shell, baseTools) => {
@@ -605,6 +607,13 @@ export async function inAuditWorkspace<T>(
         );
       },
     },
-    (ws) => run({ ...ws, resetWork: () => resetAll(ws.cwd) }),
+    (ws) =>
+      run({
+        ...ws,
+        resetWork: () => {
+          writeTasks();
+          resetAll(ws.cwd);
+        },
+      }),
   );
 }

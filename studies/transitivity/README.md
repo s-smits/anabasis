@@ -95,7 +95,7 @@ tasks wanted, so the production draw takes them:
   and its tasks by epoch: f-1's and c-1's digests must agree, and r-1's must be g-1's,
   `590b0a84` of 24 tasks.
 
-**The reading.** `studies/transitivity/read.ts` reads each comparison from its log by production
+**The reading.** `studies/transitivity/read.ts`, kept at tag `v0.17.0`, reads each comparison from its log by production
 owners alone: the pairs (`pairsReported`), each task's points by measure (`pointsOf`), their
 rounding (`wholePoints`), the one-sided paired sign-flip test (`wilcoxonP`), and the epochs
 (`tasksByEpoch`). Without the bill a task's score is its validity and objective points, the
@@ -267,7 +267,7 @@ bun --env-file=<env file> $SEAT start --tree <tree> --name sim-tp-bfeb-c --out <
   --reference $BFEB --new $BF --cap 28 --reserve 1 $REVIEW \
   --predict "P-C: without the bill bf461326 beats bfeb41cd on the frontier at p <= 0.02"
 
-# 8. The readings, from a checkout that holds this folder.
+# 8. The readings, from a checkout of `v0.17.0`, which holds the reader.
 bun studies/transitivity/read.ts --log <tree>/.ana/d2/sim-tp-epoch1/log.jsonl --id r-1
 bun studies/transitivity/read.ts --log <tree>/.ana/d2/sim-tp-bfeb/log.jsonl --id f-1
 bun studies/transitivity/read.ts --log <tree>/.ana/d2/sim-tp-bfeb-c/log.jsonl --id c-1

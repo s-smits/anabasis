@@ -303,7 +303,7 @@ function builderHomeSnapshot(
     ...(inv === null
       ? ["harness inventory: unavailable"]
       : [
-          `harness inventory: programs [${inv.programs.join(", ") || "none"}], hook ${inv.hook ? "before_submit" : "none"}, docs [${inv.docs.join(", ") || "none"}], guide ${String(inv.guideLines ?? 0)} lines (${String(inv.guideBytes)} B), lib ${String(inv.libFiles)} files (${String(inv.libLines)} lines), tree ${String(inv.treeFiles)} files`,
+          `harness inventory: programs [${inv.programs.join(", ") || "none"}], hooks [${inv.hooks.join(", ") || "none"}], docs [${inv.docs.join(", ") || "none"}], guide ${String(inv.guideLines ?? 0)} lines (${String(inv.guideBytes)} B), lib ${String(inv.libFiles)} files (${String(inv.libLines)} lines), tree ${String(inv.treeFiles)} files`,
         ]),
     `shared/resources.json: ${plural(resources.length, "resource")}${resources.length > 0 ? ` (${resources.map(({ name }) => name).join(", ")})` : ""}`,
     `kept/: ${kept.length === 0 ? "(empty)" : kept.join(", ")}`,
@@ -562,8 +562,7 @@ export async function composePrompt(input: {
     ])) as [typeof import("#tools/eval/examine.ts"), typeof import("#src/examiner/write.ts")];
     await examineCommand([...flags, "--name", name], (request) => {
       const writer = writing(request, undefined, { home: scratchHome });
-      const tools = [...writer.tools, ...(request.messaging === undefined ? [] : [request.messaging])];
-      return show({ ...writer, tools }, withAdvice(request.resumeWith ?? writer.opening, request));
+      return show(writer, withAdvice(request.resumeWith ?? writer.opening, request));
     });
     return 0;
   } finally {

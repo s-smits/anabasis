@@ -36,7 +36,7 @@ import { basename, join } from "../src/meta/path.ts";
 import { BUILT_COMMAND_SCRATCH_ROOT } from "../src/sandbox/policy.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
 import { openHarness } from "../src/harness/programs.ts";
-import { EXAMPLE, writeBare, writeStarter } from "../src/harness/starter.ts";
+import { EXAMPLE, writeStarter } from "../src/harness/starter.ts";
 import { TOOL_HOST_DIR, TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
 import { shellQuote, toolTreeSearchDirs } from "../src/sandbox/isolation.ts";
 import { writeHarness } from "./helpers/write-harness.ts";
@@ -795,7 +795,7 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       "# Operating Guide\n\nRead public/task.json first.\n",
     );
     const bareTree = join(root, "pi-bare-tree");
-    writeBare(join(bareTree, "harness"));
+    writeStarter(join(bareTree, "harness"));
     const prevWrap = runtimeProcess.env.ANA_SOLVER_WRAP;
     runtimeProcess.env.ANA_SOLVER_WRAP = "/usr/bin/env";
     try {
@@ -812,7 +812,7 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
         "<addendum>",
         "<project_context>",
         "Keep general method.",
-        "Harness guidance is optional.",
+        "built on other tasks of related kinds",
         "<cwd>",
         "<environment>",
         "cd does not persist between commands",
@@ -870,7 +870,7 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       expect(instructionDry.prompt).not.toContain("wrap-campaign");
       expect(instructionDry.prompt).not.toContain("link-campaign");
       expect(instructionDry.prompt).not.toContain("campaign_helper");
-      expect(instructionDry.prompt).not.toContain("## Pre-submit verification hook");
+      expect(instructionDry.prompt).not.toContain("## What runs by itself");
       for (const stripped of [
         "bin/wrap-campaign",
         "bin/link-campaign",
@@ -900,7 +900,7 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       expect(bare.prompt).not.toContain("<tools>");
       expect(bare.prompt).not.toContain("<project_context>");
       expect(bare.prompt).not.toContain("<harness_capabilities>");
-      expect(bare.prompt).not.toContain("Harness guidance is optional.");
+      expect(bare.prompt).not.toContain("built on other tasks of related kinds");
       expect(bare.prompt).not.toContain("This task has no input.json, public/ folder, or answer.json");
       const codexDefault = dryRun(
         "codex-default-off",

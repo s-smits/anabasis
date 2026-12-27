@@ -1,8 +1,7 @@
 import { type Static, Type } from "typebox";
-import { Check } from "typebox/value";
 import { DRAFT_NOTES_HEADING } from "../campaign/opening.ts";
 import { formatForeignFiles } from "../harness/setup.ts";
-import { type Checker, checkerDigest, type Control } from "../kernel/acceptance.ts";
+import type { Control } from "../kernel/acceptance.ts";
 import { type AnswerFile, type ControlFile, textFiles } from "../kernel/answer-files.ts";
 import { TIE_TOLERANCE } from "../kernel/compare.ts";
 import {
@@ -15,8 +14,9 @@ import {
   rubricFaults,
   type RubricItem,
 } from "../kernel/contract.ts";
-import { append, eventsOf, type LogEvent } from "../kernel/log.ts";
-import { exampleId, instructionFault } from "../kernel/task.ts";
+import { append } from "../kernel/log.ts";
+import { pointsFault } from "../kernel/points.ts";
+import { instructionFault } from "../kernel/task.ts";
 import { PER_CHECK_MS, type Task } from "../kernel/verify.ts";
 import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
 import { capturedJsonStringify, decodedJsonText, parseJsonAs } from "../meta/json-runtime.ts";
@@ -29,13 +29,14 @@ import { plural } from "../meta/text.ts";
 import { ending, text, tool } from "../tools/answer.ts";
 import { DIFFICULTY_SCALE } from "./difficulty.ts";
 import {
+  ASKED,
   budgetLine,
   FAIR,
   FULL_CREDIT,
   ORACLE_GROUNDING,
+  POINTED,
   type SolveBudget,
   TASK,
-  UNASKED,
 } from "./prompt.ts";
 import { fromHome } from "./shell.ts";
 
@@ -137,7 +138,7 @@ const CHECKER_FIELDS = {
   baseline_controls: Type.Optional(
     Type.Array(Type.Object(CONTROL, CLOSED), {
       description:
-        "For quantitative objectives, supply the strongest ordinary answer: clean data, a standard method and one choice the files contradict, which changes the decision.",
+        "For quantitative objectives, supply the strongest ordinary answer: clean data, a standard method and one computed result the files contradict.",
     }),
   ),
   reject_controls: Type.Array(
@@ -151,12 +152,6 @@ const TASK_FIELDS = {
   public_input: Type.Unknown(),
   hidden: Type.Unknown({ description: "What the evaluator scores this task from." }),
 };
-export const CHECKER_EXTENSION = Type.Object({
-  ...CHECKER_FIELDS,
-  tasks: Type.Array(Type.Object(TASK_FIELDS), { minItems: 2 }),
-});
-export type CheckerExtension = Static<typeof CHECKER_EXTENSION>;
-
 const DRAFT_COMMON = {
   domain: nonEmpty("Domain name."),
   scope: nonEmpty(
@@ -211,10 +206,11 @@ const draftParameters = (lane: RubricLane) => {
   });
 };
 type DraftArgs = Static<ReturnType<typeof draftParameters>>;
+export type CheckerSource = Pick<DraftArgs, keyof typeof CHECKER_FIELDS | "tasks">;
 
 const FLOOR = `${String(TIE_TOLERANCE * 100)}%`;
-const LANE_CHOICE = `By default, score the computed work and let a Judge decide where the scores do not separate two harnesses. Pair weighted \`code\` items with one unweighted \`judge\` item.
-- Use the Judge without a scoring function only where a misleading conclusion or figure should outweigh a numerical lead.
+const LANE_CHOICE = `By default, let code score the computed work and let marked points carry judgement: valid work is ranked by the mean of both. Pair weighted \`code\` items with one unweighted \`judge\` item, whose criterion says what the points of every task establish together.
+- Use points without a scoring function where a misleading conclusion or figure should outweigh a numerical lead.
 - Score by code alone only when the computed result is all the recipient needs. Numerical ties then stand.`;
 const LANE_CODE =
   'This campaign has no judging reviewer. Score only verifiable consequences of a choice. Leave open judgements unscored and never enforce one preferred explanation. Use smooth `[0, 1]` `code` rubric items (`direction: "higher"` in `scores`), or a single scalar `objective` when one natural measure governs.';
@@ -224,14 +220,14 @@ export const trialText = (trial: readonly string[]): string =>
 
 const systemPromptOf = (lane: RubricLane): string =>
   [
-    "You are the Examiner. Draft the campaign's exam from the operator's prompt: public rules, scope, conventions, checks, objective, example tasks, and controls.",
+    "You are the Examiner, and this exam sets the bar for everything that follows. Make it the most interesting one in the field! Draft it from the operator's prompt: public rules, scope, conventions, checks, objective, example tasks, and controls.",
     `## What the recipient needs
 - Before choosing examples or checks, ask what the operator expects the Solver to decide. Respect choices fixed by standards or instructions. Where selecting sources, choosing a method or interpreting evidence is part of the job, leave that work to the Solver. Give enough public evidence to justify a choice in the requested work.
-- For each essential question, take a good answer and remove or reverse only that conclusion. Could it still win, even with a small numerical lead? If so, rank the verifiable consequence or, where available, let the Judge assess the reasoning.`,
+- For each essential question, take a good answer and remove or reverse only that conclusion. Could it still win, even with a small numerical lead? If so, score the verifiable consequence or, where available, make it a point.`,
     `## Workspace & Contract
 - ${TASK}
 - Put each task's brief in \`INSTRUCTION.md\` with inputs under \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`{"from_file": "<path>"}\`). Use contrasting examples of the full job. A required working file cannot be replaced by a summary.
-${lane === "judged" ? `- ${UNASKED}\n` : ""}- When one artefact settles quality, require only that artefact.
+${lane === "judged" ? `- ${ASKED}\n- ${POINTED}\n` : ""}- When one artefact settles quality, require only that artefact.
 - Open required files and verify the data behind figures. Avoid pixel heuristics and regex grading of prose. Cite standards without restating procedures. ${FAIR}`,
     `## Ranking valid work
 - Choose how to rank valid answers; treat any grading formula in the brief as a proposal.
@@ -240,11 +236,11 @@ ${lane === "judged" ? `- ${UNASKED}\n` : ""}- When one artefact settles quality,
     `## Difficulty Calibration\n${DIFFICULTY_SCALE}`,
     `## Check Program
 - Write \`evaluator.py\` in Python: \`check(check_id, request, runtime)\` and \`score(item_id, request, runtime)\` in \`[0, 1]\` or scalar \`objective(request, runtime)\`. \`CHECKS\`/\`SCORES\` dicts take precedence.
-- This one evaluator scores every task of the campaign, and none can be added later. Let it serve the kinds of work the commission calls for, beyond the examples. Read each task's requested results, references, options, payoffs, limits and tolerances from \`hidden\`, never from a family name. Fix the cause of an audit finding without prescribing one valid implementation.
+- This one evaluator scores every task of the campaign, and none can be added later, so keep it small and sure! A few plain readers that each do one thing well carry every kind of work the commission calls for, and a helper no example uses is a fault in waiting. Let code read figures, dates, identifiers and a choice whose exact words the request gives.${lane === "judged" ? " What it asks for in free words or a free layout needs no code: make a point of the mistake that would matter there, since a marker reads it far better." : ""} Read each task's requested results, references, options, payoffs, limits and tolerances from \`hidden\`, never from a family name. Answer an audit finding with a simpler reader or none, never with one more special case. What a removed reader covered ${lane === "judged" ? "becomes a point, or the request stops asking for it" : "leaves the request too"}. Every required file is read by code${lane === "judged" ? " or by a point" : ""}, and no tolerance rests on a reference that can be zero.
 - Read deliverables at \`submitted/<path>\` inside read-only \`request["dir"]\`; install OSS engines into \`.toolchain/bin/<engine>\` (\`<= ${String(PER_CHECK_MS / 60_000)} min\`, deterministic). Return \`{"pass": False, "detail": ...}\` for invalid submissions.`,
     `## Examples, Controls & Acceptance
 - Supply >= ${plural(EXAMPLES, "distinct example task")} (each with \`hidden\`), one specialist \`accept_controls\` entry per example, >= 1 \`reject_controls\` entry per check, and for quantitative objectives a valid \`baseline_controls\` entry with the strongest ordinary answer, which must score below accept beyond ${FLOOR}.
-- \`draft_exam\` checks determinism, coverage, empty-workspace rejection, file/basename/swap/hidden probes and baseline separation before Draft Auditor review. When the budget allows, the reference first tries each example once. You see how it did before the review and may revise. The trial refuses nothing.`,
+- \`draft_exam\` checks determinism, coverage, empty-workspace rejection, file/basename/swap/hidden probes and baseline separation before Draft Auditor review. When the budget allows, the reference first tries each example once. You see how it did, with each point marked, before the review and may revise. The trial refuses nothing.`,
   ].join("\n\n");
 
 const twice = (ids: readonly string[]): string | undefined => ids.find((id, i) => ids.indexOf(id) !== i);
@@ -360,6 +356,11 @@ export function draftFaults(draft: Draft, lane: RubricLane = "judged"): string[]
     );
   if (draft.tasks.some((t) => t.hidden === null))
     faults.push("every example needs `hidden` values, since the evaluator scores later tasks from theirs");
+  else if (hasJudge(draft.objective))
+    for (const [i, { hidden }] of draft.tasks.entries()) {
+      const fault = pointsFault(hidden);
+      if (fault !== null) faults.push(`example ${String(i)}: ${fault}`);
+    }
   const seen = new Map<string, number>();
   for (const [i, { publicInput }] of draft.tasks.entries()) {
     if (publicInput === null) faults.push(`example ${String(i)} has no public input`);
@@ -554,8 +555,8 @@ export function witnessFingerprints(contract: Contract, witness: Witness): strin
   });
 }
 
-export function checkerFields(args: CheckerExtension) {
-  const controlOf = ({ task, files }: CheckerExtension["accept_controls"][number]) => ({
+export function checkerFields(args: CheckerSource) {
+  const controlOf = ({ task, files }: CheckerSource["accept_controls"][number]) => ({
     task,
     answer: { files: (files ?? []).map(({ path }) => path).toSorted(compareCodeUnits) },
     ...keyIfDefined("files", files),
@@ -585,68 +586,3 @@ export const draftContentDigest = (
     tasks,
     accept: controls.filter((c) => c.refusedBy === null && c.baseline !== true),
   });
-
-export function auditRecordFault(
-  prior: readonly LogEvent[],
-  want: { readonly session: string; readonly instrument: string; readonly draftDigest: string },
-  upTo?: number,
-): string | null {
-  const audit = eventsOf(prior, "referee.draft", upTo).findLast(
-    ({ event }) => event.data.session === want.session,
-  )?.event.data;
-  return audit?.verdict !== "sound" ||
-    isString(audit.error) ||
-    !Array.isArray(audit.probeRows) ||
-    audit.probeRows.length === 0 ||
-    audit.instrumentDigest !== want.instrument ||
-    audit.draftDigest !== want.draftDigest
-    ? "Unapproved or changed checker"
-    : null;
-}
-
-export function admittedExtensions(events: readonly LogEvent[], frozen: Checker, frozenAt: number) {
-  const admitted = new Map<
-    string,
-    {
-      readonly index: number;
-      readonly session: string;
-      readonly digest: string;
-      readonly source: CheckerExtension;
-    }
-  >();
-  for (const {
-    index,
-    event: { kind, data },
-  } of eventsOf(events, ["checker.admitted", "task.proposed"])) {
-    if (kind === "checker.admitted") {
-      const { source, digest, session } = data;
-      if (index <= frozenAt || !isString(digest) || !Check(CHECKER_EXTENSION, source))
-        return { fault: "invalid checker admission", admitted };
-      if (session !== `checker-${hashJsonValue(source)}` || admitted.has(digest))
-        return { fault: "duplicate or mismatched checker admission", admitted };
-      const instrument = checkerDigest({
-        contract: frozen.contract,
-        checks: digest,
-        ...keyIfDefined("tools", frozen.tools),
-      });
-      const fields = checkerFields(source);
-      const tasks: Task[] = fields.tasks.map((task, idx) => ({ taskId: exampleId(idx), ...task }));
-      const controls: Control[] = fields.accept.map(({ task, answer, files }) => ({
-        taskId: exampleId(task),
-        answer,
-        refusedBy: null,
-        ...keyIfDefined("files", files && textFiles(files)),
-      }));
-      const fault = auditRecordFault(
-        events,
-        { session, instrument, draftDigest: draftContentDigest(instrument, tasks, controls) },
-        index,
-      );
-      if (fault !== null) return { fault: `${fault} (${digest.slice(0, 8)})`, admitted };
-      admitted.set(digest, { index, session, digest, source });
-    } else if (isString(data.checker) && data.checker !== frozen.checks && !admitted.has(data.checker)) {
-      return { fault: `unadmitted task checker (${data.checker.slice(0, 8)})`, admitted };
-    }
-  }
-  return { fault: null, admitted };
-}

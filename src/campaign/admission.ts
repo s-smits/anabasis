@@ -24,7 +24,7 @@ import { countedSolves, ended } from "../kernel/solves.ts";
 import { asArray, asString, isNumber, isString, type JsonObject, numberOf } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
 import { starterIn } from "./climb.ts";
-import { draftObjectiveOf, judgedModeOf, pendingSignals } from "./opening.ts";
+import { pendingSignals } from "./opening.ts";
 
 export interface Supply {
   readonly held: number;
@@ -32,16 +32,15 @@ export interface Supply {
   readonly faults: number | null;
   readonly frozen: boolean;
   readonly billed: number | null;
-  readonly pairCost?: number | undefined;
+  readonly markCost: number;
   readonly stop: ReturnType<typeof stopRule>;
 }
 interface CompareRequest {
   readonly target: number;
   readonly solves: number;
   readonly level: number;
-  readonly builds: boolean;
   readonly cap: Cap | null;
-  readonly judged?: boolean | "tie-break";
+  readonly judged: boolean;
 }
 export interface Plan {
   readonly patience: number;
@@ -86,7 +85,7 @@ type Compared = { readonly id: string; readonly at: number; readonly old: string
 );
 type ReportedComparison = Compared & { readonly report: JsonObject; readonly reported: number };
 
-export const JUDGE_PAIR_PRIOR_DOLLARS = 0.75;
+export const JUDGING_PRIOR_DOLLARS = 0.2;
 export const EXAMINE = "tools/eval/examine.ts";
 export const DIGEST = /^[0-9a-f]{64}$/u;
 export const short = (digest: string): string => digest.slice(0, 8);
@@ -128,16 +127,16 @@ const alreadyStarted = (events: readonly LogEvent[], id: string, kind: typeof ST
 
 export class Refused extends Error {}
 
-export function judgePairCost(events: readonly LogEvent[]): number {
+export function judgingCost(events: readonly LogEvent[]): number {
   let [billed, completed] = [0, 0];
   for (const {
     event: { data },
-  } of eventsOf(events, "referee.pair")) {
+  } of eventsOf(events, ["referee.pair", "referee.marks"])) {
     if (!isNumber(data.billed) || data.billed <= 0) continue;
     billed += data.billed;
-    if (isNumber(data.judge)) completed += 1;
+    if (isNumber(data.judge) || isNumber(data.share)) completed += 1;
   }
-  return completed === 0 ? JUDGE_PAIR_PRIOR_DOLLARS : billed / completed;
+  return completed === 0 ? JUDGING_PRIOR_DOLLARS : billed / completed;
 }
 
 export function billedRate(solves: ReturnType<typeof ended>): number | null {
@@ -178,7 +177,7 @@ export function supplyOf(events: readonly LogEvent[]): Supply {
     faults: Array.isArray(reading) ? reading.length : null,
     frozen: frozenChecker(events) !== null,
     billed: billedRate(ended(countedSolves(events))),
-    pairCost: judgePairCost(events),
+    markCost: judgingCost(events),
     stop: stopRule(events),
   };
 }
@@ -186,17 +185,9 @@ export function supplyOf(events: readonly LogEvent[]): Supply {
 function sizeOf(supply: Supply, wanted: Pick<CompareRequest, "target" | "level" | "solves" | "judged">) {
   const scored = Math.min(wanted.target, supply.held);
   const floor = comparisonFloor(wanted.level);
-  const pairs =
-    wanted.judged === true || wanted.judged === "tie-break"
-      ? wanted.solves + (wanted.solves % 2 === 0 ? wanted.solves / 2 : 0)
-      : 0;
+  const marks = wanted.judged ? 2 * wanted.solves : 0;
   const priced = Math.max(scored, poweredFloor(wanted.level, wanted.target));
-  return {
-    scored,
-    floor,
-    test: 2 * priced * wanted.solves,
-    judging: pairs * (supply.pairCost ?? JUDGE_PAIR_PRIOR_DOLLARS) * priced,
-  };
+  return { scored, floor, test: 2 * priced * wanted.solves, judging: marks * supply.markCost * priced };
 }
 
 const stopped = ({ stop }: Supply) =>
@@ -205,7 +196,7 @@ const stopped = ({ stop }: Supply) =>
     `${String(stop.sinceStep)} candidate harnesses compared with room left to gain, and reverts, in a row since the last promotion showed no improvement (patience limit reached). Relaunch with a higher --patience to continue`,
   ] as const;
 
-export function refusals(supply: Supply, wanted: Omit<CompareRequest, "builds">) {
+export function refusals(supply: Supply, wanted: CompareRequest) {
   const { scored, floor, test, judging } = sizeOf(supply, wanted);
   const { cap } = wanted;
   const [size = ""] = sizeLines(scored, wanted.level);
@@ -284,10 +275,9 @@ export function admitComparison(
       notes: [
         `${String(supply.held)} held-out · ${String(supply.released)} practice · ${String(scored)} ready to score`,
         ...sizeLines(scored, wanted.level),
-        ...holding([[wanted.builds && supply.released === 0, UNRELEASED]]),
         ...(cap !== null && afforded < test
           ? [
-              `The $${String(cap.dollars)} cap reserves $${String(cap.reserve)} per solve (${plural(afforded, "solve")} guaranteed${judging > 0 ? ` beside ~$${judging.toFixed(2)} for judging` : ""}) against ${String(test)} scheduled solves${wanted.builds ? " (after the Builder session shares the same cap)" : ""}; the comparison will finish unscorable unless solves bill well below reserve.`,
+              `The $${String(cap.dollars)} cap reserves $${String(cap.reserve)} per solve (${plural(afforded, "solve")} guaranteed${judging > 0 ? ` beside ~$${judging.toFixed(2)} for judging` : ""}) against ${String(test)} scheduled solves; the comparison will finish unscorable unless solves bill well below reserve.`,
             ]
           : []),
       ],
@@ -413,13 +403,12 @@ export function campaignState(events: readonly LogEvent[], plan: Plan) {
       ? null
       : (reports.findLast(({ fresh: cand, old }) => cand === waiting && old === reference) ?? null);
   const refAt = eventsOf(events, REFERENCE_KINDS).at(-1)?.index ?? -1;
-  const judged = plan.wanted.judged ?? judgedModeOf(draftObjectiveOf(events)) ?? false;
   return {
     events,
     plan,
     supply,
     signals: pendingSignals(events),
-    refused: new Set<string>(refusals(supply, { ...compareRequestOf(plan), judged }).map(({ code }) => code)),
+    refused: new Set<string>(refusals(supply, compareRequestOf(plan)).map(({ code }) => code)),
     all,
     reports,
     sinceReference: reports.filter(({ at }) => at > refAt),

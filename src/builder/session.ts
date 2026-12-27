@@ -25,6 +25,7 @@ import { asRecord, asString, isString, keyIfDefined, numberOf } from "../meta/js
 import { dirname, join } from "../meta/path.ts";
 import { errorMessage } from "../meta/process.ts";
 import type { AuditFinding, AuditorConfig } from "../audit/auditor.ts";
+import type { TaskReview } from "../audit/batch.ts";
 import { type CommandSandbox, linkInput, networkReach, sandboxBase } from "../tools/command.ts";
 import { endingWith, type PublicResource, tavilySearchTools } from "../tools/answer.ts";
 import { sandboxedEnv } from "../tools/env.ts";
@@ -37,6 +38,7 @@ import { type AgentRun, type AgentSpec, type AgentTool, runAgent, sessionClock }
 import { budgetLeft, COMPACTED_OPENING_CUE, type Opening, openingOf } from "../campaign/opening.ts";
 import { short } from "../campaign/admission.ts";
 import { campaignOf } from "../campaign/summary.ts";
+import { taskFolder } from "./delivered.ts";
 import {
   comparisonProgramUsageMap,
   copyHarness,
@@ -63,6 +65,7 @@ import {
 import {
   type Bench,
   finishTool,
+  layWork,
   listedPractice,
   practiceFeedback,
   practiceLeft,
@@ -117,6 +120,7 @@ export interface BuildRequest {
     kill: AbortSignal,
   ) => Promise<Practised>;
   readonly practiceReviewer?: AuditorConfig | undefined;
+  readonly reviewTasks?: TaskReview | undefined;
   readonly auditor?:
     ((solve: string, task: PracticeTask, kill: AbortSignal) => Promise<AuditFinding>) | undefined;
   readonly cap?: Cap | undefined;
@@ -161,10 +165,8 @@ export async function keepPractised(log: string, id: string, states: string): Pr
     append(log, "build.checkpoint", { session: id, harness: opened.harness.digest });
 }
 
-const practiceSlug = (task: PublicTask) => task.taskId.replaceAll(/[^A-Za-z0-9._-]+/gu, "-");
-
 export function practiceDocument(task: PublicTask) {
-  const publicInput = openedInput(task.publicInput, `shared/practice/${practiceSlug(task)}/files`);
+  const publicInput = openedInput(task.publicInput, `shared/practice/${taskFolder(task.taskId)}/files`);
   return {
     files: taskFiles(task.publicInput),
     json: capturedJsonStringify(publicView({ ...task, publicInput }), null, 2),
@@ -193,8 +195,7 @@ export function layPractice(
   const published = new Set(previous.map(({ version }) => version));
   const stale = new Set(readdirSync(into));
   for (const { version, task } of tasks) {
-    const slug = practiceSlug(task);
-    if (/^\.*$/u.test(slug)) throw new Error(`${task.taskId} names no practice file`);
+    const slug = taskFolder(task.taskId);
     stale.delete(`${slug}.json`);
     stale.delete(slug);
     if (published.has(version)) continue;
@@ -304,6 +305,7 @@ export async function session(
   );
   publishShared(active.bench.sharedDir, request.contract, request.resources);
   layPractice(active.bench);
+  layWork(active.bench);
   if (prior === undefined) {
     append(log, BUILD_STARTED, {
       ...keyIfDefined("durable", store === undefined ? undefined : true),

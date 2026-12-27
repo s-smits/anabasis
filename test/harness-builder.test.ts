@@ -47,6 +47,7 @@ import {
 import { answered, HANDED, handed, pythonCheck } from "./helpers/examiner-seat.ts";
 import { anyOf, arrayWith, containing, objectWith } from "./helpers/matchers.ts";
 import { lay } from "./helpers/lay.ts";
+import { withPoints } from "./helpers/points.ts";
 
 const REPO = resolve(import.meta.dir, "..");
 const FIXTURE = join(REPO, "test", "fixtures", "harness-min");
@@ -616,6 +617,7 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
       const { exam, examples } = draftedOf(SMALL);
       const judgedExam = {
         ...exam,
+        tasks: withPoints(exam.tasks),
         objective: {
           quantity: "answer quality",
           direction: "higher",

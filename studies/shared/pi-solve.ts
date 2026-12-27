@@ -1,5 +1,5 @@
 import { removeWhole, type SolveDirs } from "#src/sandbox/policy.ts";
-import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import { type AssistantMessage, createModels, type ThinkingLevel } from "@earendil-works/pi-ai";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
@@ -15,13 +15,11 @@ import { isString, keyIfDefined } from "#src/meta/json-shape.ts";
 import { join, resolve } from "#src/meta/path.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 import {
-  BEFORE_SUBMIT,
   codingTools,
   directCodingTools,
   ending,
   installToolCli,
   selectedCodingTools,
-  submitHookCommand,
   tavilySearchTools,
   text,
   tool,
@@ -34,11 +32,12 @@ import {
   solverSandbox,
 } from "#src/tools/command.ts";
 import { sandboxedEnv } from "#src/tools/env.ts";
+import { solveHooks } from "#src/tools/hooks.ts";
 import { CAMPAIGN_FILE_RE } from "#src/harness/files.ts";
-import { beforeSubmitHook, harnessCapabilities, openHarness } from "#src/harness/programs.ts";
+import { harnessCapabilities, openHarness } from "#src/harness/programs.ts";
 import { materializeToolchain } from "#src/harness/setup.ts";
-import { NUDGE, promptEnvelope, sandboxEnvironment } from "#src/solver/prompt.ts";
-import { beforeSubmitRunner, initialFiles, startDeadline, timed } from "#src/solver/run.ts";
+import { NUDGE, openedWith, promptEnvelope, sandboxEnvironment } from "#src/solver/prompt.ts";
+import { startDeadline, timed } from "#src/solver/run.ts";
 import { type AgentSpec, type AgentTool, runAgent } from "#src/agent/session.ts";
 import { trajectoryOf } from "./atif.ts";
 import { assertDisjointFromDenyRoots, assertExactHarnessEntries } from "./bundle.ts";
@@ -145,17 +144,14 @@ function duty(ask: Asked, guide: string | null): string {
 
 function submitTool(
   said: { submitted: boolean },
-  beforeSubmit?: (context: Context) => Promise<string | null>,
-  remainingTurns?: () => number | undefined,
-  remainingWallSeconds?: () => number | undefined,
+  beforeSubmit: ReturnType<typeof solveHooks>["beforeSubmit"],
 ): AgentTool {
-  const pause = BEFORE_SUBMIT.gate(beforeSubmit, remainingTurns, remainingWallSeconds);
   return tool({
     name: "submit",
     description: "End the task: the working directory and the files the task names are graded as they stand.",
     parameters: Type.Object({}),
     execute: async (_args, _api, context) => {
-      const paused = await pause(context);
+      const paused = await beforeSubmit(context);
       if (paused !== null) return paused;
       said.submitted = true;
       return ending(text("Submitted."));
@@ -304,64 +300,40 @@ async function rollout(ask: Asked, root: string) {
     };
   }
   const turns: AssistantMessage[] = [];
-  const remainingTurns = () => (ask.modelTurns === undefined ? undefined : ask.modelTurns - turns.length);
-  const remainingWallSeconds = () =>
-    clock.started === null ? undefined : clock.seconds - (performance.now() - clock.started) / 1000;
-  let env: ExecutionEnv;
-  let runHook: ((context: Context) => Promise<string | null>) | undefined;
-  let baseTools: AgentTool[];
-  if (sandbox !== null) {
-    env = sandboxedEnv(sandbox);
-    runHook = beforeSubmitRunner(sandbox, env);
-    baseTools = codingTools(sandbox, selected, harness.tools);
-  } else {
-    const directInputs = initialFiles(cwd);
-    const directEnv = new NodeExecutionEnv({
-      cwd,
-      shellPath: "/bin/bash",
-      shellEnv: {
-        ...baseEnv,
-        MPLBACKEND: "Agg",
-        ...keyIfDefined("BASH_ENV", envScript),
-        ...keyIfDefined("ANA_TOOLCHAIN", harness.toolTree ?? undefined),
-        ...keyIfDefined("ANA_TOOLCHAIN_BUILD", toolBuild ?? undefined),
-        ...keyIfDefined(
-          "ANA_HARNESS_DOCS",
-          harness.toolTree === null ? undefined : join(harness.toolTree, "docs"),
-        ),
-      },
-    });
-    env = directEnv;
-    runHook =
-      harness.toolTree === null
-        ? undefined
-        : async (context: Context): Promise<string | null> => {
-            const liveHook = beforeSubmitHook(harness.toolTree);
-            if (liveHook === null) return null;
-            const rem = remainingWallSeconds();
-            const left =
-              rem === undefined
-                ? BEFORE_SUBMIT.seconds
-                : Math.max(1, Math.min(BEFORE_SUBMIT.seconds, Math.floor(rem)));
-            let hookCmd: string;
-            try {
-              hookCmd = submitHookCommand(dirs.staged, liveHook, directInputs);
-            } catch {
-              return null;
-            }
-            return await BEFORE_SUBMIT.run(
-              directEnv,
-              prefix === undefined ? hookCmd : `${prefix}\n${hookCmd}`,
-              context,
-              left,
-            );
-          };
-    baseTools = directCodingTools(selected, prefix, harness.tools);
-  }
+  const env: ExecutionEnv =
+    sandbox === null
+      ? new NodeExecutionEnv({
+          cwd,
+          shellPath: "/bin/bash",
+          shellEnv: {
+            ...baseEnv,
+            MPLBACKEND: "Agg",
+            ...keyIfDefined("BASH_ENV", envScript),
+            ...keyIfDefined("ANA_TOOLCHAIN", harness.toolTree ?? undefined),
+            ...keyIfDefined("ANA_TOOLCHAIN_BUILD", toolBuild ?? undefined),
+            ...keyIfDefined(
+              "ANA_HARNESS_DOCS",
+              harness.toolTree === null ? undefined : join(harness.toolTree, "docs"),
+            ),
+          },
+        })
+      : sandboxedEnv(sandbox);
+  const hooks = solveHooks({
+    env,
+    installed: capabilities.hooks,
+    home: cwd,
+    staged: dirs.staged,
+    clock,
+    turnsLeft: () => (ask.modelTurns ?? Number.POSITIVE_INFINITY) - turns.length,
+    prefix: sandbox === null ? prefix : undefined,
+  });
   const defined = [
-    ...baseTools,
+    ...(sandbox === null
+      ? directCodingTools(selected, prefix, harness.tools)
+      : codingTools(sandbox, selected, harness.tools)
+    ).map(hooks.watched),
     ...searchTools,
-    submitTool(said, runHook, remainingTurns, remainingWallSeconds),
+    submitTool(said, hooks.beforeSubmit),
   ];
   const started = performance.now();
   clock.started = started;
@@ -390,6 +362,8 @@ async function rollout(ask: Asked, root: string) {
   const safeBudget = (): void => {
     checkBudget().catch(() => undefined);
   };
+  const stops = [deadline.signal, budget.signal];
+  const found = await hooks.start(withAbortSignal(AbortSignal.any(stops), BACKGROUND_CONTEXT));
   let crash: string | null = null;
   let spent: Awaited<ReturnType<typeof runAgent>>["spent"];
   try {
@@ -399,7 +373,7 @@ async function rollout(ask: Asked, root: string) {
       id: "pi-solve",
       effort: ask.effort,
       system: prompt,
-      opening: ask.instruction,
+      opening: openedWith(ask.instruction, found),
       tools,
       env,
       toolTree: sandbox?.dirs.overlay ?? sandbox?.toolTree ?? harness.toolTree,
@@ -424,7 +398,7 @@ async function rollout(ask: Asked, root: string) {
         prompts += 1;
         return NUDGE;
       },
-      stops: [deadline.signal, budget.signal],
+      stops,
     });
     crash = ran.thrown;
     spent = ran.spent;
@@ -460,6 +434,7 @@ async function rollout(ask: Asked, root: string) {
     effort: ask.effort,
     sandboxed: ask.sandbox,
     prompts,
+    ...keyIfDefined("hooks", hooks.figures()),
     seconds: (performance.now() - started) / 1000,
     ...spent,
   };

@@ -24,7 +24,6 @@ import { codeObjective, hasJudge, publicContractHash } from "#src/kernel/contrac
 import { eventsOf, type LogEvent, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { priceKey } from "#src/kernel/meter.ts";
 import { type Cap, capHolds, pendingDecision, referenceOf } from "#src/kernel/reports.ts";
-import { solverLast } from "#src/kernel/solves.ts";
 import { type TaskPackage, taskSets } from "#src/kernel/task.ts";
 import { asRecord, keyIfDefined, numberOf, textOf } from "#src/meta/json-shape.ts";
 import { hasText, median, percent, plural } from "#src/meta/text.ts";
@@ -32,7 +31,6 @@ import {
   type AskedSetting,
   campaignLog,
   commandSeconds,
-  firstRecord,
   keepSetting,
   type Kept,
   modelNamed,
@@ -110,6 +108,8 @@ const reviewersNamed = (campaign: Campaign, seat: AgentConfig | null): Reviewers
   seat === null
     ? null
     : campaign.reviewers(campaign.reader(modelNamed(seat.model), effortNamed(seat.effort)));
+export const taskReviewOf = (campaign: Campaign, seat: AgentConfig | null, seated?: AuditorConfig) =>
+  (seated === undefined ? reviewersNamed(campaign, seat) : campaign.reviewers(seated))?.reviewTasks;
 
 export const solved: Seated = (campaign, { builder }) => ({
   builder: builder === undefined ? null : { model: modelNamed(builder), models: campaign.seat },
@@ -175,19 +175,7 @@ export async function campaignFor(
   const events = readCompact(campaignLog(pack.name), TRACE_KINDS);
   assertContinuable(events);
   const setting = settingAsked(values, recordedSetting(events));
-  const campaign = await openCampaign({ ...pack, ...setting.named });
-  if (seats === "paid") {
-    const unrecorded = firstRecord(
-      setting,
-      {
-        solver: { model: priceKey(campaign.test.model), effort: campaign.test.effort },
-        limits: setting.named.limits,
-      },
-      solverLast(readCompact(campaign.log, TRACE_KINDS)),
-    );
-    if (unrecorded !== undefined) throw new Error(unrecorded);
-  }
-  return { cap, setting, campaign, reviewer };
+  return { cap, setting, campaign: await openCampaign({ ...pack, ...setting.named }), reviewer };
 }
 
 function refuseUnpaired(
@@ -267,8 +255,6 @@ export async function runCheckpoint(input: {
   const screen = tasks.length >= SCREEN_MIN_TASKS && setting.solves >= 2 ? SCREEN_TASKS : undefined;
   const briefObj = codeObjective(campaign.contract.objective);
   const judgeWeights = judgeWeightsFor(campaign.contract.objective);
-  const test =
-    fixed !== null ? fixed.test : judges !== null && judgeWeights !== undefined ? "sign" : undefined;
   const request: CheckpointRequest = {
     log: campaign.log,
     id,
@@ -278,7 +264,6 @@ export async function runCheckpoint(input: {
     tasks,
     solves: setting.solves,
     level: input.level,
-    ...keyIfDefined("test", test),
     objective:
       briefObj === undefined
         ? undefined
@@ -301,7 +286,7 @@ export async function runCheckpoint(input: {
         : {
             weights: judgeWeights,
             reviewer: judges.reviewer,
-            pair: (version, asked, signal) => judges.pair(packageOf(version), asked, signal),
+            mark: (version, asked, signal) => judges.mark(packageOf(version), asked, signal),
           },
     ...keyIfDefined("kill", kill),
   };
@@ -311,7 +296,6 @@ export async function runCheckpoint(input: {
       target: setting.target,
       solves: setting.solves,
       level: input.level,
-      builds: false,
       cap: cap ?? null,
       judged: request.judge !== undefined,
     },
@@ -382,6 +366,7 @@ export async function runSession(input: {
     ...keyIfDefined("externalWebSearch", openingOf(events)?.externalWebSearch),
     otherTrees: campaign.trees,
     practiceReviewer: seats.practiceReviewer ?? reviewers?.practiceReviewer,
+    reviewTasks: taskReviewOf(campaign, input.reviewer, seats.practiceReviewer),
     practise: (task, dir, digest, kill) => seats.solve(packageOf(task.version), { dir, digest }, kill),
     auditor:
       reviewers === null

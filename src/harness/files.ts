@@ -2,6 +2,7 @@ import {
   AGENT_DIR,
   CODING_TOOLS,
   GUIDE_FILE,
+  isHookPath,
   TOOL_HOST_DIR,
   TOOL_TREE_DIR,
   TOOLS_SPEC_FILE,
@@ -71,9 +72,9 @@ const PIP_INSTALL_RE =
 const UV_RUN_VALUE_OPT_RE =
   /^(?:-p|--python|-C|--directory|--project|--group|--extra|--only-group|--with-requirements|--with-editable|--index-url|--extra-index-url|--find-links|-f|--cache-dir|--env-file|-m|--module|--from|--resolution|--prerelease)$/u;
 const JSON_CLI_RE = /(?:\b(?:json\.loads?|JSON\.parse|answer_format)|--(?:spec|manifest|schema))\b/u;
-const GENERIC_KEY_RE =
+export const GENERIC_KEY_RE =
   /^(?:files?|paths?|outputs?|results?|items?|data|values?|text|name|status|answer|answers|entries|records?|summary|report|deliverables?|notes?)$/iu;
-const MIN_KEY_LEN = 4;
+export const MIN_KEY_LEN = 4;
 const WORD_RE = /[\p{L}\p{N}]+/gu;
 const TOKEN_RE = /[\p{L}\p{N}_](?:[\p{L}\p{N}_.:-]*[\p{L}\p{N}_])?/gu;
 const URL_RE = /https?:\/\/\S+/gu;
@@ -93,7 +94,7 @@ export const isLibraryPath = (rel: string): boolean =>
 const isShellSource = (path: string, text: string, executable: boolean | undefined): boolean =>
   path.endsWith(".sh") ||
   SHELL_SHEBANG_RE.test(text) ||
-  (executable === true && (isBinPath(path) || path === "hooks/before_submit") && !text.startsWith("#!"));
+  (executable === true && (isBinPath(path) || isHookPath(path)) && !text.startsWith("#!"));
 
 function segmentFetches(raw: string): boolean {
   const line = raw.trim().replace(SHELL_PREFIX_RE, "");
@@ -252,14 +253,12 @@ export function readHarnessFiles(
     const hostOnly = path.startsWith(`${TOOL_HOST_DIR}/`);
     hostPaths += (text.match(HOST_PATH_RE) ?? []).length;
     hostShebangs += Number(HOST_SHEBANG_RE.test(text));
-    plainBins += Number(
-      (isBinPath(path) || hostOnly || path === "hooks/before_submit") && executable !== true,
-    );
+    plainBins += Number((isBinPath(path) || hostOnly || isHookPath(path)) && executable !== true);
     if (hostOnly) continue;
     const codeFile = isBinPath(path) || isLibraryPath(path);
     if (path !== "guide" && text.match(CAMPAIGN_FILE_RE) !== null) campaignRefFiles.push(path);
     if (
-      (codeFile || path === "hooks/before_submit" || path.endsWith(".sh")) &&
+      (codeFile || isHookPath(path) || path.endsWith(".sh")) &&
       isShellSource(path, text, executable) &&
       hasUnvendoredFetch(text)
     ) {
@@ -273,11 +272,6 @@ export function readHarnessFiles(
   }
   const kept = portableGuide(rawGuide);
   const keptHostRefMatches = kept.match(CAMPAIGN_FILE_RE) ?? [];
-  const [keptHostRefNames, keptFormatKeyNames, keptRuleIdNames] = [
-    [...new Set(keptHostRefMatches)].toSorted(),
-    specificKeys.filter((k) => hasWholeToken(kept, k)).toSorted(),
-    ruleIds.filter((id) => hasWholeToken(kept, id)).toSorted(),
-  ];
   return {
     written,
     brokenLinks: brokenLinksIn(root),
@@ -285,11 +279,9 @@ export function readHarnessFiles(
     hasSplit: kept.length < rawGuide.length,
     keptLines: nonblankLines(kept),
     keptHostRefs: keptHostRefMatches.length,
-    keptHostRefNames,
-    keptFormatKeys: keptFormatKeyNames.length,
-    keptFormatKeyNames,
-    keptRuleIds: keptRuleIdNames.length,
-    keptRuleIdNames,
+    keptHostRefNames: [...new Set(keptHostRefMatches)].toSorted(),
+    keptFormatKeys: specificKeys.filter((k) => hasWholeToken(kept, k)).length,
+    keptRuleIdNames: ruleIds.filter((id) => hasWholeToken(kept, id)).toSorted(),
     hostPaths,
     hostShebangs,
     plainBins,

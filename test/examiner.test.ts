@@ -888,9 +888,8 @@ describe("a session that writes tasks", () => {
     const metOut = JSON.stringify(
       (await invoke(metUpdate, "reach-target", { add: [instance(1), instance(2)] })).output,
     );
-    expect(metOut).toContain("2 proposed in this session.");
-    expect(metOut).toContain("Target met.");
-    expect(metOut).not.toContain("room for");
+    expect(metOut).toContain("2 proposed in this session (room for 8 more).");
+    expect(metOut).toContain("Target met, and now the best part!");
   });
 
   it("writes a draft of this session into tasks/ once the gate has read it", async () => {

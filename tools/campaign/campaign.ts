@@ -17,7 +17,8 @@ import {
 } from "#src/agent/backends/claude-transcript.ts";
 import { type BackendOptions, backends, compactionMode } from "#src/agent/backends/models.ts";
 import { type AuditorConfig, auditRejection } from "#src/audit/auditor.ts";
-import { judgePair, type PairRequest } from "#src/audit/judge.ts";
+import { reviewBatch } from "#src/audit/batch.ts";
+import { markAnswer, type MarkRequest } from "#src/audit/judge.ts";
 import { practised, type Practised } from "#src/builder/session.ts";
 import { resolveSolverTools, writeProgramsControl } from "#src/builder/store.ts";
 import { comparisonToolsPinner } from "#src/campaign/comparison.ts";
@@ -390,9 +391,24 @@ export async function openCampaign(args: CampaignArgs) {
               sandbox: sandbox(task.checks),
             },
           ),
+        reviewTasks: (versions: readonly string[], mayReturn: boolean, kill: AbortSignal | undefined) =>
+          reviewBatch(
+            { ...reader, ...keyIfDefined("kill", kill) },
+            {
+              log,
+              contract,
+              checks,
+              verify,
+              pack,
+              prompt: openingOf(events)?.prompt ?? "",
+              sandbox: sandbox(checks),
+            },
+            versions,
+            mayReturn,
+          ),
         reviewer: priceKey(reader.model),
-        pair: (task: TaskPackage, asked: PairRequest, kill: AbortSignal) =>
-          judgePair(
+        mark: (task: TaskPackage, asked: MarkRequest, kill: AbortSignal) =>
+          markAnswer(
             { ...reader, kill },
             { log: written, task, contract, sandbox: sandbox(task.checks), ...asked },
           ),
@@ -678,31 +694,6 @@ export function commandSeconds(wallSeconds: number): Pick<Limits, "shellDefaultS
     shellDefaultSeconds: held(LIMITS.shellDefaultSeconds, 4),
     shellMaxSeconds: held(LIMITS.shellMaxSeconds, 2),
   };
-}
-
-export function firstRecord(
-  asked: Pick<AskedSetting, "record">,
-  named: {
-    readonly solver?: { readonly model: string; readonly effort: string } | undefined;
-    readonly limits: Limits;
-  },
-  ran: Pick<Condition, "model" | "effort" | "limits"> | null,
-): string | undefined {
-  if (asked.record === null || ran === null) return undefined;
-  const { solver, limits } = named;
-  if (
-    (solver === undefined || (solver.model === ran.model && solver.effort === ran.effort)) &&
-    limits.wallSeconds === ran.limits.wallSeconds &&
-    limits.modelTurns === ran.limits.modelTurns
-  ) {
-    return undefined;
-  }
-  const was = [
-    `--solver ${ran.model} --solver-effort ${ran.effort}`,
-    `--solve-minutes ${String(ran.limits.wallSeconds / 60)}`,
-    ...(ran.limits.modelTurns === undefined ? [] : [`--solve-model-turns ${String(ran.limits.modelTurns)}`]),
-  ].join(" ");
-  return `the campaign's log records no setting yet, and this command names another than its last test-side solves ran under, which was ${was}. Name that setting, which is then recorded as the campaign's; another setting is another campaign (tools/campaign/campaign.ts)`;
 }
 
 export async function runLockedCampaign<T>(

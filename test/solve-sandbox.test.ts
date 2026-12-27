@@ -1,6 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { textsOf } from "../src/agent/session.ts";
 import { sandboxedEnv } from "../src/tools/env.ts";
-import { beforeSubmitRunner, initialFiles } from "../src/solver/run.ts";
+import { solveHooks } from "../src/tools/hooks.ts";
 import { sha256 } from "../src/meta/digest.ts";
 import { DELIVERABLES } from "../src/kernel/answer-files.ts";
 import { afterEach, describe, expect, it } from "bun:test";
@@ -184,25 +185,38 @@ exit 1
       const path = "inputs/original.txt";
       writeFileSync(join(home, path), "seed");
       const env = sandboxedEnv(sandbox);
-      const hook = beforeSubmitRunner(sandbox, env);
+      const hooksOf = (installed: readonly string[] = ["before_submit"]) =>
+        solveHooks({
+          env,
+          installed,
+          home,
+          staged: wall.dirs.staged,
+          clock: { started: null, seconds: 600 },
+          turnsLeft: () => 9,
+        });
+      const said = async (hooks: ReturnType<typeof hooksOf>) =>
+        textsOf((await hooks.beforeSubmit(BACKGROUND_CONTEXT))?.output ?? []).join("");
+      const listed = async () => (await said(hooksOf())).split("\n")[1] ?? "";
+      const [hooks, idle] = [hooksOf(), hooksOf()];
       writeFileSync(join(home, path), "changed");
-      expect(await hook?.(BACKGROUND_CONTEXT)).toBe(JSON.stringify({ [path]: sha256("seed") }));
+      expect(await said(hooks)).toContain(`\n${JSON.stringify({ [path]: sha256("seed") })}\n`);
       lay(home, { ".git/HEAD": "ref", ".hidden": "dot" });
       const known = { [path]: sha256("changed"), ".hidden": sha256("dot") };
-      expect(initialFiles(home)).toEqual(known);
+      expect(JSON.parse(await listed())).toEqual(known);
       const added = join(home, "added");
       symlinkSync(".hidden", added);
-      expect(initialFiles(home)).toBeUndefined();
+      expect(await listed()).toBe("unknown");
       rmSync(added);
       const rest = Buffer.alloc(DELIVERABLES.bytes - "changed".length - "dot".length);
       writeFileSync(added, rest);
-      expect(initialFiles(home)).toEqual({ ...known, added: sha256(rest) });
+      expect(JSON.parse(await listed())).toEqual({ ...known, added: sha256(rest) });
       writeFileSync(added, Buffer.concat([rest, Buffer.alloc(1)]));
-      expect(await beforeSubmitRunner(sandbox, env)?.(BACKGROUND_CONTEXT)).toBe("unknown");
+      expect(await listed()).toBe("unknown");
       rmSync(join(toolTree, "hooks"), { recursive: true });
       lay(toolTree, { "env.sh": "exit 1\n" });
-      expect(await hook?.(BACKGROUND_CONTEXT)).toBeNull();
-      expect(beforeSubmitRunner(wall, env)).toBeUndefined();
+      expect(await said(idle)).toBe("");
+      expect(idle.figures()).toMatchObject({ before_submit: { ran: 1, spoke: 0, failed: 1 } });
+      expect(await said(hooksOf([]))).toBe("");
       await env.cleanup(BACKGROUND_CONTEXT);
     });
   });

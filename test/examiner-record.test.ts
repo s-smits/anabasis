@@ -517,6 +517,7 @@ describe("a wake", () => {
   it("tells only the comparisons reported after the conversation was last told, and the tasks they scored", () => {
     const log = logged();
     log.hold(["run", "mixed"]);
+    log.add("comparison.started", { session: "b-1", starter: "h1" });
     for (const task of ["run", "mixed"]) {
       log.solved("b-1", task, "h1", [true, true]);
       log.solved("b-1", task, "h2", [false, false]);
@@ -1131,9 +1132,10 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
     log.add("solve.finished", { solve: id, ending: pass ? PASS : REJECTED, turns: 4 });
   };
 
-  it("projects pairs, findings, and drafts newest-first while hiding unfinished comparisons and stripped internals", () => {
+  it("projects findings and drafts newest-first while hiding votes, unfinished comparisons and stripped internals", () => {
     const log = logged();
     log.hold(["t-1", "t-2"]);
+    log.add("comparison.started", { session: "c-1", starter: HARNESS_OLD });
     solveFor(log, "s-old-1", "t-1", HARNESS_OLD);
     solveFor(log, "s-fresh-1", "t-1", HARNESS_FRESH);
     solveFor(log, "s-old-2", "t-1", HARNESS_OLD);
@@ -1144,49 +1146,6 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
     solveFor(log, "s-open-1", "t-1", HARNESS_OLD, { comparison: "c-open" });
     solveFor(log, "s-open-2", "t-1", HARNESS_FRESH, { comparison: "c-open" });
 
-    const vote = (clarity: string, clarity_reason: string, holistic: string, holistic_reason: string) => ({
-      clarity,
-      clarity_reason,
-      holistic,
-      holistic_reason,
-    });
-    log.add("referee.call", {
-      reader: "judge-secret-1:ab",
-      tool: "record_vote",
-      isError: false,
-      args: vote("A", "exact error bars", "B", "unsupported extrapolation"),
-    });
-    log.add("referee.call", {
-      reader: "judge-secret-1:ab",
-      tool: "record_vote",
-      isError: true,
-      args: vote("B", "errored vote must be ignored", "B", "errored vote must be ignored"),
-    });
-    log.add("referee.call", {
-      reader: "judge-secret-1:ab",
-      tool: "view_image",
-      isError: false,
-      args: vote("B", "non-vote tool must be ignored", "B", "non-vote tool must be ignored"),
-    });
-    log.add("referee.call", {
-      reader: "judge-secret-1:ba",
-      tool: "record_vote",
-      isError: false,
-      args: vote("B", "sensitivity table", "A", "grounded"),
-    });
-    log.add("referee.pair", {
-      comparison: "c-1",
-      task: "t-1",
-      solve: "s-fresh-1",
-      old: "s-old-1",
-      reader: "judge-secret-1",
-      readers: ["judge-secret-1:ab", "judge-secret-1:ba"],
-      judge: 1,
-      holistic: -1,
-      criteria: { clarity: 1, holistic: -1 },
-      disagreed: [],
-      extracts: { files: 4, empty: 1, faults: 1, truncated: 2 },
-    });
     log.add("referee.pair", {
       comparison: "c-1",
       task: "t-1",
@@ -1199,41 +1158,6 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
       criteria: { clarity: 0, depth: -0.123456, breadth: 0.5, holistic: 1 },
       disagreed: ["clarity"],
       extracts: { files: 3, empty: 1, truncated: 2 },
-    });
-    log.add("referee.pair", {
-      comparison: "c-1",
-      task: "t-1",
-      solve: "s-old-1",
-      old: "s-old-2",
-      reader: "judge-secret-inc",
-      readers: [],
-      swap: "skipped",
-      judge: 1,
-      holistic: null,
-    });
-    log.add("referee.pair", {
-      comparison: "c-1",
-      task: "t-2",
-      solve: "s-old-1",
-      old: "s-old-2",
-      reader: "judge-secret-one",
-      readers: [],
-      judge: 0.5,
-      holistic: 1,
-      criteria: { clarity: 0.5 },
-      disagreed: [],
-    });
-    log.add("referee.pair", {
-      comparison: "c-open",
-      task: "t-1",
-      solve: "s-open-2",
-      old: "s-open-1",
-      reader: "judge-open",
-      readers: [],
-      judge: 1,
-      holistic: 1,
-      criteria: { clarity: 1, holistic: 1 },
-      disagreed: [],
     });
     log.add("referee.finding", {
       solve: "s-open-1",
@@ -1339,8 +1263,8 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
       reusedFrom: "s-fail-2",
     });
     expect(reviewsOf(log.events)).toEqual(reviews);
-    expect(reviews).toHaveLength(6);
-    expect(all).not.toMatch(/cross|check-unseen-primary|extracts: 4 files|evidence=reused/u);
+    expect(reviews).toHaveLength(3);
+    expect(all).not.toMatch(/\[pair\]|check-unseen-primary|evidence=reused/u);
     for (const line of [
       "ruling=check-defect | standing=solver-fail | check=check-units | evidence=replayed (+1 reused)",
       "probe #1: fail->pass moved=[check-units]",
@@ -1351,26 +1275,6 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
       expect([line, all.includes(line)]).toEqual([line, true]);
     }
     expect(all.indexOf("[draft] d-1 pass=2")).toBeLessThan(all.indexOf("[draft] d-1 pass=1"));
-    const pairs = reviews.filter(({ source }) => source === "pair");
-    expect(pairs.map(({ outcomes }) => outcomes.toSorted())).toEqual([
-      ["complete", "mirror"],
-      ["incomplete", "mirror", "swap-skipped"],
-      ["complete", "disagreed", "holistic-oppose", "mirror"],
-    ]);
-    expect(pairs.map(({ text }) => text.split("\n"))).toEqual([
-      [
-        "[pair] c-1 | task=t-2 | mirror | judge-gap=0.5 holistic-gap=1 (aligned)",
-        "  - clarity: gap=0.5, swap-consistent, holistic=aligned",
-      ],
-      ["[pair] c-1 | task=t-1 | mirror | incomplete"],
-      [
-        "[pair] c-1 | task=t-1 | mirror | judge-gap=0 holistic-gap=1 (tie) | extracts: 3 files (1 empty, 0 faults, 2 truncated)",
-        "  - clarity: tie, swap-disagreed, holistic=tie",
-        "  - depth: gap=0.1235, swap-consistent, holistic=opposed",
-        "  - breadth: gap=0.5, swap-consistent, holistic=aligned",
-        "  - holistic: gap=1, swap-consistent",
-      ],
-    ]);
     const primary = reviews.find(({ source }) => source === "finding");
     expect(primary?.outcomes.toSorted()).toEqual(["originally-check-defect", "replayed", "solver-fail"]);
     expect(primary?.text).toContain("Check rejects valid ISO unit notation allowed by R2.");
@@ -1391,13 +1295,9 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
       "s-fresh-1",
       "s-old-1",
       "s-fail-1",
-      "judge-secret-1",
+      "judge-secret",
       "c-open",
       "check-hidden-unfinished",
-      "errored vote must be ignored",
-      "exact error bars",
-      "sensitivity table",
-      "non-vote tool must be ignored",
       "unfinished comparison secret",
       "provider timeout",
       ":ab",
@@ -1431,6 +1331,7 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
     }) => {
       const log = logged();
       log.hold(["t-1"]);
+      log.add("comparison.started", { session: "c-1", starter: v.ho });
       solveFor(log, v.so, "t-1", v.ho);
       solveFor(log, v.sf, "t-1", v.hf);
       const sign = v.flip ? -1 : 1;
@@ -1489,6 +1390,7 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
 
     const log = logged();
     log.hold(["t-1", "t-skip", "prac"]);
+    log.add("comparison.started", { session: "c-1", starter: HARNESS_OLD });
     log.add(TASK_STATE, { version: "v-prac", state: "released" });
     for (const id of ["t-1", "t-skip", "prac"]) {
       solveFor(log, `so-${id}`, id, HARNESS_OLD, { pass: id !== "t-1" });

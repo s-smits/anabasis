@@ -15,8 +15,9 @@ import {
 } from "../src/meta/filesystem.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
-import { capturedExecPath, runtimeProcess } from "../src/meta/process.ts";
+import { capturedExecPath, processAnswers, runtimeProcess } from "../src/meta/process.ts";
 import { dirname, join } from "../src/meta/path.ts";
+import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
 import { benchesOf } from "../tools/runs/host-config.ts";
 import { parseRolloutLog } from "../studies/harness2/runner.ts";
 import {
@@ -49,6 +50,7 @@ import { append, read } from "../src/kernel/log.ts";
 import { fakeHosts } from "./helpers/fake-hosts.ts";
 import { containing } from "./helpers/matchers.ts";
 import { lay } from "./helpers/lay.ts";
+import { waitFor } from "./helpers/processes.ts";
 
 const scratch: string[] = [];
 const HOSTS = JSON.stringify([
@@ -180,8 +182,6 @@ describe("runs bench", () => {
     expect(steps[7]).toContain("you@bench");
     expect(steps[7]).toContain(`pi:${RUN}`);
     expect(steps[7]).toContain("pi:base");
-    expect(steps[7]).toContain("--yes && ");
-    expect(steps[7]).not.toContain("--yes; ");
     expect([
       conditionOf({}),
       conditionOf({ runtime: "pi", solver: "opus", effort: "high" }),
@@ -229,6 +229,32 @@ describe("runs bench", () => {
     expect(withTasks[7]).toContain("g/task1");
     expect(withTasks[7]).not.toContain("g/task2");
     expect(withTasks[8]).not.toContain("--exercise");
+  });
+
+  test("the plain half follows on work that was marked, and on neither an empty first half nor a stop", async () => {
+    const cases = [
+      { code: 0, marks: 1, ran: ["ref-a1", "base-ref-a1"] },
+      { code: 1, marks: 1, ran: ["ref-a1", "base-ref-a1"] },
+      { code: 1, marks: 0, ran: ["ref-a1"] },
+      { code: 143, marks: 1, ran: ["ref-a1"] },
+    ];
+    await Promise.all(
+      cases.map(async ({ code, marks, ran }) => {
+        const store = mkdtempSync(join(tmpdir(), "ana-bench-halves-"));
+        scratch.push(store);
+        const sitting = join(store, "sitting.sh");
+        writeFileSync(
+          sitting,
+          `echo "$3" >> '${store}/ran'\n[ "$3" = ref-a1 ] || exit 0\nmkdir -p '${store}/judged/ref-a1'\n[ ${String(marks)} = 0 ] || echo {} > '${store}/judged/ref-a1/g__task1.json'\nexit ${String(code)}\n`,
+        );
+        const plan = planOf({ runner: undefined, store: `'${store}'`, sitting: `sh '${sitting}'` });
+        const roll = stepsOf(plan).at(-1)?.command ?? [];
+        const line = decodeOutput(runSync([...roll]).stdout);
+        const pid = Number(/process (\d+)/u.exec(line)?.[1]);
+        await waitFor(() => !processAnswers(pid));
+        expect(readFileSync(join(store, "ran"), "utf8").trim().split("\n")).toEqual(ran);
+      }),
+    );
   });
 
   test("native pi supports starter fallback and refuses unknown baseline names", async () => {

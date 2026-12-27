@@ -42,12 +42,11 @@ Rule these out before blaming the Builder for a comparison with few untied tasks
 - **Scoring plateaus and ungraded surfaces.** Ungraded columns or files, wide full-credit bands and
   compressed curves (`1 / (1 + r)` near 0.70) tie 70–90% of distinct outputs and leave the
   signed-rank test too few untied tasks to reach its level (`minUnanimousTasks`). Lowering
-  `TIE_TOLERANCE` mainly exposes replicate noise. Score every material stage continuously, and pair
-  code ties with blinded judging of qualitative and methodological choices.
-- **Judge poles.** Naive holistic judging rewards length, while prompts that look only for defects
-  exceed 90% `neither` on call 1. Mixed wins can also follow the prose once code checks saturate.
-  Keep `AB`/`BA` judging blinded and on material evidence and consequence. Remove cues about length,
-  bytes and formula counts, spread `.xlsx` previews across sheets and show embedded workbook plots.
+  `TIE_TOLERANCE` mainly exposes replicate noise. Score every material stage continuously, and give
+  each task points for the consequences that code cannot see.
+- **Votes between two answers.** Choosing the better of two answers rewarded length and packaging:
+  the longer report won most clear votes. Marks against points replaced the votes. Look instead at points every answer meets, which measure nothing, and
+  at points nobody meets, which may be taste or a fault in the task.
 - **Effort ceilings.** A strong base solver at high effort can spend 20–28 minutes on its own
   pipeline and tie more than 90% of tasks. Use a lower effort where headroom needs it. Many untied
   tasks alone prove little when the A/A control is untied too, because that is solver noise.

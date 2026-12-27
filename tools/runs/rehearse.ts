@@ -14,12 +14,12 @@ import { ANSWER_FILE, DELIVERABLES, readAnswerFiles } from "#src/kernel/answer-f
 import { calibrationsOf, examinerSessions, proposalsOf, verdictsOf } from "#src/kernel/solves.ts";
 import { LOG_FILE, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import type { Task } from "#src/kernel/verify.ts";
+import { hashJsonValue, sha256 } from "#src/meta/digest.ts";
 import { existsSync, readFileSync } from "#src/meta/filesystem.ts";
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord, isFunction, isString, type JsonObject, textOf } from "#src/meta/json-shape.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
-import { hashJsonValue } from "#src/meta/digest.ts";
 import { shellQuote } from "#src/sandbox/isolation.ts";
 import { selectedCodingTools } from "#src/tools/answer.ts";
 import { campaignLog, starter } from "../campaign/campaign.ts";
@@ -49,7 +49,7 @@ const TOOL_USE = { stopReason: "toolUse" } as const;
 const PRICE = { input: 1, output: 1, cacheRead: 1, cacheWrite: 1 };
 const GUIDE = "harness/agent/BUILT_AGENTS.md";
 const SUMMARISER = "You are a context summarization assistant.";
-const VOTES_IN_FLIGHT = 16;
+const MARKS_IN_FLIGHT = 16;
 
 const contentOf = ({ family, publicInput, hidden }: Task): string => {
   const record = asRecord(publicInput);
@@ -164,18 +164,18 @@ function scriptedBuilder() {
 
 function scriptedJudge(): AuditorConfig {
   const faux = fauxProvider({ models: [{ id: "script-judge", contextWindow: 200_000, cost: PRICE }] });
-  const vote: FauxResponseFactory = (context) => {
-    faux.appendResponses([vote]);
-    const shown = JSON.stringify(context.messages).replaceAll(/=== [0-9a-f-]{36} ===|case\/[AB]\b/gu, "");
-    const [, rest = ""] = shown.split("Answer A:");
-    const [one = "", other = ""] = (rest.split("Criteria to judge:")[0] ?? "").split("Answer B:");
-    const holistic = one === other ? "neither" : one < other ? "A" : "B";
-    return fauxAssistantMessage(
-      fauxToolCall("record_vote", { comparison: "scripted", winner: holistic }),
-      TOOL_USE,
-    );
+  const mark: FauxResponseFactory = (context) => {
+    faux.appendResponses([mark]);
+    const shown = JSON.stringify(context.messages);
+    const digest = sha256(shown.split(/=== [0-9a-f-]{36} ===/u)[1] ?? "");
+    const marks = Array.from({ length: shown.split("Shown by: ").length - 1 }, (_, at) => ({
+      point: at + 1,
+      place: "scripted",
+      met: (digest.codePointAt(at) ?? 0) % 2 === 0,
+    }));
+    return fauxAssistantMessage(fauxToolCall("record_marks", { marks }), TOOL_USE);
   };
-  faux.setResponses(Array.from({ length: VOTES_IN_FLIGHT }, () => vote));
+  faux.setResponses(Array.from({ length: MARKS_IN_FLIGHT }, () => mark));
   const models = createModels();
   models.setProvider(faux.provider);
   return { model: faux.getModel(), effort: "medium", models: () => models };

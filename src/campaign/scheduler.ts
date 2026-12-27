@@ -72,6 +72,8 @@ export const unpromoted = (events: readonly LogEvent[], plan: Plan, harness: str
 function idleSessions({ events }: CampaignState): number {
   const since = pendingDecision(events)?.after ?? -1;
   const usable = new Set<unknown>([...poolOf(events).frontier, ...taskSets(events).released]);
+  for (const { event } of eventsOf(events, "referee.repair").toReversed())
+    if (usable.has(event.data.to)) usable.add(event.data.from);
   let idle = 0;
   for (const { index, event } of eventsOf(events, "exam.finished")) {
     if (index <= since) continue;

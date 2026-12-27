@@ -51,6 +51,8 @@ const VERIFIER_NON_RESULTS = new Set(["check", "verifier"]);
 const REFEREE_DRAFT = "referee.draft";
 const REFEREE_ADJUDICATE = "referee.adjudicate";
 const REFEREE_PAIR = "referee.pair";
+const REFEREE_BATCH = "referee.batch";
+const JUDGED = [REFEREE_PAIR, "referee.marks"] as const;
 const SOLVE_FINISHED = "solve.finished";
 const SEAT_ROLES = {
   draft: "draft",
@@ -68,7 +70,13 @@ const WALL_TARGET_KINDS: readonly EventKind[] = [
 ];
 
 const refereeRole = (id: string) =>
-  id.startsWith("draft-") ? REFEREE_DRAFT : id.startsWith("judge-") ? REFEREE_PAIR : REFEREE_ADJUDICATE;
+  id.startsWith("draft-")
+    ? REFEREE_DRAFT
+    : id.startsWith("judge-")
+      ? REFEREE_PAIR
+      : id.startsWith("batch-")
+        ? REFEREE_BATCH
+        : REFEREE_ADJUDICATE;
 const passesText = (n: number) => (n === 1 ? "1 pass" : `${String(n)} passes`);
 const tallyStrings = (values: readonly string[]) => tally(countBy(values, (v) => v));
 
@@ -419,9 +427,10 @@ function seatLedger(events: readonly LogEvent[], traces: readonly Traced[] = tra
   const sum = (xs: readonly number[]) => xs.reduce((a, b) => a + b, 0);
   const billedSum = (kind: EventKind) =>
     sum(eventsOf(events, kind).map(({ event: { data } }) => numberOf(data.billed)));
-  const [auditBilled, pairBilled, draftBilled] = [
+  const [auditBilled, pairBilled, batchBilled, draftBilled] = [
     sum(auditPasses.map((r) => r.billed)),
-    billedSum(REFEREE_PAIR),
+    sum(JUDGED.map(billedSum)),
+    billedSum(REFEREE_BATCH),
     billedSum("draft.finished"),
   ];
   const campaignEnded = eventsOf(events, "campaign.ended").map(({ index }) => index);
@@ -465,6 +474,8 @@ function seatLedger(events: readonly LogEvent[], traces: readonly Traced[] = tra
       (d) => !isString(d.reusedFrom) && text(d.ruling) === "unclear" && items(d.probes).length === 0,
     ],
     [REFEREE_PAIR, REFEREE_PAIR, REFEREE_PAIR, (d) => !isNumber(d.judge)],
+    [REFEREE_PAIR, "referee.marks", "referee.marks", (d) => !isNumber(d.share)],
+    [REFEREE_BATCH, REFEREE_BATCH, REFEREE_BATCH, (d) => numberOf(d.probes) === 0],
   ];
   for (const [role, start, end, bad] of specs) {
     const e = rowOf(role);
@@ -486,10 +497,11 @@ function seatLedger(events: readonly LogEvent[], traces: readonly Traced[] = tra
     ["examiner", Math.max(0, (spend.get("examiner") ?? 0) - effDraft)],
     ["builder", spend.get("builder") ?? 0],
     ["solver", spend.get("solver") ?? 0],
-    [REFEREE_ADJUDICATE, Math.max(0, (spend.get("referee") ?? 0) - auditBilled - pairBilled)],
+    [REFEREE_ADJUDICATE, Math.max(0, (spend.get("referee") ?? 0) - auditBilled - pairBilled - batchBilled)],
     ...(pairRow.runs > 0 || pairRow.turns > 0 || pairBilled > 0
       ? ([[REFEREE_PAIR, pairBilled]] as const)
       : []),
+    ...(rowOf(REFEREE_BATCH).runs > 0 ? ([[REFEREE_BATCH, batchBilled]] as const) : []),
   ];
   const rows = billedBy.map(([role, billed]) => ({ role, ...rowOf(role), billed }));
   const totalBilled = sum(rows.map((r) => r.billed));

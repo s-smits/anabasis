@@ -14,7 +14,7 @@ const PLAN: Plan = {
   patience: 2,
   unprepared: false,
   practice: null,
-  wanted: { target: 8, level: 0.1, solves: 2 },
+  wanted: { target: 8, level: 0.1, solves: 2, judged: false },
   prompted: false,
   admits: [],
   left: null,
@@ -23,6 +23,7 @@ const PLAN: Plan = {
 
 const examFin = (session: string, heldIds: readonly string[] = [], ended = "finished") =>
   ev("exam.finished", { session, ended, held: [...heldIds] });
+const repaired = (from: string, to: string) => ev("referee.repair", { from, to });
 const promotedH1 = () => ev("harness.promoted", { harness: "h-1", from: STARTER, rests: [] });
 const released = (version: string) => ev("task.state", { version, state: "released" });
 const checkpoint = (session: string, harness: string) => ev("build.checkpoint", { session, harness });
@@ -432,6 +433,7 @@ describe("scheduler decision boundaries", () => {
       [[...pair, examFin("x-1"), examFin("x-2")], stopsOn],
       [[...start, examFin("x-1"), examFin("x-2"), FROZEN_PAIR], goesOn],
       [[...pair, examFin("x-1"), ...held("n-1"), examFin("x-2", ["n-1"]), examFin("x-3")], goesOn],
+      [[...pair, examFin("x-1"), ...held("n-2"), repaired("n-1", "n-2"), examFin("x-2", ["n-1"])], goesOn],
       [[...pair, examFin("x-1", [], "killed"), examFin("x-2", [], "killed")], goesOn],
       [[...pair, ...closed, ...["r-1", "r-2"].flatMap((id) => [...sibling(id), examFin(id, [id])])], stopsOn],
       [[CHECKED, FROZEN, examFin("x-1")], { move: "examine", code: "tasks" }],
@@ -544,7 +546,7 @@ describe("scheduler decision boundaries", () => {
         valid: { old: [0, 5, 10], fresh: [0, 5, 10], informative: { old: 5, fresh: 5 } },
       }),
     ];
-    const strict = { ...PLAN, patience: 1, wanted: { target: 20, level: 0.02, solves: 2 } };
+    const strict = { ...PLAN, patience: 1, wanted: { ...PLAN.wanted, target: 20, level: 0.02 } };
     expect(nextAction(lowRoomAt002, strict)).toMatchObject({ code: "no-room", move: "end" });
     const enoughRoomAt002 = [
       ...defectLog,

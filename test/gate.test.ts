@@ -1045,7 +1045,7 @@ describe("release proofs", () => {
     }
   });
 
-  it("rejects observed responseModel degradation and unaudited or tampered checker extensions in release proofs", () => {
+  it("rejects a degraded response model, a torn log and domains no two families share in release proofs", () => {
     const codex = writeProofRun("codex-ext-ok", { family: "openai-codex", confirmed: 1 });
     const degraded = writeProofRun("claude-degraded-model", {
       family: "claude",
@@ -1080,17 +1080,6 @@ describe("release proofs", () => {
       },
     });
     expect(check("v0.16.1", [errorTurn, codex]).met).toBe(true);
-
-    const unadmittedTask = writeProofRun("claude-unadmitted-ext", {
-      family: "claude",
-      confirmed: 1,
-      tail: ({ emit }) => {
-        emit("task.proposed", { version: "v-ext", taskId: "x-1-001", checker: "e".repeat(64) });
-      },
-    });
-    const badExt = check("v0.16.1", [unadmittedTask, codex]);
-    expect(badExt.met).toBe(false);
-    expect(badExt.notes.join("\n")).toContain("unadmitted task checker");
 
     const tornProof = writeProofRun("claude-torn-tail", { family: "claude", confirmed: 1 });
     writeFileSync(

@@ -36,6 +36,7 @@ import { join } from "../src/meta/path.ts";
 import { killProcessGroupId } from "../src/meta/subprocess.ts";
 import { hostScratch, releaseRoot } from "../src/sandbox/policy.ts";
 import { lay } from "./helpers/lay.ts";
+import { sixPoints } from "./helpers/points.ts";
 
 const MARK = `ana-verify-${crypto.randomUUID().slice(0, 8)}`;
 const LINGER = `linger-${MARK}`;
@@ -650,7 +651,10 @@ describe.skipIf(!osIsolationSupport().ok)("the objective", () => {
 
   it("never shows a check what only the Judge weighs", async () => {
     const built = { ...task("plain", { mode: "keys" }), hidden: { truth: 10 } };
-    for (const hidden of [built.hidden, { ...built.hidden, unasked: ["one point", "another"] }])
+    for (const hidden of [
+      built.hidden,
+      { ...built.hidden, points: sixPoints(), unasked: ["an older point"] },
+    ])
       expect(await measured({ ...built, hidden }, { value: 7 })).toEqual({ kind: "pass", objective: 1 });
   });
 

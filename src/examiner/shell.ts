@@ -223,10 +223,12 @@ export function showPlainWork(
         { answer: null, files: readAnswerFiles(log, files) },
         true,
       );
-    const scores = tries.map(({ kind, checker }) => ({
+    const scores = tries.map(({ kind, checker, marked }) => ({
       valid: kind === "pass",
       score: objectiveOf(checker),
       items: scoresOf(checker),
+      points:
+        marked === undefined ? null : { share: marked.share, marks: marked.marks.map((one) => ({ ...one })) },
     }));
     replaceFile(join(into, taskId, "scores.json"), `${capturedJsonStringify(scores, null, 2)}\n`);
   }

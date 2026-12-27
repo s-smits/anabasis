@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { normalizeContext } from "@earendil-works/pi-ai";
-import { judgePair } from "../src/audit/judge.ts";
+import { markAnswer } from "../src/audit/judge.ts";
 import { append, LOG_FILE, read } from "../src/kernel/log.ts";
 import type { TaskPackage } from "../src/kernel/task.ts";
 import type { Ending } from "../src/kernel/solve.ts";
@@ -25,6 +25,7 @@ import { seed, seedCampaign, snapshotCampaign } from "../tools/runs/manage.ts";
 import { draftCommand } from "../tools/eval/draft.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
 import { lay } from "./helpers/lay.ts";
+import { sixPoints } from "./helpers/points.ts";
 
 const FIXTURE = new URL("./fixtures/harness-min", import.meta.url).pathname;
 const root = realpathSync(mkdtempSync(join(tmpdir(), "ana-rehearse-")));
@@ -206,24 +207,27 @@ describe("scripted solves", () => {
     ).toThrow("is no seed");
   });
 
-  it("are judged by their text alone, whichever is shown first", async () => {
+  it("are marked by their text alone", async () => {
     const folder = campaignAt("judged", []);
     writeFileSync(join(folder, SEED_FILE), "{}");
     const { campaign, log } = campaignOver(folder);
     const { judge } = scriptedSeats(SCRIPT, graded, [])(campaign, { builder: undefined, reference: FIXTURE });
     if (judge === undefined) throw new Error("no scripted judge");
-    const task = { taskId: "t-1", family: "fixture", publicInput: { base: 2 }, hidden: null };
+    const task = {
+      taskId: "t-1",
+      family: "fixture",
+      publicInput: { base: 2 },
+      hidden: { points: sixPoints() },
+    };
     for (const [solve, memo] of Object.entries({ "s-1": "one", "s-2": "two", "s-3": "one" }))
       append(log, "verdict", { solve, task: "t-1", kind: "pass", answer: { memo } });
     const contract = { answerFormat: {}, conventions: "", rules: [], scope: "Memos." };
-    for (const [first, second] of [
-      ["s-1", "s-2"],
-      ["s-2", "s-1"],
-      ["s-1", "s-3"],
-    ] as const)
-      await judgePair(judge, { log, comparison: "g-1", task, contract, first, second });
-    const said = read(log).flatMap(({ kind, data }) => (kind === "referee.pair" ? [Number(data.judge)] : []));
-    expect(said.map(Math.abs)).toEqual([1, 1, 0]);
-    expect(said[0]).toBe(-(said[1] ?? 0));
+    for (const solve of ["s-1", "s-2", "s-3"])
+      await markAnswer(judge, { log, comparison: "g-1", task, contract, solve });
+    const [one, two, same] = read(log).flatMap(({ kind, data }) =>
+      kind === "referee.marks" ? [data.share] : [],
+    );
+    expect(same).toBe(one);
+    expect(two).not.toBe(one);
   });
 });

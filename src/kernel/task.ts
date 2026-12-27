@@ -15,8 +15,9 @@ import {
 import { join } from "../meta/path.ts";
 import { errorMessage } from "../meta/process.ts";
 import { DELIVERABLES, fileRowBytes, isReservedWorkspacePath, TASK_FILES } from "./answer-files.ts";
-import { type Contract, isWorkspaceContract } from "./contract.ts";
+import { type Contract, hasJudge, isWorkspaceContract } from "./contract.ts";
 import type { EventKind, LogEvent } from "./log.ts";
+import { pointsFault } from "./points.ts";
 import {
   applicableTruthChecks,
   checkEvaluationRequest,
@@ -209,6 +210,8 @@ function packageFault(contract: Contract, task: TaskPackage): string | null {
   if (fileFault !== null) return fileFault;
   const unbriefed = instructionFault(contract, task.publicInput);
   if (unbriefed !== null) return unbriefed;
+  const unmarkable = hasJudge(contract.objective) ? pointsFault(task.hidden) : null;
+  if (unmarkable !== null) return unmarkable;
   const inlineBytes = Buffer.byteLength(
     capturedJsonStringify(openedFrom(task.publicInput, scanned.byIndex), null, 2),
     "utf8",

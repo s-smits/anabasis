@@ -15,7 +15,6 @@ import {
   ranWith,
   writeReceipt,
 } from "../tools/runs/receipt.ts";
-import { localCatalogue } from "../tools/runs/snapshots.ts";
 import { source } from "../tools/runs/view.ts";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "ana-runs-receipt-")));
@@ -165,13 +164,5 @@ describe("a launched run", () => {
       expect(activePauseSince(ev, launchOf(log, ev).index, Date.now())?.event.data.why).toBe(
         "after relaunch",
       );
-
-    const prev = process.cwd();
-    process.chdir(repo);
-    try {
-      expect(localCatalogue().find(({ name }) => name === "pause-align")?.project).toBe("buffer");
-    } finally {
-      process.chdir(prev);
-    }
   });
 });

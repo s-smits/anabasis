@@ -1,4 +1,4 @@
-import { recordCondition, settingId } from "../src/kernel/solves.ts";
+import { settingId } from "../src/kernel/solves.ts";
 import { afterAll, beforeEach, describe, expect, it, setDefaultTimeout, spyOn } from "bun:test";
 import { hold, release } from "../src/meta/subprocess.ts";
 import { append, eventsOf, read } from "../src/kernel/log.ts";
@@ -27,7 +27,7 @@ import { errorMessage, runtimeProcess } from "../src/meta/process.ts";
 import { dirname, join, resolve } from "../src/meta/path.ts";
 import { isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { openHarness } from "../src/harness/programs.ts";
-import { JUDGE_PAIR_PRIOR_DOLLARS, refusals, Refused, stopRule } from "../src/campaign/admission.ts";
+import { JUDGING_PRIOR_DOLLARS, refusals, stopRule } from "../src/campaign/admission.ts";
 import {
   codeOf,
   FOLLOWED,
@@ -53,7 +53,6 @@ import {
 import { contractHash } from "../src/kernel/contract.ts";
 import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
 import { condition as testCondition } from "./helpers/examiner-seat.ts";
-import { conditionOf } from "./helpers/logged-round.ts";
 import { sessionCommand } from "../tools/campaign/session.ts";
 import { lay } from "./helpers/lay.ts";
 
@@ -68,11 +67,10 @@ const STARTER_DRAW = `${NAME}-starter-draw`;
 const FRESH_INC = `${NAME}-fresh-inc`;
 const PROVEN = `${NAME}-proven`;
 const UNPROVEN = `${NAME}-unproven`;
-const UNRECORDED = `${NAME}-unrecorded`;
 const TASKS = fixtureTasks(7);
 const PACK = ["--name", NAME];
 const folderOf = (name: string) => join(REPO, ".ana", "d2", name);
-for (const name of [FRESH, UNRECORDED]) layOutPack(folderOf(name), TASKS, 1);
+layOutPack(folderOf(FRESH), TASKS, 1);
 
 setDefaultTimeout(60_000);
 
@@ -100,7 +98,7 @@ const rehearsal =
 
 afterAll(() => {
   rmSync(root, { recursive: true, force: true });
-  for (const name of [NAME, FRESH, STARTER_DRAW, FRESH_INC, PROVEN, UNPROVEN, UNRECORDED]) {
+  for (const name of [NAME, FRESH, STARTER_DRAW, FRESH_INC, PROVEN, UNPROVEN]) {
     rmSync(folderOf(name), { recursive: true, force: true });
   }
 });
@@ -245,10 +243,12 @@ describe("a campaign", () => {
     expect(packages.get(extra)).toMatchObject({ taskId: "x-1-001", hidden: { seed: 1 }, ruleIds: ["R1"] });
     expect(versions.every((version) => packages.has(version))).toBe(true);
     expect(packageOf(extra)).toMatchObject({ taskId: "x-1-001" });
-    const { pair, auditor } = campaign.reviewers(campaign.reader(campaign.test.model, "medium"));
+    const { mark, auditor } = campaign.reviewers(campaign.reader(campaign.test.model, "medium"));
     await expect(auditor("s-none", packageOf(extra), new AbortController().signal)).rejects.toThrow("s-none");
-    const unsolved = { comparison: "g-1", first: "s-none", second: "s-none" };
-    await expect(pair(packageOf(extra), unsolved, new AbortController().signal)).rejects.toThrow("s-none");
+    const unsolved = { comparison: "g-1", solve: "s-none" };
+    await expect(mark(packageOf(extra), unsolved, new AbortController().signal)).rejects.toThrow(
+      "x-1-001 cannot be marked",
+    );
     const events = read(campaign.log).length;
     expect(await prepare()).toBe(summary);
     expect(read(campaign.log)).toHaveLength(events);
@@ -280,8 +280,9 @@ describe("a campaign", () => {
           log,
           repoRoot: REPO,
           sharedDir: join(dir, "shared"),
+          tests: join(dir, "tests"),
           contract: { objective: { quantity: "score", direction: "higher" } },
-          place: "before",
+          place: last === null ? "before" : "after",
           last,
           old: "a",
           fresh: "a",
@@ -723,26 +724,6 @@ describe("a campaign", () => {
     expect(read(campaign.log).some(({ data }) => data.session === "z-4")).toBe(false);
   });
 
-  it("refuses a paid command's first record of another setting as it opens the campaign, and no rehearsal's", async () => {
-    const campaign = await openCampaign({ ...ARGS, name: UNRECORDED });
-    const condition = recordCondition(campaign.log, conditionOf("v-1", "h-1", { modelTurns: 15 }));
-    append(campaign.log, "solve.started", { solve: "s-1", condition });
-    const before = read(campaign.log).length;
-    const flags = ["--name", UNRECORDED, "--cap", "100", "--reviewer", SERVED];
-    const refusal = await sessionCommand([...flags, "--session", "u-1", "--builder", SERVED]).catch(
-      (error: unknown) => (error instanceof Refused ? "the admission's" : errorMessage(error)),
-    );
-    expect(refusal).toContain("records no setting yet, and this command names another");
-    expect(refusal).toContain("--solve-model-turns 15");
-    await expect(checkpointCommand(["--id", "u-2", ...flags])).rejects.toThrow("records no setting yet");
-    expect(read(campaign.log)).toHaveLength(before);
-    await expect(
-      sessionCommand(
-        [...flags, "--session", "u-1"],
-        rehearsal(() => undefined),
-      ),
-    ).rejects.toThrow("name --builder");
-  });
   it("logs a held-out task feasible where its accepted answer passes today's checks, and no other", async () => {
     const preparedUnder = async (name: string, check: string) => {
       layOutDraft(folderOf(name), {
@@ -773,20 +754,22 @@ describe("a campaign", () => {
 
 describe("the judged comparison's reserve", () => {
   it("adds its judging to the test's price, so a cap the solves alone fit refuses a judged comparison", () => {
-    for (const [solves, pairsPerTask] of [
-      [1, 1],
-      [2, 3],
-      [3, 3],
-      [4, 6],
-    ] as const) {
+    for (const solves of [1, 2, 3, 4]) {
       for (const [held, priced] of [
         [6, 15],
         [12, 15],
         [30, 20],
       ] as const) {
-        const supply = { held, awaiting: 0, released: 0, faults: 0, frozen: true, billed: 1 };
+        const supply = {
+          held,
+          released: 0,
+          faults: 0,
+          frozen: true,
+          billed: 1,
+          markCost: JUDGING_PRIOR_DOLLARS,
+        };
         const solvesPrice = 2 * priced * solves;
-        const judging = pairsPerTask * JUDGE_PAIR_PRIOR_DOLLARS * priced;
+        const judging = 2 * solves * JUDGING_PRIOR_DOLLARS * priced;
         const short = (judged: boolean, dollars: number) =>
           refusals(
             { ...supply, stop: stopRule([]) },

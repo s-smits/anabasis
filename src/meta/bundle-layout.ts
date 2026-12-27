@@ -28,6 +28,18 @@ export const TOOL_TREE_SETUP = "setup";
 
 export const AGENTS_MD = "AGENTS.md";
 
+export const HOOK_NAMES = ["start", "after_command", "before_submit"] as const;
+
+export type HookName = (typeof HOOK_NAMES)[number];
+
+export const HOOKS: Readonly<Record<HookName, { readonly seconds: number; readonly bytes: number }>> = {
+  start: { seconds: 30, bytes: 4000 },
+  after_command: { seconds: 10, bytes: 1200 },
+  before_submit: { seconds: 30, bytes: 4096 },
+};
+
+export const isHookPath = (path: string): boolean => HOOK_NAMES.some((name) => path === `hooks/${name}`);
+
 export const CODING_TOOLS = ["read", "bash", "edit", "write"] as const;
 
 export const BYTECODE = /(^|\/)__pycache__(\/|$)/u;

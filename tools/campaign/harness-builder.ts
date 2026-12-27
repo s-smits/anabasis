@@ -1,4 +1,5 @@
 import { backends } from "#src/agent/backends/models.ts";
+import { reviewWritten } from "#src/audit/batch.ts";
 import { nextAction } from "#src/campaign/scheduler.ts";
 import { decidedLine, type ScheduledAction } from "#src/campaign/admission.ts";
 import {
@@ -21,7 +22,6 @@ import {
   TRACE_KINDS,
 } from "#src/kernel/log.ts";
 import { endedData, endedOf, pendingDecision } from "#src/kernel/reports.ts";
-import { solverLast } from "#src/kernel/solves.ts";
 import { cutSessions } from "#src/kernel/trace.ts";
 import { comparisonFloor, sizeLines } from "#src/kernel/compare.ts";
 import { existsSync, mkdirSync } from "#src/meta/filesystem.ts";
@@ -45,7 +45,6 @@ import { bunFault, standing } from "../runs/registry.ts";
 import {
   type AskedSetting,
   campaignLog,
-  firstRecord,
   keepSetting,
   LIMITS,
   modelNamed,
@@ -83,7 +82,7 @@ import {
   waitPaused,
 } from "./campaign-terms.ts";
 import { runClose } from "./close.ts";
-import { type Campaign, runCheckpoint, runSession, SESSION_OPTIONS, solved } from "./round.ts";
+import { type Campaign, runCheckpoint, runSession, SESSION_OPTIONS, solved, taskReviewOf } from "./round.ts";
 
 const ENDED = "campaign.ended";
 
@@ -162,9 +161,15 @@ async function make(decided: Made, turn: Turn, ctx: Making): Promise<void> {
     return;
   }
   const built = comparisonOf(decided, turn);
+  const { reference, reviewer } = built;
+  const campaign = await open();
+  if (decided.id === undefined) {
+    const { practiceReviewer } = turn.held(campaign, { builder: undefined, reference });
+    if (await reviewWritten(log, taskReviewOf(campaign, reviewer, practiceReviewer))) return;
+  }
   begin(built.moved);
   if (atPause(ctx)) return;
-  await runCheckpoint({ ...built, campaign: await open(), setting, seated: turn.held });
+  await runCheckpoint({ ...built, campaign, setting, seated: turn.held });
 }
 
 function examLines(
@@ -312,7 +317,7 @@ function settingOf(log: string, given: Values): AskedSetting {
   const events = readCompact(log, CALL_KINDS);
   const recorded = recordedSetting(events);
   const solver = recorded === null ? openingOf(events)?.solver : undefined;
-  const asked = settingAsked(
+  return settingAsked(
     {
       solver: given.solver ?? solver?.model,
       "solver-effort": given["solver-effort"] ?? solver?.effort,
@@ -324,9 +329,6 @@ function settingOf(log: string, given: Values): AskedSetting {
     },
     recorded,
   );
-  const unrecorded = firstRecord(asked, asked.named, solverLast(events));
-  if (unrecorded !== undefined) throw new Error(unrecorded);
-  return asked;
 }
 
 async function served(opening: Opening, paid: "paid" | "scripted", named?: string): Promise<void> {

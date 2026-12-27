@@ -494,9 +494,7 @@ function updateTaskset(desk: Desk): AgentTool {
         }
         const health = desk.refreshOpening();
         lines.push(
-          health.includes("Target met.")
-            ? `${String(desk.proposed)} proposed in this session.`
-            : `${String(desk.proposed)} proposed in this session (room for ${String(room(desk))} more).`,
+          `${String(desk.proposed)} proposed in this session (room for ${String(room(desk))} more).`,
           health,
         );
         if (room(desk) === 0)

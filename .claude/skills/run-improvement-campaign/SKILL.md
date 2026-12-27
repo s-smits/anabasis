@@ -14,6 +14,7 @@ description: "Improve Anabasis from one campaign to the next: forecast a run, la
 - Keep as many runs live as the operator allows, and let them differ as widely as they can: backend, domain or one part.
 - Have the next version built, reviewed, forecast and previewed **before** a run pauses. Read the newest comparison before you launch it, and check that it does not carry the fault that comparison showed.
 - Never change or stop a live run to repair it. The repair goes into the next run.
+- Set up a wait for every event you expect, one regular check every two hours for what no wait sees, and loose reminders for what has only a time. [Wakes](references/wakes.md) says which to set for each event, what to do when it fires and what comes next. Change them as the plan changes. After a compaction or restart, compare them with `ACTIVE.md` and the live runs first.
 
 ## 2. Forecast
 
@@ -33,7 +34,7 @@ After the launch you may add forecasts with the time and what you knew. At the p
 3. Launch from the tested, published commit and tag it, so that a restack cannot lose it. Restack and polish the pull request afterwards. Look for an active or stopped run of the same name, then preview the exact request with host, payer, seats, limits and `--ablation` ([run-management](../run-management/SKILL.md)). A preview for another host confirms only the placement, so check the Judge's login there yourself.
 4. Add `--yes` once. After an unclear answer, check the host before you try again. A second run is worse than a late one.
 5. Check `--ablation`, commit and seats in the receipt, not in your command. Give the forecast file the run's real name.
-6. Arm one wait with a limit, on the host that writes the log: `bun .claude/skills/run-improvement-campaign/scripts/until.ts <run> --at comparison.reported:1 --hours 5`. Use `:2` for the second. The hours count from the opening. A first comparison usually takes three to four hours. Reaching the limit asks you to look. It is no reason to pause.
+6. Set up the first wait from [Wakes](references/wakes.md) in the same turn. A first comparison usually takes three to four hours. When the wait ends on its hours or on silence, look. Neither is a reason to pause.
 
 ## 4. Read the comparison yourself
 
@@ -51,13 +52,13 @@ Read it in full before you ask anyone else, in this order:
 These readers count most of it, so write no script for that:
 
 1. `bun .claude/skills/comparison-reading/scripts/reading.ts <run> --comparison g-1`: the test, what decided it, the A/A control and the room on each side
-2. `bun run wri reader pairs --log <log>`: the Judge's clear votes for and against the new harness, and votes that changed with the reading order
+2. `bun run wri reader pairs --log <log>`: how many answers were marked, the median share of points and the points missed (in older logs the Judge's votes)
 3. `bun run wri reader execution --log <log>`: turns, cost, time and tool errors on each side
 4. `bun run wri reader practice --log <log>`: what the Builder tried before the freeze, and with which harness
 5. `bun run wri reader calls --log <log>`: the `toolset` lines at the end count the solves that used each tool. They need the harness's `states/` folder beside the log
 6. `bun run wri reader rejections --log <log>`, and for each refusal the answer itself
 
-No reader prints the Judge's reasons. Read `comparison` of each `record_vote` call in the log (`holistic_reason` in older logs), and sort the clear votes before you look which side was which.
+Read `marks` of each `referee.marks` event: the place shows why a point counted or not. Sort the points by how often each side missed them before you look which side was which. In older logs the reasons are in `comparison` of each `record_vote` call. `referee.repair` and `referee.batch` say what the Auditor changed or returned before the tasks counted.
 
 Name the strongest other explanation before you settle on a cause. Missing data belongs to the reader until you have checked the action itself.
 
@@ -120,7 +121,7 @@ Take an unlanded change out of the stack and close it. Leave a commit that a run
 
 ## 9. Hand on
 
-Keep `ACTIVE.md` at 30 lines or fewer by replacing old ones: what the operator allowed in their own words, decisions, mistakes not to repeat. Counts and dropped ideas go in a dated folder beside it. Read the clock before you write a time.
+Keep `ACTIVE.md` at 30 lines or fewer by replacing old ones: what the operator allowed in their own words, the wakes that are set, decisions, mistakes not to repeat. Counts and dropped ideas go in a dated folder beside it. Read the clock before you write a time.
 
 ## Traps
 

@@ -4,7 +4,7 @@ import { manifestOf } from "#src/kernel/answer-files.ts";
 import {
   decidedBy,
   differenceOf,
-  isSignificant,
+  isStepResult,
   type ObjectiveRule,
   objectiveScoreDelta,
   type Paired,
@@ -344,14 +344,27 @@ function judgeBiasLines(
   ];
 }
 
+function markLine(session: string, marked: readonly JsonObject[]): string {
+  const shares = marked.map((d) => d.share).filter(isNumber);
+  const marks = marked.flatMap((d) => asArray(d.marks).map(asRecord));
+  const missed = marks.filter((mark) => mark?.met === false).length;
+  const billed = marked.reduce((sum, d) => sum + numberOf(d.billed), 0);
+  return `== ${session} judge: ${String(shares.length)}/${String(marked.length)} answers marked, median share ${(median(shares) ?? 0).toFixed(3)}, ${String(shares.filter((share) => share === 1).length)} with every point, ${String(missed)}/${String(marks.length)} points missed, billed $${billed.toFixed(2)}`;
+}
+
 function judgeSummaryOf(
   events: readonly LogEvent[],
   session: string,
   bias: ReturnType<typeof judgeBiasIndex>,
 ): string[] {
-  const ofSession = (kind: "referee.pair" | "referee.brief") =>
+  const ofSession = (kind: "referee.pair" | "referee.brief" | "referee.marks") =>
     eventsOf(events, kind).flatMap(({ event: { data } }) => (data.comparison === session ? [data] : []));
-  const [pairs, briefs] = [ofSession("referee.pair"), ofSession("referee.brief")];
+  const [pairs, briefs, marked] = [
+    ofSession("referee.pair"),
+    ofSession("referee.brief"),
+    ofSession("referee.marks"),
+  ];
+  if (marked.length > 0) return [markLine(session, marked)];
   if (pairs.length === 0 && briefs.length === 0) {
     return [];
   }
@@ -658,7 +671,7 @@ function reportedScoreLines(
   const noiseOmitted = noiseRec?.judging === "omitted";
   const noted = asNumbers(noiseRec?.differences);
   const aaSummary = noiseOmitted ? "judging omitted; code-only" : formatTestSummary(data.noise, method);
-  const step = isSignificant(recorded, level, method);
+  const step = isStepResult(recorded, level, method, asRecord(data.scored)?.vetoed === true);
   const repeat = repeatLine(pairs, ctx.verdicts);
   const beatsAll = (p: Paired) =>
     p.fresh.every((fv, f) =>

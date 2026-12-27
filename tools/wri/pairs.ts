@@ -246,8 +246,8 @@ export function sideGap(
 ): SideGap {
   const gaps: AuthorGap[] = [];
   let unread = 0;
-  for (const { task, objective } of pairs) {
-    if (objective === undefined) continue;
+  for (const { task, objective, marked } of pairs) {
+    if (objective === undefined || marked?.code === null) continue;
     const measure = median(objective[side].filter(isNumber));
     if (measure === null) continue;
     const best = bests.get(task);
@@ -446,7 +446,7 @@ function pairSummaryLines(
       ? "solve halves: not split, fewer than two rollouts per arm"
       : `solve halves (descriptive only): first rollouts ${half(0)}, second rollouts ${half(1)}`;
   const retained = pairs.filter(({ task }) => ctx.retained.has(task)).length;
-  const authorLine = pairs.some(({ objective }) => objective !== undefined)
+  const authorLine = pairs.some(({ objective, marked }) => objective !== undefined && marked?.code !== null)
     ? [
         `== ${ctx.session} vs author best: old ${formatSideGap(sideGap(pairs, "old", ctx.bests))}; new ${formatSideGap(sideGap(pairs, "fresh", ctx.bests))}`,
       ]

@@ -41,9 +41,9 @@ def _call_fn(fn, *args):
     pos = sum(p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD) for p in ps)
     return fn(*args[:len(args) if any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in ps) else min(len(args), pos)])
 
-def _write_all(fd, data):
+def _write_all(fd, data, write=os.write):
     off = 0
-    while off < len(data): off += os.write(fd, data[off:])
+    while off < len(data): off += write(fd, data[off:])
 
 def _try(fn, *args):
     try: fn(*args)
@@ -126,8 +126,8 @@ def _main():
     cell = json.loads(sys.stdin.read())
     dn = os.open(os.devnull, os.O_RDONLY); os.dup2(dn, 0); os.close(dn)
     secret = [out_fd, cell.pop("sentinel")]; del out_fd
-    prog, rdir, tmap, ceil_ms, check_ms = cell["program"], cell["running"], cell["tools"], float(cell["toolCeilingMs"]), int(cell["checkMs"])
-    width, scale, req, seq = max(1, int(cell.get("width", 4))), cell.get("objectiveScale"), cell["request"], 0
+    prog, tmap, ceil_ms, check_ms = cell["program"], cell["tools"], float(cell["toolCeilingMs"]), int(cell["checkMs"])
+    width, scale, req = max(1, int(cell.get("width", 4))), cell.get("objectiveScale"), cell["request"]
 
     def sig_child(pid, sig):
         try: os.killpg(pid, sig)
@@ -143,7 +143,6 @@ def _main():
         sig_child(pid, signal.SIGKILL); _try(os.waitpid, pid, 0)
 
     def run_batch(items, kind):
-        nonlocal seq
         if not items: return []
         results, pending, active, reaping = [None] * len(items), list(enumerate(items)), {}, []
         def cleanup():
@@ -152,13 +151,12 @@ def _main():
             for fd in list(active): _try(os.close, fd)
             active.clear(); reaping.clear()
             for slot in slots: sig_child(slot["pid"], signal.SIGTERM)
-            for slot in slots: stop_child(slot["pid"]); _try(os.unlink, slot["m"])
+            for slot in slots: stop_child(slot["pid"])
         prev = signal.signal(signal.SIGTERM, lambda _s, _f: (cleanup(), os._exit(143)))
 
         def launch():
-            nonlocal seq
             while pending and len(active) + len(reaping) < width:
-                idx, item = pending.pop(0); seq += 1; marker = os.path.join(rdir, f"{seq}.run"); r_fd, w_fd = os.pipe()
+                idx, item = pending.pop(0); r_fd, w_fd = os.pipe()
                 signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM}); pid = None
                 try:
                     pid = os.fork()
@@ -170,17 +168,16 @@ def _main():
                             _run_child(prog, item, kind, tmap, ceil_ms, scale, req, w_fd)
                         finally: os._exit(1)
                     os.close(w_fd); w_fd = -1; os.set_blocking(r_fd, False)
-                    with open(marker, "w", encoding="utf-8") as h: h.write(f"{seq}\n{'objective' if kind != 'check' else item['checkId']}")
-                    active[r_fd] = {"i": idx, "pid": pid, "c": [], "dl": time.monotonic() + check_ms / 1000.0, "m": marker, "n": _named(kind, item["checkId"])}
+                    active[r_fd] = {"i": idx, "pid": pid, "c": [], "dl": time.monotonic() + check_ms / 1000.0, "n": _named(kind, item["checkId"])}
                 except BaseException:
                     if w_fd >= 0: _try(os.close, w_fd)
                     _try(os.close, r_fd)
                     if pid: stop_child(pid)
-                    _try(os.unlink, marker); raise
+                    raise
                 finally: signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
 
         def record(slot, st, timed_out):
-            sig_child(slot["pid"], signal.SIGKILL); _try(os.unlink, slot["m"])
+            sig_child(slot["pid"], signal.SIGKILL)
             if timed_out: results[slot["i"]] = {"faulty": f"{slot['n']} timed out after {check_ms} ms"}; return
             raw = b"".join(slot["c"]).decode("utf-8", "replace").strip()
             try: parsed = json.loads(raw) if raw else None

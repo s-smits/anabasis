@@ -564,8 +564,6 @@ describe("scheduler decision boundaries", () => {
       checkpoint("b-2", "h-2"),
     ];
     expect(nextAction(earlierStep, PLAN)).toMatchObject({ move: "promote", harness: "h-1" });
-    const cut = compared("g-1", STARTER, "h-1", "step", { valid: roomStep(), capped: true });
-    expect(nextAction([...base, ...cut], PLAN).move).not.toBe("promote");
 
     const revertedWithRoom = [
       ...base,

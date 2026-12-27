@@ -1,4 +1,4 @@
-import { starterIn } from "../campaign/climb.ts";
+import { byReference, starterIn } from "../campaign/climb.ts";
 import {
   type Paired,
   remainingCodeHeadroom,
@@ -14,6 +14,7 @@ import {
   familySizes,
   type MarkedAnswer,
   marksOf,
+  passed,
   proposalsOf,
   ranUnder,
   solvesIn,
@@ -177,17 +178,16 @@ function draftReview(data: JsonObject): Review {
 }
 
 export function reviewsOf(events: readonly LogEvent[]): Review[] {
-  const plain = starterIn(events);
-  const reported = new Set(lastReports(events, "all").map(({ session }) => session));
-  const harnessOf = new Map(ranUnder(events).map(({ id, under }) => [id, under.harness]));
-  const comparisonOf = new Map(solvesIn(events).map(({ id, start }) => [id, asString(start.comparison)]));
+  const own = new Map(
+    ranUnder(events)
+      .filter(byReference(events))
+      .map(({ id, start }) => [id, asString(start.comparison)]),
+  );
   const stands = effectiveRulings(events);
   const findingOf = (data: JsonObject) => {
     const solve = textOf(data.solve);
-    const cmp = comparisonOf.get(solve);
-    if (harnessOf.get(solve) !== plain || cmp === undefined || (cmp !== null && !reported.has(cmp)))
-      return null;
-    return { solve, from: asString(data.reusedFrom), cmp };
+    const cmp = own.get(solve);
+    return cmp === undefined ? null : { solve, from: asString(data.reusedFrom), cmp };
   };
   const findings = eventsOf(events, FINDING).flatMap(({ event }) => findingOf(event.data) ?? []);
   const primaries = new Set(findings.filter(({ from }) => from === null).map(({ solve }) => solve));
@@ -195,11 +195,7 @@ export function reviewsOf(events: readonly LogEvent[]): Review[] {
     .flatMap(({ event: { kind, data } }): Review[] => {
       if (kind === DRAFT) return [draftReview(data)];
       const hit = findingOf(data);
-      if (
-        hit === null ||
-        (hit.from !== null && (harnessOf.get(hit.from) !== plain || primaries.has(hit.from)))
-      )
-        return [];
+      if (hit === null || (hit.from !== null && (!own.has(hit.from) || primaries.has(hit.from)))) return [];
       return [
         findingReview(
           data,
@@ -275,7 +271,7 @@ function tracesAndFaults(
   verdicts: ReturnType<typeof verdictsOf>,
 ) {
   const stands = effectiveRulings(events);
-  const passed = (id: string) => verdicts.get(id)?.checker?.kind === "pass";
+  const accepted = (id: string) => verdicts.get(id)?.checker?.kind === "pass";
   const tried = new Set(calibrationsOf(events).map(({ id }) => id));
   const flagged = new Map<string, string>();
   const chosen = new Map<string, ReturnType<typeof ranUnder>[number]>();
@@ -287,7 +283,7 @@ function tracesAndFaults(
       if (reason !== "") flagged.set(solve.under.task, reason);
     }
     const held = chosen.get(solve.under.task);
-    if (solve.end !== null && (held === undefined || passed(solve.id) || !passed(held.id)))
+    if (solve.end !== null && (held === undefined || accepted(solve.id) || !accepted(held.id)))
       chosen.set(solve.under.task, solve);
   }
   const faulted = new Map<string, Set<string>>();
@@ -318,7 +314,7 @@ function tracesAndFaults(
       return [
         task,
         {
-          valid: passed(solve.id),
+          valid: accepted(solve.id),
           turns: asNumber(solve.end?.turns),
           ...keyIfDefined("deliveredFiles", files.length > 0 ? files.length : undefined),
           ...keyIfDefined("emptyDeliverables", empty > 0 ? empty : undefined),
@@ -349,18 +345,25 @@ export function triesIn(events: readonly LogEvent[]) {
 }
 
 export function plainWork(events: readonly LogEvent[]) {
-  const starter = starterIn(events);
-  const report = lastReports(events, "all").findLast(
-    ({ data }) =>
-      starter !== null && data.scored !== null && (data.old === starter || data.fresh === starter),
-  );
-  if (report === undefined) return null;
-  const side = report.data.old === starter ? "old" : "fresh";
-  const names = new Map(proposalsOf(events).map(({ version, taskId }) => [version, taskId]));
+  const report = lastReports(events, "all").findLast(({ data }) => data.scored !== null);
   const tryOf = triesIn(events);
+  const names = new Map(proposalsOf(events).map(({ version, taskId }) => [version, taskId]));
+  if (report === undefined) {
+    const kept = new Set(names.values());
+    const last = new Map(
+      calibrationsOf(events)
+        .filter((solve) => passed(solve) !== null && kept.has(textOf(solve.start.task)))
+        .map(({ id, start }) => [textOf(start.task), tryOf(id)] as const),
+    );
+    const tasks = [...last].map(([taskId, one]) => ({
+      taskId,
+      tries: [{ ...one, marked: one.marked && { ...one.marked, marks: [] } }],
+    }));
+    return tasks.length === 0 ? null : { session: "opening", tasks };
+  }
   const tasks = pairsReported(events, report).flatMap(({ task, solves }) => {
     const taskId = names.get(task);
-    const tries = (solves?.[side] ?? []).map(tryOf);
+    const tries = (solves?.old ?? []).map(tryOf);
     return taskId == null || tries.length === 0 ? [] : [{ taskId, tries }];
   });
   return { session: report.session, tasks };
@@ -401,7 +404,6 @@ export function referenceTrial(events: readonly LogEvent[], tried = calibrations
   return {
     lines: new Map(trials.map(({ line }) => line)),
     answers: trials.flatMap(({ answers }) => answers),
-    whole: tried[0] !== undefined && tried.every(({ ending }) => ending !== null && ending.kind !== "killed"),
   };
 }
 

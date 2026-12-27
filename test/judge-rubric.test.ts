@@ -18,7 +18,6 @@ import {
   hasMaterialRegression,
   informative,
   isReferenceSaturated,
-  JUDGE_STEP,
   judgedGain,
   judgedPairs,
   judgeIn,
@@ -26,12 +25,12 @@ import {
   needsTieBreak,
   type Paired,
   pointsOf,
-  TIE_BREAK_STEP,
   validTied,
 } from "../src/kernel/compare.ts";
 import { parseJsonAs } from "../src/meta/json-runtime.ts";
 import { assertKnownReviewer, knownReviewer, modelVendor, rubricLaneOf } from "../tools/campaign/round.ts";
 
+const [JUDGE_STEP, TIE_BREAK_STEP] = [0.15, 0.05];
 const LINE = "Names each figure's source table and the year it covers.";
 const unit = (items: readonly RubricItem[]): Objective => ({
   quantity: "rubric",
@@ -48,6 +47,8 @@ describe("the unified rubric", () => {
       objectiveLine(unit([code("a"), judge("j", criterion)])),
     );
     expect(new Set(lines).size).toBe(1);
+    expect(lines[0]).toContain("Code scores on [0, 1] make up the total for the other half. a, j (");
+    expect(objectiveLine(unit([code("a")]), "exam")).toContain("use the weights shown. a (1).");
     expect(lines[0]).toContain("j (a model marks each answer against private points, for half of the total)");
     const pure = unit([judge("j")]);
     expect(objectiveLine(pure)).not.toMatch(/weight|half/iu);

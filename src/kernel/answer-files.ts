@@ -42,17 +42,9 @@ export interface FileManifest {
 }
 
 const SHOWN_BYTES = 4096;
-export const ANSWER_FORMAT_FILE = "public/answer-format.json";
 const NAME_BYTES = 255;
 
-export const ANSWER_FILE = "answer.json";
 export const DELIVERABLES = { folder: "deliverables", count: 64, bytes: 16 * 1024 * 1024 };
-const RESERVED_ROOTS = ["public", DELIVERABLES.folder, ANSWER_FILE] as const;
-export function isReservedWorkspacePath(path: string): boolean {
-  const lower = path.toLowerCase();
-  return RESERVED_ROOTS.some((root) => lower === root || lower.startsWith(`${root}/`));
-}
-export const TASK_FILES = "public/files";
 
 function filing(): (path: string, bytes: Buffer) => AnswerFile {
   let left = DELIVERABLES.bytes;

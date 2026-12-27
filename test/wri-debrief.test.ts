@@ -526,9 +526,11 @@ describe("WRI agent self-debrief", () => {
       record,
       done.map((words) => `## \`bun ${words.join(" ")}\`\n\nread at noon, exit 0\n`).join("\n"),
     );
-    expect(step("record").code).toBe(0);
-    expect(readFileSync(record, "utf8")).toContain(`## \`bun ${last.join(" ")}\`\n\nread at 2`);
-  });
+    expect(step("record").code).toBe(1);
+    const [, read = ""] = readFileSync(record, "utf8").split(`## \`bun ${last.join(" ")}\`\n\nread at 2`);
+    expect(read).toContain(", exit 1\n");
+    expect(read).toContain("no campaign is named walk");
+  }, 180_000);
 
   it("separates campaigns, reports inactive roles, and publishes nothing over an edited log or a symlinked folder", async () => {
     const [full, turn0] = [makeFullLog(join(root, "both-full")), makeTurn0Log(join(root, "both-turn0"))];

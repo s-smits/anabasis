@@ -2,8 +2,7 @@ export const CORRECTNESS_MODEL_DIR = "correctness-model/";
 
 export const AGENT_DIR = "agent/";
 
-export const EVALUATOR_FILE = "evaluator.ts";
-export const EVALUATOR_PY_FILE = "evaluator.py";
+export const EVALUATOR_FILE = "evaluator.py";
 
 export const INSTRUCTION_FILE = "INSTRUCTION.md";
 
@@ -28,6 +27,7 @@ export const TOOL_TREE_SETUP = "setup";
 
 export const AGENTS_MD = "AGENTS.md";
 
+export const WITHDRAWN_COMMAND = "ana-tool";
 export const WITHDRAWN_HOOKS = ["hooks/start", "hooks/after_command", "hooks/before_submit"] as const;
 
 export const CODING_TOOLS = ["read", "bash", "edit", "write"] as const;

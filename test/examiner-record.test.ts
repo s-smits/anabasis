@@ -1,13 +1,14 @@
-import { ranUnder, settingId, solvesIn } from "../src/kernel/solves.ts";
+import { settingId } from "../src/kernel/solves.ts";
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { FULL_CREDIT, wakeMessage } from "../src/examiner/prompt.ts";
-import { referenceTrial, reviewsOf, taskHistory } from "../src/examiner/record.ts";
+import { reviewsOf, taskHistory } from "../src/examiner/record.ts";
 import { examine } from "../src/examiner/session.ts";
 import { writing } from "../src/examiner/write.ts";
 import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
 import type { Ending } from "../src/kernel/solve.ts";
 import { keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "../src/meta/filesystem.ts";
+import { parseJsonAs } from "../src/meta/json-runtime.ts";
 import { asRecord, isNumber, isString, type JsonObject, keyIfDefined } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
@@ -430,11 +431,6 @@ describe("a draft a pre-v0.14 session tried on the reference", () => {
     log.add("verdict", { solve: "x-1-p1", task: "tried", kind: "pass", answer: { answer: SOLVER } });
     log.add("solve.finished", { solve: "x-1-p1", ending: PASS, turns: 4, billed: 1 });
     expect(taskHistory(log.events, [fixture("tried")])).toEqual(before);
-    log.solved("x-1", "tried", "h1", [true]);
-    const whole = [[], ranUnder(log.events, solvesIn(log.events))].map(
-      (tried) => referenceTrial(log.events, tried).whole,
-    );
-    expect(whole).toEqual([false, true]);
   });
 });
 
@@ -831,10 +827,9 @@ describe("a task the reference passed every attempt on", () => {
     });
   });
 
-  it("lays out what the starter delivered in its last comparison, each try with its own score, and no other harness's work", () => {
+  it("lays out what the reference delivered on the examples and then in the last comparison, each try with its own score, and no candidate's work", () => {
     const s = seat("write", [finish]);
-    const { answerFormat: _, ...contract } = s.request.contract;
-    const asked = { ...s.request, contract };
+    const asked = s.request;
     const home = mkdtempSync(join(tmpdir(), "ana-exam-plain-home-"));
     const log = logged();
     let told = 0;
@@ -865,6 +860,45 @@ describe("a task the reference passed every attempt on", () => {
     const laidText = (path: string) => readFileSync(join(home, "plain-answers", path), "utf8");
     const memo = (path: string) => laidText(path.replace("<files>", "out/memo.md"));
     try {
+      const trial = { ...condition("v-ex", "h1"), side: "calibrate" as const };
+      log.add("condition.recorded", { id: hashJsonValue(trial), condition: requireJsonValue(trial) });
+      for (const taskId of ["ex-001", "ex-002"])
+        log.add("task.proposed", { version: `v-${taskId}`, taskId, family: taskId });
+      for (const [solve, objective, task] of [
+        ["c-1", 0.2, "ex-001"],
+        ["c-2", 0.6, "ex-001"],
+        ["c-3", null, "ex-002"],
+        ["c-4", null, "ex-001"],
+        ["c-5", 0.7, "ex-withdrawn"],
+      ] as const) {
+        log.add("solve.started", { solve, task, condition: hashJsonValue(trial) });
+        const files = keepAnswerFiles(s.log, textFiles([{ path: "out/memo.md", text: solve }]));
+        if (objective !== null)
+          log.add("verdict", {
+            solve,
+            task,
+            kind: "pass",
+            answer: null,
+            objective,
+            files: files.map((file) => ({ ...file })),
+          });
+        if (objective !== null) log.add("solve.finished", { solve, ending: { outcome: "pass" } });
+      }
+      log.add("referee.marks", {
+        solve: "c-2",
+        share: 0.75,
+        marks: [{ point: 1, met: true, place: "memo" }],
+      });
+      record();
+      writing(asked, undefined, { home });
+      expect([laid(), memo("ex-001/1/<files>")]).toEqual([
+        ["ex-001/1/out/memo.md", "ex-001/scores.json"],
+        "c-2",
+      ]);
+      expect(parseJsonAs<JsonObject[]>(laidText("ex-001/scores.json"))).toMatchObject([
+        { valid: true, computed: 0.6, points: { share: 0.75, marks: [] } },
+      ]);
+
       log.hold(["a", "b"]);
       log.add("comparison.started", { session: "g-1", starter: "h1", old: "h1", fresh: "h-built" });
       solved("g-1", "a", "h1", [0.4, 0.9]);
@@ -874,7 +908,7 @@ describe("a task the reference passed every attempt on", () => {
       const mode = writing(asked, undefined, { home });
       expect(laid()).toHaveLength(3);
       expect([memo("a/1/<files>"), memo("a/2/<files>")]).toEqual(["g-1 h1 0", "g-1 h1 1"]);
-      expect(laidText("a/scores.json")).toMatch(/"score": 0\.4[^]*"score": 0\.9/u);
+      expect(laidText("a/scores.json")).toMatch(/"computed": 0\.4[^]*"computed": 0\.9/u);
 
       solved("g-2", "b", "h1", [0.7, 0.7]);
       solved("g-2", "b", "h-next", [1, 1]);
@@ -886,11 +920,6 @@ describe("a task the reference passed every attempt on", () => {
       expect(whole).toBeGreaterThan(lost ?? 0);
       log.events.splice(lost ?? 0, 1);
       log.reported("g-2", ["h1", "h-next"], ["b", "a"]);
-      log.add("harness.promoted", { harness: "h-next", from: "h1", rests: [{ comparison: "g-2" }] });
-      solved("g-3", "a", "h-next", [1, 1]);
-      solved("g-3", "a", "h-last", [1, 1]);
-      log.reported("g-3", ["h-next", "h-last"], ["a"]);
-      log.add("comparison.reported", { session: "g-4", old: "h1", fresh: "h-last", scored: null });
       record();
       mode.ask(asked);
       expect([memo("b/1/<files>"), laid().filter((path) => path.startsWith("a"))]).toEqual([
@@ -898,8 +927,19 @@ describe("a task the reference passed every attempt on", () => {
         ["a/scores.json"],
       ]);
       expect(laidText("a/scores.json")).toMatch(
-        /"valid": false,\s+"handedIn": false[^]*"valid": true,\s+"score"/u,
+        /"valid": false,\s+"handedIn": false[^]*"valid": true,\s+"computed"/u,
       );
+      log.add("harness.promoted", { harness: "h-next", from: "h1", rests: [{ comparison: "g-2" }] });
+      solved("g-3", "a", "h-next", [1, 1]);
+      solved("g-3", "a", "h-last", [1, 1]);
+      log.reported("g-3", ["h-next", "h-last"], ["a"]);
+      log.add("comparison.reported", { session: "g-4", old: "h1", fresh: "h-last", scored: null });
+      record();
+      mode.ask(asked);
+      expect([laid(), memo("a/1/<files>")]).toEqual([
+        ["a/1/out/memo.md", "a/2/out/memo.md", "a/scores.json"],
+        "g-3 h-next 0",
+      ]);
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
@@ -1356,6 +1396,47 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
         .map(({ text }) => text)
         .join("\n"),
     ).not.toContain("check-orphan");
+  });
+
+  it("shows the rulings on the harness that each candidate met, and none on a candidate", () => {
+    const log = logged();
+    log.hold(["t-1"]);
+    log.add("comparison.started", { session: "c-1", starter: HARNESS_OLD });
+    for (const [comparison, met, candidate] of [
+      ["c-1", HARNESS_OLD, HARNESS_FRESH],
+      ["c-2", HARNESS_FRESH, "h-next"],
+    ] as const) {
+      for (const harness of [met, candidate]) {
+        const solve = `${comparison}-${harness}`;
+        solveFor(log, solve, "t-1", harness, { comparison, pass: false });
+        log.add("referee.finding", { solve, task: "t-1", ruling: "solver-fail", reason: `on ${solve}.` });
+      }
+      log.reported(comparison, [met, candidate], ["t-1"]);
+    }
+    const told = reviewsOf(log.events).map(({ text }) => /on (c-\d-[\w-]+)\./u.exec(text)?.[1]);
+    expect(told).toEqual([`c-2-${HARNESS_FRESH}`, `c-1-${HARNESS_OLD}`]);
+  });
+
+  it("shows a ruling on practice under the reference of that moment, before and after a promotion", () => {
+    const log = logged();
+    log.hold(["t-1"]);
+    log.add("build.started", { session: "b-1", reference: HARNESS_OLD });
+    const practise = (id: string, harness: string) => {
+      const cond = condition("v-t-1", harness);
+      const cid = hashJsonValue(cond);
+      log.add("condition.recorded", { id: cid, condition: requireJsonValue(cond) });
+      log.add("solve.started", { solve: id, condition: cid });
+      log.add("solve.finished", { solve: id, ending: REJECTED, turns: 4 });
+      log.add("referee.finding", { solve: id, task: "t-1", ruling: "check-defect", reason: `on ${id}.` });
+    };
+    practise("p-first", HARNESS_OLD);
+    practise("p-candidate", HARNESS_FRESH);
+    log.add("comparison.started", { session: "c-1", starter: HARNESS_OLD });
+    log.reported("c-1", [HARNESS_OLD, HARNESS_FRESH], ["t-1"]);
+    log.add("harness.promoted", { harness: HARNESS_FRESH, from: HARNESS_OLD });
+    practise("p-promoted", HARNESS_FRESH);
+    const told = reviewsOf(log.events).map(({ text }) => /on (p-\w+)\./u.exec(text)?.[1]);
+    expect(told).toEqual(["p-promoted", "p-first"]);
   });
 
   it("is byte-identical under stripped-identifier/payload/sign perturbations, summarizes review telemetry, and writes reviews.json", async () => {

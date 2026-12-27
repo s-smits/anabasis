@@ -5,11 +5,8 @@ import type { Control } from "../kernel/acceptance.ts";
 import { type AnswerFile, type ControlFile, textFiles } from "../kernel/answer-files.ts";
 import { TIE_TOLERANCE } from "../kernel/compare.ts";
 import {
-  answerFormatFault,
   codeObjective,
-  type Contract,
   hasJudge,
-  isWorkspaceContract,
   type Objective,
   rubricFaults,
   type RubricItem,
@@ -22,7 +19,6 @@ import { TOOL_TREE_DIR } from "../meta/bundle-layout.ts";
 import { capturedJsonStringify, decodedJsonText, parseJsonAs } from "../meta/json-runtime.ts";
 import { isString, type JsonObject, type JsonValue, keyIfDefined, textOf } from "../meta/json-shape.ts";
 import { isSafePathSegment, join } from "../meta/path.ts";
-import { errorMessage } from "../meta/process.ts";
 import { compareCodeUnits, hashJsonValue } from "../meta/digest.ts";
 import { decodeOutput, runSync } from "../meta/subprocess.ts";
 import { plural } from "../meta/text.ts";
@@ -41,7 +37,6 @@ export interface Draft {
   readonly scope: string;
   readonly conventions: string;
   readonly rules: readonly { readonly id: string; readonly statement: string; readonly source: string }[];
-  readonly answerFormat?: JsonValue;
   readonly evaluatorLanguage?: "python" | "typescript";
   readonly submittedDir?: "submitted";
   readonly checks: readonly {
@@ -133,7 +128,7 @@ const CHECKER_FIELDS = {
   baseline_controls: Type.Optional(
     Type.Array(Type.Object(CONTROL, CLOSED), {
       description:
-        "For quantitative objectives, supply the strongest ordinary answer: clean data, a standard method and one computed result the files contradict.",
+        "For quantitative objectives, supply a lesser answer that still passes every check. It shows that the score moves.",
     }),
   ),
   reject_controls: Type.Array(
@@ -204,9 +199,10 @@ type DraftArgs = Static<ReturnType<typeof draftParameters>>;
 export type CheckerSource = Pick<DraftArgs, keyof typeof CHECKER_FIELDS | "tasks">;
 
 const FLOOR = `${String(TIE_TOLERANCE * 100)}%`;
-const LANE_CHOICE = `By default, let code score the computed work and let marked points carry judgement: valid work is ranked by the mean of both. Pair weighted \`code\` items with one unweighted \`judge\` item, whose criterion says what the points of every task establish together.
-- Use points without a scoring function where a misleading conclusion or figure should outweigh a numerical lead.
-- Score by code alone only when the computed result is all the recipient needs. Numerical ties then stand.`;
+const LANE_CHOICE = `Rank valid work by what able solvers still do differently, because whatever they all get right ranks nobody!
+- Points alone suit work where the figures follow from standard methods and judgement decides, as in most analysis, reporting and advice. Declare one unweighted \`judge\` item, whose criterion says what the points of every task establish together. The checks then only keep out what nobody could use, and a wrong figure that matters is a point.
+- Code alone suits work where measurable quantities under hard limits decide, as in much engineering and planning. Numerical ties then stand.
+- Both suit work whose judgement needs a reader while one quantity keeps rewarding a better method, such as expected cost. Add weighted \`code\` items for that quantity alone. Valid work is then ranked by the mean of both.`;
 const LANE_CODE =
   'This campaign has no judging reviewer. Score only verifiable consequences of a choice. Leave open judgements unscored and never enforce one preferred explanation. Use smooth `[0, 1]` `code` rubric items (`direction: "higher"` in `scores`), or a single scalar `objective` when one natural measure governs.';
 
@@ -222,23 +218,23 @@ const systemPromptOf = (lane: RubricLane): string =>
     `## Workspace & Contract
 - ${TASK}
 - Put each task's brief in \`INSTRUCTION.md\` with inputs under \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`{"from_file": "<path>"}\`). Use contrasting examples of the full job. A required working file cannot be replaced by a summary.
-${lane === "judged" ? `- ${ASKED}\n- ${POINTED}\n` : ""}- Require every file the recipient will use, and no other.
-- Check only published rules, scope, conventions and cited standards. Reserve validity for work the recipient could not use: a required file missing or unreadable, or a stated limit broken. Wrong or contradicting figures cost credit in the score, by how much they change for the recipient.
-- Open required files and verify the data behind figures. Avoid pixel heuristics and regex grading of prose. Cite standards without restating procedures. ${FAIR}`,
+${lane === "judged" ? `- ${ASKED}\n- Where points rank the work, this is how they do it. ${POINTED}\n` : ""}- Require every file the recipient will use, and no other.
+- Check only published rules, scope, conventions and cited standards. Reserve validity for work the recipient could not use: a required file missing or unreadable, or a hard limit of the job itself broken, never the length of a text. Wrong or contradicting figures cost credit in the score, by how much they change for the recipient.
+- Open required files. Where code scores a figure, verify the data behind it. Avoid pixel heuristics and regex grading of prose. Cite standards without restating procedures. ${FAIR}`,
     `## Ranking valid work
 - Choose how to rank valid answers; treat any grading formula in the brief as a proposal.
 - Validity comes first; pairwise gaps below ${FLOOR} (of the larger magnitude or on [0, 1]) tie. ${lane === "judged" ? LANE_CHOICE : LANE_CODE}
-- ${ORACLE_GROUNDING} Scale averaged excess losses linearly (clipped affine, never \`1 / (1 + r)\`, \`exp(-c * r)\`, or flat-top deadbands).`,
+- ${ORACLE_GROUNDING} Scale averaged excess losses linearly (clipped affine, never \`1 / (1 + r)\`, \`exp(-c * r)\`, or flat-top deadbands), and leave room above your own answer, since a better one may exist.`,
     `## Difficulty Calibration\n${DIFFICULTY_SCALE}`,
     `## Check Program
 - Write \`evaluator.py\` in Python: \`check(check_id, request, runtime)\` and \`score(item_id, request, runtime)\` in \`[0, 1]\` or scalar \`objective(request, runtime)\`. \`CHECKS\`/\`SCORES\` dicts take precedence.
-- This one evaluator scores every task of the campaign, and none can be added later, so keep it small and sure! A few plain readers that each do one thing well carry every kind of work the commission calls for, and a helper no example uses is a fault in waiting. Let code read figures, dates, identifiers and a choice whose exact words the request gives.${lane === "judged" ? " What it asks for in free words or a free layout needs no code: make a point of the mistake that would matter there, since a marker reads it far better." : ""} Read each task's requested results, references, options, payoffs, limits and tolerances from \`hidden\`, never from a family name. Answer an audit finding with a simpler reader or none, never with one more special case. What a removed reader covered ${lane === "judged" ? "becomes a point" : "leaves the request too"}. Every required file is read by code${lane === "judged" ? " or by a point" : ""}, and no tolerance rests on a reference that can be zero.
+- This one evaluator scores every task of the campaign, and none can be added later, so keep it small and sure! A few plain readers that each do one thing well carry every kind of work the commission calls for. Later tasks ask for other files than these examples do, so the check that a required file is there passes a workbook, a Word report, slides and a PDF as readily as text. Where code scores, let it read figures, dates, identifiers and a choice whose exact words the request gives.${lane === "judged" ? " What it asks for in free words or a free layout needs no code: make a point of the mistake that would matter there, since a marker reads it far better." : ""} Read each task's file names and field names, requested results, references, options, payoffs, limits and tolerances from \`hidden\`, never from a family name. Answer an audit finding with a simpler reader or none, never with one more special case. What a removed reader covered ${lane === "judged" ? "becomes a point" : "leaves the request too"}. Every required file is read by code${lane === "judged" ? " or by a point" : ""}, and no tolerance rests on a reference that can be zero.
 - Checks run offline under the installed \`python3\` of your shell, with its libraries but without anything you add to it. Where \`openpyxl\` is there, a check opens a workbook as easily as a CSV file. Let the reader of a delivery decide its form, never the scorer.
 - The host copies each file the Solver adds or changes to \`submitted/\` inside read-only \`request["dir"]\`, and the task's own files stand in \`workspace/\`. So a file that the request and your controls call \`memo.docx\` is read at \`submitted/memo.docx\`, and no request names either folder. Install OSS engines into \`.toolchain/bin/<engine>\` (\`<= ${String(PER_CHECK_MS / 60_000)} min\`, deterministic). Return \`{"pass": False, "detail": ...}\` for invalid submissions.`,
     `## Examples, Controls & Acceptance
-- Your examples go to practice, and their kinds of work return in half of the exam on new files. So choose work that comes back in this profession, month after month.
-- Supply >= ${plural(EXAMPLES, "distinct example task")} (each with \`hidden\`), one specialist \`accept_controls\` entry per example, >= 1 \`reject_controls\` entry per check, and for quantitative objectives a valid \`baseline_controls\` entry with the strongest ordinary answer, which must score below accept beyond ${FLOOR}.
-- \`draft_exam\` checks determinism, coverage, empty-workspace rejection, file/basename/swap/hidden probes and baseline separation before Draft Auditor review. When the budget allows, the reference first tries each example once. You see how it did${lane === "judged" ? ", with each point marked," : ""} before the review and may revise. The trial refuses nothing.`,
+- Your examples go to practice, and their kinds of work return in half of the exam on new files. So choose work that comes back in this profession, month after month. Here it is still new, so set it as high on the difficulty scale as you can.
+- Supply >= ${plural(EXAMPLES, "distinct example task")} (each with \`hidden\`), one specialist \`accept_controls\` entry per example, >= 1 \`reject_controls\` entry per check, and for quantitative objectives a valid but lesser \`baseline_controls\` entry, which must score below accept beyond ${FLOOR}. It shows that the score moves. How much room the task leaves shows in the reference's own try.
+- \`draft_exam\` checks determinism, coverage, empty-workspace rejection, file/basename/swap/hidden probes and baseline separation before Draft Auditor review. When the budget allows, the reference first tries each example once. You see how it did${lane === "judged" ? ", with any points marked," : ""} before the review and may revise. The trial refuses nothing.`,
   ].join("\n\n");
 
 const twice = (ids: readonly string[]): string | undefined => ids.find((id, i) => ids.indexOf(id) !== i);
@@ -272,17 +268,13 @@ function controlFaults(draft: Draft): string[] {
       faults.push(`a reject control names ${check}, and the draft holds no such check`);
   if (codeObjective(draft.objective) !== undefined && (draft.baseline ?? []).length === 0)
     faults.push(
-      "the draft declares a quantitative objective and supplies no baseline_controls entry: supply the strongest ordinary answer, which passes checks and scores worse than the corresponding accept control",
+      "the draft declares a quantitative objective and supplies no baseline_controls entry: supply a lesser answer, which passes checks and scores worse than the corresponding accept control",
     );
   return faults;
 }
 
-export const isPythonEvaluator = (draft: Pick<Draft, "evaluatorLanguage">): boolean =>
-  draft.evaluatorLanguage === "python";
-
 function evaluatorFaults(draft: Draft): string[] {
-  if (draft.evaluator.trim() === "" || !isPythonEvaluator(draft) || !isWorkspaceContract(draft))
-    return ["supply `evaluator` source in Python, for an exam answered in plain files"];
+  if (draft.evaluator.trim() === "") return ["supply `evaluator` source in Python"];
   const parsed = runSync(
     [
       "python3",
@@ -363,7 +355,7 @@ export function draftFaults(draft: Draft, lane: RubricLane = "judged"): string[]
   for (const [i, { publicInput }] of draft.tasks.entries()) {
     if (publicInput === null) faults.push(`example ${String(i)} has no public input`);
     else {
-      const unbriefed = instructionFault(draft, publicInput);
+      const unbriefed = instructionFault(publicInput);
       if (unbriefed !== null) faults.push(`example ${String(i)} has ${unbriefed}`);
       const key = hashJsonValue(publicInput);
       const first = seen.get(key);
@@ -440,7 +432,7 @@ export function drafting(
         const { faults, auditsLeft, trial } = reading;
         if (trial !== undefined)
           return text(
-            `${trialText(trial)}\nA part of the score that every answer earns in full ranks nobody and shrinks the gaps in the rest, so give it only the weight that makes leaving it out lose. Revise the exam where this shows a problem, or put the same draft again to go on to the review. This one is not counted.`,
+            `${trialText(trial)}\n${hasJudge(draft.objective) ? "What this try earns in full ranks nobody and shrinks the gaps in the rest: drop such a point or scored part, unless leaving that work out should lose." : "Where this try already scores nearly full, no harness can show that it works better: let the quantity reward a better method further, or choose work with more to decide."} Revise the exam where this shows a problem, or put the same draft again to go on to the review. This one is not counted.`,
           );
         if (unformed.length === 0) tries += 1;
         if (faults.length === 0) {
@@ -508,56 +500,24 @@ export interface Witness {
   readonly files?: readonly AnswerFile[];
 }
 
-type PreparedWitness =
-  { readonly ok: true; readonly witness: Witness } | { readonly ok: false; readonly reason: string };
+const deliveryOf = <F extends { readonly path: string }>(files: readonly F[] | undefined) => ({
+  answer: { files: (files ?? []).map(({ path }) => path).toSorted(compareCodeUnits) },
+  ...keyIfDefined("files", files),
+});
 
-export function normalizeWitness(
-  contract: Contract,
-  rawAnswer: unknown,
-  rawFiles: Parameters<typeof textFiles>[0] | undefined,
-): PreparedWitness {
-  let files: AnswerFile[] | undefined;
-  if (rawFiles !== undefined) {
-    try {
-      files = textFiles(rawFiles);
-    } catch (error) {
-      return { ok: false, reason: errorMessage(error) };
-    }
-  }
-  if (isWorkspaceContract(contract) && rawAnswer !== undefined) {
-    return {
-      ok: false,
-      reason:
-        "Plain workspace exams submit files only (no answer JSON payload). Omit `answer` and pass your deliverable files under `files`.",
-    };
-  }
-  const answer: JsonValue = isWorkspaceContract(contract)
-    ? { files: (files ?? []).map(({ path }) => path).toSorted(compareCodeUnits) }
-    : // SAFETY: a tool's arguments are JSON the provider parsed.
-      ((rawAnswer ?? null) as JsonValue);
-  const unformed = answerFormatFault(contract.answerFormat, answer);
-  return unformed === null
-    ? { ok: true, witness: { answer, ...keyIfDefined("files", files) } }
-    : {
-        ok: false,
-        reason: `This answer does not follow the answer format, so a solver's answer like it is refused before any check reads it, and no check was run: ${unformed}`,
-      };
-}
+export const witnessOf = (files: Parameters<typeof textFiles>[0]): Witness => deliveryOf(textFiles(files));
 
-export function witnessFingerprints(contract: Contract, witness: Witness): string[] {
-  if (!isWorkspaceContract(contract)) return [hashJsonValue(witness.answer)];
-  return (witness.files ?? []).flatMap((file) => {
+export const witnessFingerprints = ({ files = [] }: Witness): string[] =>
+  files.flatMap((file) => {
     const bytes =
       file.text !== undefined ? Buffer.byteLength(file.text) : Buffer.from(file.base64, "base64").length;
     return bytes >= PLANTED_TEXT_MIN_BYTES ? [hashJsonValue(file.text ?? file.base64)] : [];
   });
-}
 
 export function checkerFields(args: CheckerSource) {
   const controlOf = ({ task, files }: CheckerSource["accept_controls"][number]) => ({
     task,
-    answer: { files: (files ?? []).map(({ path }) => path).toSorted(compareCodeUnits) },
-    ...keyIfDefined("files", files),
+    ...deliveryOf(files),
   });
   return {
     evaluator: textOf(args.evaluator),

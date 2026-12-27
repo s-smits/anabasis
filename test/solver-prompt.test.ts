@@ -1,6 +1,12 @@
 import { describe, expect, it } from "bun:test";
-import type { Contract } from "../src/kernel/contract.ts";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "../src/meta/filesystem.ts";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+} from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { publicResource } from "../src/tools/answer.ts";
@@ -9,12 +15,6 @@ import { taskFiles } from "../src/kernel/task.ts";
 import { firstTurn, seedHome, type SolvePromptContext, systemPrompt } from "../src/solver/prompt.ts";
 import { DELIVERABLES } from "../src/kernel/answer-files.ts";
 
-const CONTRACT: Contract = {
-  answerFormat: { type: "object", properties: { answer: { type: "string" } }, required: ["answer"] },
-  conventions: "",
-  rules: [],
-  scope: "Fixture.",
-};
 const HOME = "/scratch/solve-s1/home";
 
 const TOLD: SolvePromptContext = {
@@ -22,7 +22,6 @@ const TOLD: SolvePromptContext = {
   guide: null,
   wallSeconds: 7200,
   limits: { shellDefaultSeconds: 300, shellMaxSeconds: 900 },
-  resources: 4,
   files: 0,
   network: "uv",
 };
@@ -60,12 +59,9 @@ describe("the solver's system prompt", () => {
   it("states the role, duty, working directory and wall facts without duplicating tool schemas or micro-rules", () => {
     const prompt = systemPrompt(TOLD);
     expect(prompt).toContain("coding assistant operating inside pi");
-    for (const fact of ["answer.json", "public/answer-format.json", "public/task.json", "120 minutes"]) {
+    for (const fact of ["Requirements are in INSTRUCTION.md.", "call submit", "120 minutes"]) {
       expect(prompt).toContain(fact);
     }
-    expect(prompt).toMatch(/4 files.*public\/resources\//u);
-    expect(systemPrompt({ ...TOLD, resources: 1 })).toContain("1 file under public/resources/");
-    expect(systemPrompt({ ...TOLD, resources: 0 })).not.toContain("public/resources/");
     expect(prompt).toContain(`<cwd>\n${HOME}\n</cwd>`);
     expect(prompt).toContain("$TMPDIR");
     expect(prompt).toContain("Commands have network access");
@@ -124,31 +120,27 @@ describe("the solver's system prompt", () => {
 });
 
 describe("what a solve opens with", () => {
-  const task = { taskId: "t-1", family: "fixture", publicInput: { base: 7 }, hidden: { answer: "42" } };
+  const task = {
+    taskId: "t-1",
+    family: "fixture",
+    publicInput: { instruction: "Write the area.", base: 7 },
+    hidden: { answer: "42" },
+  };
 
-  it("is the task's public part, as the first message and as files in the home with the answer's format", () => {
-    expect(firstTurn(task)).toBe('Task t-1 (family fixture).\n\nPublic input:\n{\n  "base": 7\n}');
+  it("is the task's public part and its public resources, as the first message and as a file in the home", () => {
+    const rules = publicResource("public rules", [{ id: "r1" }]);
+    const opening = firstTurn(task, [rules, publicResource("house style", "Plain words.\n")]);
+    expect(opening).toStartWith('Write the area.\n\n```json\n{\n  "base": 7\n}\n```');
+    expect(opening).toMatch(
+      /## public rules\n\n```json\n[^`]*"r1"[^`]*```\n\n## house style\n\nPlain words\.$/u,
+    );
     const changed = { ...task, hidden: { answer: "different" } };
     expect(firstTurn(changed)).toBe(firstTurn(task));
     const home = realpathSync.native(mkdtempSync(join(tmpdir(), "ana-prompt-home-")));
     try {
-      const rules = publicResource("public rules", [{ id: "r1" }]);
-      const files = seedHome(home, task, [rules, publicResource("public/rules", [])], CONTRACT.answerFormat);
-      expect(files).toEqual({ resources: 2, files: 0 });
-      expect(JSON.parse(readFileSync(join(home, "public", "answer-format.json"), "utf8"))).toEqual(
-        CONTRACT.answerFormat,
-      );
-      expect(JSON.parse(readFileSync(join(home, "public", "task.json"), "utf8"))).toEqual({
-        taskId: "t-1",
-        family: "fixture",
-        publicInput: { base: 7 },
-      });
-      expect(
-        JSON.parse(readFileSync(join(home, "public", "resources", "public-rules.json"), "utf8")),
-      ).toEqual(rules);
-      expect(readFileSync(join(home, "public", "resources", "public-rules-2.json"), "utf8")).toContain(
-        '"public/rules"',
-      );
+      expect(seedHome(home, task, [rules])).toEqual({ files: 0 });
+      expect(readdirSync(home)).toEqual(["INSTRUCTION.md"]);
+      expect(readFileSync(join(home, "INSTRUCTION.md"), "utf8")).toBe(`${firstTurn(task, [rules])}\n`);
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
@@ -161,6 +153,7 @@ describe("what a solve opens with", () => {
       publicInput: {
         note: "the rows are data a practitioner is handed",
         files: [
+          { path: "public/spec.json", text: '{"ok":true}' },
           { path: "data/sales.csv", text: "region,units\nnorth,3\n" },
           { path: "notes/memo.md", text: "# Memo\n" },
           { path: "book.xlsx", base64: "UEsDBA==" },
@@ -182,7 +175,8 @@ describe("what a solve opens with", () => {
     };
     const home = realpathSync.native(mkdtempSync(join(tmpdir(), "ana-prompt-files-")));
     try {
-      expect(seedHome(home, listed, [], CONTRACT.answerFormat)).toEqual({ resources: 0, files: 4 });
+      expect(seedHome(home, listed, [])).toEqual({ files: 5 });
+      expect(readFileSync(join(home, "public", "spec.json"), "utf8")).toBe('{"ok":true}');
       expect(readFileSync(join(home, "data", "sales.csv"), "utf8")).toBe("region,units\nnorth,3\n");
       expect(readFileSync(join(home, "notes", "memo.md"), "utf8")).toBe("# Memo\n");
       expect(readFileSync(join(home, "book.xlsx"))).toEqual(Buffer.from("UEsDBA==", "base64"));
@@ -199,17 +193,17 @@ describe("what a solve opens with", () => {
       ]) {
         expect(existsSync(stray)).toBe(false);
       }
-      expect(JSON.parse(readFileSync(join(home, "public", "task.json"), "utf8"))).toEqual(listed);
-      const opening: unknown = JSON.parse(firstTurn(listed).split("Public input:\n")[1] ?? "");
+      const opening: unknown = JSON.parse(firstTurn(listed));
       const rows = listed.publicInput.files;
       expect(opening).toEqual({
         ...listed.publicInput,
         files: [
-          { path: "data/sales.csv", file: "data/sales.csv", bytes: 21 },
-          { path: "notes/memo.md", file: "notes/memo.md", bytes: 7 },
-          { path: "book.xlsx", file: "book.xlsx", bytes: 4 },
-          { path: "pack.zip", file: "pack.zip", bytes: readFileSync(join(home, "pack.zip")).length },
-          ...rows.slice(4),
+          { path: "public/spec.json", bytes: 11 },
+          { path: "data/sales.csv", bytes: 21 },
+          { path: "notes/memo.md", bytes: 7 },
+          { path: "book.xlsx", bytes: 4 },
+          { path: "pack.zip", bytes: readFileSync(join(home, "pack.zip")).length },
+          ...rows.slice(5),
         ],
       });
       expect(firstTurn(listed)).not.toContain("region,units");
@@ -217,8 +211,8 @@ describe("what a solve opens with", () => {
       const other = realpathSync.native(mkdtempSync(join(tmpdir(), "ana-prompt-files-")));
       try {
         const none = { ...listed, publicInput: { files: { "a.csv": "x" } } };
-        expect(seedHome(other, none, [], CONTRACT.answerFormat)).toEqual({ resources: 0, files: 0 });
-        expect(existsSync(join(other, "public", "files"))).toBe(false);
+        expect(seedHome(other, none, [])).toEqual({ files: 0 });
+        expect(readdirSync(other)).toEqual(["INSTRUCTION.md"]);
       } finally {
         rmSync(other, { recursive: true, force: true });
       }
@@ -228,9 +222,9 @@ describe("what a solve opens with", () => {
   });
 
   it("tells the solver where those files are only where a task has them", () => {
-    expect(systemPrompt(TOLD)).not.toContain("in your working directory,");
-    expect(systemPrompt({ ...TOLD, files: 2 })).toMatch(/in your working directory, 2 files,/u);
-    expect(systemPrompt({ ...TOLD, files: 1 })).toMatch(/in your working directory, 1 file,/u);
+    expect(systemPrompt(TOLD)).not.toContain("task file");
+    expect(systemPrompt({ ...TOLD, files: 2 })).toContain("with 2 task files in your working directory");
+    expect(systemPrompt({ ...TOLD, files: 1 })).toContain("with 1 task file in your working directory");
   });
 
   it("caps taskFiles at exact DELIVERABLES.bytes without spilling past the byte ceiling", () => {
@@ -252,30 +246,10 @@ describe("what a solve opens with", () => {
     expect([...over.keys()]).toEqual(["a.txt"]);
   });
 
-  it("keeps legacy reserved-path input rows on disk under public/files without clobbering host files", () => {
-    const legacy = {
-      taskId: "t-legacy",
-      family: "fixture",
-      publicInput: { files: [{ path: "public/spec.json", text: '{"ok":true}' }] },
-    };
-    const home = realpathSync.native(mkdtempSync(join(tmpdir(), "ana-prompt-legacy-")));
-    try {
-      expect(seedHome(home, legacy, [], CONTRACT.answerFormat)).toEqual({ resources: 0, files: 1 });
-      expect(readFileSync(join(home, "public", "files", "public", "spec.json"), "utf8")).toBe('{"ok":true}');
-      expect(JSON.parse(readFileSync(join(home, "public", "task.json"), "utf8"))).toEqual(legacy);
-      const opening: unknown = JSON.parse(firstTurn(legacy).split("Public input:\n")[1] ?? "");
-      expect(opening).toEqual({
-        files: [{ path: "public/spec.json", file: "public/files/public/spec.json", bytes: 11 }],
-      });
-    } finally {
-      rmSync(home, { recursive: true, force: true });
-    }
-  });
-
-  it("bounds oversized inline publicInput in firstTurn on UTF-8 boundaries and points to public/task.json", () => {
+  it("bounds oversized inline publicInput in firstTurn on UTF-8 boundaries and points to INSTRUCTION.md", () => {
     const huge = { taskId: "t-huge", family: "fixture", publicInput: { workspace: "€".repeat(30 * 1024) } };
     const message = firstTurn(huge);
-    expect(message).toContain("read public/task.json for the full public input");
+    expect(message).toContain("read INSTRUCTION.md for the full instructions");
     expect(message).not.toContain("\uFFFD");
     expect(Buffer.byteLength(message, "utf8")).toBeLessThan(70 * 1024);
   });

@@ -20,7 +20,7 @@ import {
 } from "../src/meta/filesystem.ts";
 import { decodeOutput, hold, release, runSync } from "../src/meta/subprocess.ts";
 import { parseJsonAs } from "../src/meta/json-runtime.ts";
-import { isString, type JsonObject } from "../src/meta/json-shape.ts";
+import { isNumber, isString, type JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath, errorMessage, runtimeProcess } from "../src/meta/process.ts";
 import { join, resolve } from "../src/meta/path.ts";
@@ -36,18 +36,20 @@ import { harnessesOf } from "../tools/runs/registry.ts";
 import { nextRun, writeReceipt } from "../tools/runs/receipt.ts";
 import { scriptedSeats } from "../tools/runs/rehearse.ts";
 import {
+  FINISH_IDLE,
   type FixtureTask,
   fixtureTasks,
   gradedOf,
   layOutPack,
   OPENED_FROM,
+  proposing,
   scriptedModel,
   supplying,
 } from "./helpers/fixture-pack.ts";
 import { answered, HANDED, handed, pythonCheck } from "./helpers/examiner-seat.ts";
 import { anyOf, arrayWith, containing, objectWith } from "./helpers/matchers.ts";
 import { lay } from "./helpers/lay.ts";
-import { withPoints } from "./helpers/points.ts";
+import { sixPoints, withPoints } from "./helpers/points.ts";
 
 const REPO = resolve(import.meta.dir, "..");
 const FIXTURE = join(REPO, "test", "fixtures", "harness-min");
@@ -80,11 +82,7 @@ function draftedOf(tasks: readonly FixtureTask[]) {
     ],
     checks: [{ id: "check-product", rule: "R1", assertion: "The answer is six times the base." }],
     evaluator: pythonCheck('given == str(public["base"] * 6)'),
-    tasks: tasks.map(({ family, publicInput, hidden }) => ({
-      family,
-      public_input: { instruction: `Write six times the base to ${HANDED}.`, ...publicInput },
-      hidden,
-    })),
+    tasks: tasks.map(({ family, publicInput, hidden }) => ({ family, public_input: publicInput, hidden })),
     accept_controls: tasks.map(({ publicInput }, task) => ({
       task,
       ...handed(String(publicInput.base * 6)),
@@ -439,7 +437,7 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
     expect(Object.keys(packet().passes)).toEqual(drawn);
     const shown = readFileSync(join(folder, `${drawn[0]}.json`), "utf8");
     expect(Object.keys(parseJsonAs<{ contract: JsonObject }>(shown).contract)).toEqual(
-      arrayWith(["scope", "conventions", "rules", "answerFormat"]),
+      arrayWith(["scope", "conventions", "rules"]),
     );
     expect(shown).not.toContain(first?.fresh ?? "");
     const [a = "", b = "", c = ""] = drawn;
@@ -612,7 +610,7 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
   });
 
   it.serial(
-    "gates judged drafting on verified first-party reviewer capability while keeping dynamic lane choice flag-free",
+    "gates judged drafting on verified first-party reviewer capability, and compares harnesses by points alone",
     async () => {
       const { exam, examples } = draftedOf(SMALL);
       const judgedExam = {
@@ -630,6 +628,7 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
           ],
         },
       };
+      const pointed = { ...handed("12"), hidden: { points: sixPoints() } };
       const sameFamily = [
         "--project",
         PROJECT,
@@ -664,13 +663,27 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
 
       const sameFamilyJudgeName = `${STEM}-same-family-judge`;
       names.push(sameFamilyJudgeName);
-      await harnessBuilder(
-        ["--name", sameFamilyJudgeName, ...sameFamily, "--moves", "1"],
-        makeSeats(judgedExam),
-      );
+      lay(join(REPO, ".ana", "d2", sameFamilyJudgeName), {
+        "seed.json": `${JSON.stringify({ from: null, events: 0 })}\n`,
+      });
+      await harnessBuilder(["--name", sameFamilyJudgeName, ...sameFamily, "--moves", "5"], {
+        ...makeSeats(judgedExam),
+        unreviewed: true,
+        examine: (request, wall) =>
+          examine({ ...request, ...scripted([proposing(5, 0, {}, pointed), FINISH_IDLE]) }, wall),
+      });
       expect(of(sameFamilyJudgeName, "draft.finished")).toMatchObject([{ session: "d-1", stands: true }]);
       expect(of(sameFamilyJudgeName, "checker.read").at(-1)?.faults).toEqual([]);
       expect(of(sameFamilyJudgeName, "contract.frozen")).toHaveLength(1);
+      expect(of(sameFamilyJudgeName, "comparison.reported")).toMatchObject([
+        {
+          reading: "step",
+          scored: { wins: 5, losses: 0, ties: 0, test: "sign" },
+          noise: { judging: "measured" },
+        },
+      ]);
+      const shares = of(sameFamilyJudgeName, "referee.marks").filter(({ share }) => isNumber(share));
+      expect(shares).toHaveLength(5 * 2);
 
       const crossCodeName = `${STEM}-cross-code`;
       names.push(crossCodeName);
@@ -1020,7 +1033,7 @@ describe.concurrent("a campaign's recovery from throws and pauses", () => {
     const replacedTasks = SMALL.map((task, idx) => ({
       ...task,
       family: `replaced-${String(idx + 1)}`,
-      publicInput: { base: 101 + idx },
+      publicInput: { ...task.publicInput, base: 101 + idx },
     }));
     const { exam: examB, examples: examplesB } = draftedOf(replacedTasks);
     const baseFlags = [

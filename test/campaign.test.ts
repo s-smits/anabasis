@@ -53,7 +53,7 @@ import {
 } from "../tools/campaign/round.ts";
 import { contractHash } from "../src/kernel/contract.ts";
 import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
-import { condition as testCondition } from "./helpers/examiner-seat.ts";
+import { pythonCheck, condition as testCondition } from "./helpers/examiner-seat.ts";
 import { sessionCommand } from "../tools/campaign/session.ts";
 import { lay } from "./helpers/lay.ts";
 
@@ -786,17 +786,13 @@ describe("a campaign", () => {
 
   it("logs a held-out task feasible where its accepted answer passes today's checks, and no other", async () => {
     const preparedUnder = async (name: string, check: string) => {
-      layOutDraft(folderOf(name), {
-        ...fixtureDraft(TASKS, 1),
-        evaluator: `export const checks = { "check-product": ${check} };\n`,
-      });
+      layOutDraft(folderOf(name), { ...fixtureDraft(TASKS, 1), evaluator: pythonCheck(check) });
       const flags = ["--name", name, "--practice", "0"];
       const campaign = await openCampaign({ name });
       const first = await said(prepareCommand, flags);
       return { first, again: await said(prepareCommand, flags), campaign };
     };
-    const right = "(req) => req.artifact.answer === String(req.publicTask.publicInput.base * 6)";
-    const passed = await preparedUnder(PROVEN, right);
+    const passed = await preparedUnder(PROVEN, 'given == str(public["base"] * 6)');
     const [first] = TASKS;
     expect(passed.first).toContain(
       `${first?.taskId ?? ""}: an accepted answer passes today's verifier, so a valid answer to it is on record`,
@@ -806,7 +802,7 @@ describe("a campaign", () => {
     expect(feasible.map(({ data }) => data.version)).toEqual(
       TASKS.slice(0, 1).map((task) => taskVersion(passed.campaign.pack(task))),
     );
-    const rejected = await preparedUnder(UNPROVEN, "() => false");
+    const rejected = await preparedUnder(UNPROVEN, "False");
     expect(rejected.first).not.toContain(`${first?.taskId ?? ""}:`);
     expect(read(rejected.campaign.log).filter(({ kind }) => kind === "task.feasible")).toEqual([]);
   });

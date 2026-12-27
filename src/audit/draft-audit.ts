@@ -6,7 +6,7 @@ import { triesIn } from "../examiner/record.ts";
 import { PLAIN_ANSWERS, showPlainWork } from "../examiner/shell.ts";
 import { checkerDigest, type Control, liveChecker } from "../kernel/acceptance.ts";
 import { gapBasis, objectiveCeiling, objectiveScoreDelta, TIE_TOLERANCE } from "../kernel/compare.ts";
-import { codeObjective, type Contract, hasJudge, isWorkspaceContract } from "../kernel/contract.ts";
+import { codeObjective, type Contract, hasJudge } from "../kernel/contract.ts";
 import { append, CALL_KINDS, eventsOf, type LogEvent, read, readCompact } from "../kernel/log.ts";
 import { ended, marksOf, passed, proposalsOf, type Ran, ranUnder, verdictsOf } from "../kernel/solves.ts";
 import {
@@ -39,7 +39,7 @@ import { CLAUDE_SESSIONS_DIR } from "../agent/backends/claude-transcript.ts";
 import { type AgentSpec, type AgentTool, runAgent, sessionClock } from "../agent/session.ts";
 import { solveLines } from "../builder/tools.ts";
 import { affords, flying, openingOf, stagedExamOf } from "../campaign/opening.ts";
-import { starterIn } from "../campaign/climb.ts";
+import { byReference } from "../campaign/climb.ts";
 import { waitOut } from "../solver/run.ts";
 import { short } from "../campaign/admission.ts";
 import { priceKey } from "../kernel/meter.ts";
@@ -136,7 +136,7 @@ function systemPromptOf(revision: boolean, objective: Contract["objective"], can
     "Read the evaluator line by line. Wherever it parses, normalises or compares a value, try sound work as pandas or openpyxl writes it (`4.0` for `4`) and as a professional rounds it. Where code reads free wording, ask for that reader to go, not for a synonym. Probe likely mistakes, and small changes within tolerance that reverse a decision.",
     ...(judge
       ? [
-          "A marker reads each answer alone against `hidden.points`, and what a point covers needs no code. It never sees a point’s source or weight. Attack them with work: write the tidy answer that misleads its recipient and a sound one by another route, and mark both. A point that the first collects, the second loses, the files contradict or two markers read differently is faulty, and so is a missing one that would have caught the first. Points for checks, uncertainty or traceability as such reward show.",
+          "A marker reads each answer alone against `hidden.points`, and what a point covers needs no code. It never sees a point’s source or weight. Attack them with work: write the tidy answer that misleads its recipient and a sound one by another route, and mark both. A point that the first collects, the second loses, the files contradict, two markers read differently or that joins parts one can miss separately is faulty, and so is a missing one that would have caught the first. Points for checks, uncertainty or traceability as such reward show, and an extra that nothing in the request or files calls for separates nobody.",
         ]
       : []),
     "Challenge any grading formula, even in the brief, that rewards worse work.",
@@ -282,20 +282,17 @@ function draftExamples({ tasks, controls, tried = [] }: DraftAuditCase) {
 }
 
 function packet(target: DraftAuditCase, examples: ReturnType<typeof draftExamples>): string {
-  const workspace = isWorkspaceContract(target.contract);
   const section = (heading: string, rows: readonly string[] = []) =>
     rows.length > 0 ? [`${heading}:\n${rows.map((r) => `- ${r}`).join("\n")}`] : [];
   return [
     `Operator prompt: ${target.prompt}`,
     "`case/` holds copies of contract.json, checks/ and each task’s task.json, input/ and answers. `verify_dir` always uses the original task and checker.",
     "The Solver reads input/ and contract.json’s scope, conventions and rules, not its scored items. A check finds what it made or changed in `submitted/`, the task’s files in `workspace/`, and `hidden` without points.",
-    `Test edits in work/<task>/ or separate answers in probes/<name>/.${workspace ? "" : " Each answer has answer.json and deliverables/."}`,
+    "Test edits in work/<task>/ or separate answers in probes/<name>/.",
     ...examples.map(({ slot, task, files, extras }) => {
       const paths = [
         ...Object.entries(extras).map(([n, { note }]) => (note === undefined ? n : `${n} (${note})`)),
-        ...(workspace && files.some((file) => previewOf(file) !== null)
-          ? [`case/${slot}/original-extracted/`]
-          : []),
+        ...(files.some((file) => previewOf(file) !== null) ? [`case/${slot}/original-extracted/`] : []),
       ];
       return `- case/${slot}/ (${task.family}) — ${["original", ...paths].join(", ")}`;
     }),
@@ -440,16 +437,18 @@ Send each finding worth acting on with send_message, the most serious first, to 
 What a seat: break its harness before the next comparison does! harnesses/ holds the candidate and the reference, and delivered/<task>/<name>/ what each solve handed in.
 A harness whose solves cost more on average than the reference’s cannot win, unless its valid solves rise at least as much. Start there: where the candidate costs more for the same work, name the tool, the guide text or the extra step that can go. Then run its tools as the Solver meets them, on inputs you have changed: another layout, a missing column, other units, two sources that disagree. \`export ANA_TOOLCHAIN=$PWD/harnesses/candidate/.toolchain; PATH=$ANA_TOOLCHAIN/bin:$PATH; [ -f $ANA_TOOLCHAIN/env.sh ] && . $ANA_TOOLCHAIN/env.sh; <name> '<json>'\`. Repairs pay! Over four campaigns 12 of 26 repairs of a faulty tool helped and none did harm. Of 31 new checks and rules of judgement 1 helped and 6 did harm, so ask for one only where several solves failed for lack of it. What did the harness make worse: a finding the plain work had and this lost, a claim firmer than its files allow, a habit in every delivery that nobody asked for? Hunt for the tool nobody ran, the one that breaks or changes its input and the one that complains about sound work. Keep your advice general, with no task IDs or answers.
 ## For the Examiner
-Which kind of work would bring a real difference to light, and which teaches nothing, because plain work already does it or nobody could? Its tasks have to measure every harness alike, so never tell it what a harness holds or lacks.`;
+Which kind of work would bring a real difference to light, and which teaches nothing, because plain work already does it or nobody could? Its tasks have to measure every harness alike, so never tell it what a harness holds or lacks, not even in a message to both.`;
 const EXAM_OPENS =
-  "Now the exam opens to you as well, and from here on your messages reach the Examiner alone. Judge it with everything you have just seen! You find the work of the Solver without a harness. checks/ holds the scorer, which stays as it is. plain-answers/ holds the private values of each released task in hidden.json and, where the Solver worked on it, what each try delivered with its score in scores.json. The list of solves withholds the result of a compared try, so take it from there. The aim is tasks that reward sound work in any fair form. New kinds of work must leave a capable generalist something real to lose. Half of the exam returns to practised kinds as whole ordinary jobs, which plain work may do well: they show whether a harness spoils it. A key that the public files contradict, or sound work marked down for its spelling (`4.0` for `4`), is a fault of the exam and no room to win. The Examiner can change the scope, files, private values and points of new tasks, but not the scorer, the weights or who tries a task beforehand. If plain work clears the new kinds, say so plainly, name the points that separated nobody and describe larger jobs in their place, whose later stages rest on earlier choices, rather than one more textbook trap.";
+  "Now the exam opens to you as well, and from here on your messages reach the Examiner alone. Judge it with everything you have just seen, and leave out what a harness holds or lacks! You find the work of the reference that each candidate met, at first the Solver without a harness. checks/ holds the scorer, which stays as it is. plain-answers/ holds the private values of each released task in hidden.json and, where the Solver worked on it, what each try delivered with its score in scores.json. The list of solves withholds the result of a compared try, so take it from there. The aim is tasks that reward sound work in any fair form. A required field that names the hidden difficulty gives it away. New kinds of work must leave a capable generalist something real to lose. Half of the exam returns to practised kinds as whole ordinary jobs, which plain work may do well: they show whether a harness spoils it. A key that the public files contradict, or sound work marked down for its spelling (`4.0` for `4`), is a fault of the exam and no room to win. The Examiner can change what a new task asks, its files and its private values, but not the scorer, the weights or who tries a task beforehand. If plain work clears the new kinds, say so plainly, name what separated nobody and describe larger jobs in their place, whose later stages rest on earlier choices, rather than one more textbook trap.";
 const POINTS =
-  "hidden.json also holds the `points` a compared answer is marked on, and scores.json its marks. The share of the points it meets is half of its score, or all of it where nothing is computed. Practice is scored by code alone, so its tries have no marks. A point that is only taste, or that plain work on a new kind always meets, separates nobody.";
+  "hidden.json also holds the `points` a compared answer is marked on, and scores.json its marks. The share of the points it meets is half of its score, or all of it where nothing is computed. Practice is scored by code alone, so its tries have no marks. A point that is only taste, that nothing in the request or files calls for, or, on a new kind of work and beside the decision, that plain work always meets, separates nobody. One that joins separate requirements hides what a harness improved.";
 const isPart = (part: Part) => (reader: JsonValue | undefined) =>
   isString(reader) && reader.startsWith("practice-") && reader.endsWith(`-${part}`);
 
 export function practiceAdvice(events: readonly LogEvent[], to: "builder" | "examiner"): string {
-  const answered = eventsOf(events, "exam.finished").findLast(({ event }) => event.data.ended !== "crashed");
+  const answered = eventsOf(events, "exam.finished").findLast(
+    ({ event: { data } }) => data.ended === "supplied" || data.ended === "finished",
+  );
   const heard =
     to === "examiner"
       ? eventsOf(events, "exam.started", answered?.index ?? 0).at(-1)
@@ -562,13 +561,20 @@ function copyForExam(log: string, events: readonly LogEvent[], turns: number) {
   return work;
 }
 
-const typical = (solves: readonly Ran[], field: "seconds" | "billed") =>
-  mean(solves.map(({ end }) => numberOf(end?.[field]))) ?? 0;
+const perTask = (solves: readonly Ran[], field: "seconds" | "billed") =>
+  mean(
+    [...Map.groupBy(solves, ({ under }) => under.task).values()].map(
+      (tries) => mean(tries.map(({ end }) => numberOf(end?.[field]))) ?? 0,
+    ),
+  ) ?? 0;
 
 function toolFigures({ log, old, fresh }: PracticeReview, solves: readonly Ran[]): string[] {
   if (solves.length === 0) return [];
+  const worked = (digest: string) => solves.filter(({ under }) => under.harness === digest);
+  const tasksOf = (digest: string) => new Set(worked(digest).map(({ under }) => under.task));
+  const both = tasksOf(fresh).intersection(tasksOf(old));
   return [["Candidate", fresh] as const, ["Reference", old] as const].flatMap(([role, digest]) => {
-    const own = solves.filter(({ under }) => under.harness === digest);
+    const own = worked(digest);
     if (own.length === 0) return [`${role}: no solves on released tasks yet.`];
     const calls = readSolveCalls(
       log,
@@ -580,8 +586,12 @@ function toolFigures({ log, old, fresh }: PracticeReview, solves: readonly Ran[]
       programs,
       "Solves that ran each program",
     );
-    const each = `${clockText(typical(own, "seconds"))} and $${typical(own, "billed").toFixed(2)} on average`;
-    return [`${role}: ${plural(own.length, "solve")}, ${each}. ${used ?? "It has no programs."}`];
+    const shared = own.filter(({ under }) => both.has(under.task));
+    const each =
+      both.size === 0
+        ? ""
+        : `, on average ${clockText(perTask(shared, "seconds"))} and $${perTask(shared, "billed").toFixed(2)} on the ${plural(both.size, "task")} both worked`;
+    return [`${role}: ${plural(own.length, "solve")}${each}. ${used ?? "It has no programs."}`];
   });
 }
 
@@ -612,7 +622,7 @@ function creditFigures(
     .filter(([, value]) => value < 1 - TIE_TOLERANCE)
     .map(([item, value]) => `${item} ${value.toFixed(2)}`);
   return [
-    `The Solver without a harness: ${plural(seen.length, "try", "tries")} on ${plural(tasks.length, "released task")}, ${String(seen.filter((each) => each?.kind === "fail").length)} refused.`,
+    `The reference: ${plural(seen.length, "try", "tries")} on ${plural(tasks.length, "released task")}, ${String(seen.filter((each) => each?.kind === "fail").length)} refused.`,
     ...(scores.length === 0
       ? []
       : [
@@ -659,16 +669,17 @@ async function audit(input: PracticeReview, part: Part): Promise<void> {
     unfinished(seen).find(({ id }) => id === reader)?.dollars ?? 0;
   const clock = sessionClock(performance.now(), reviewer.wallSeconds ?? BUDGET.seconds);
   const turns: AgentSpec["turns"] = [];
-  const before = eventsOf(events, "referee.turn").filter(({ event }) => event.data.reader === reader).length;
+  const earlier = eventsOf(events, "referee.turn").filter(({ event }) => event.data.reader === reader);
+  const before = earlier.some(({ event }) => event.data.stopReason !== "error") ? earlier.length : 0;
   let kept = { offset: 0, paid: 0 };
   const open = new Set(taskSets(events).released);
-  const starter = starterIn(events) ?? input.old;
+  const owned = byReference(events);
   const solves = ended(ranUnder(events)).filter(
     (s) =>
       s.under.side === "test" &&
       open.has(s.under.task) &&
       passed(s) !== null &&
-      (part === "work" || s.under.harness === starter),
+      (part === "work" || owned(s)),
   );
   const run = async () => {
     if (!servedByAntigravity(reviewer.model.provider))
@@ -735,7 +746,7 @@ async function audit(input: PracticeReview, part: Part): Promise<void> {
               waitOut(log, reason, reviewer.sleep, new Date(), { kill: signal, referee: reader }),
             ),
           over: () => !affords(log, 0),
-          most: BUDGET.turns - before,
+          most: BUDGET.turns - earlier.length,
         }),
     );
   };

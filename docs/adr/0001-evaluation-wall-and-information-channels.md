@@ -29,4 +29,4 @@ Anabasis separates the exam side (held-out tasks, hidden values, check source, R
    Naming the Built Harness guide `BUILT_AGENTS.md` prevents agent backends from auto-loading an `AGENTS.md` file out of band alongside the host-constructed system prompt.
 
 7. **Wall-safe public task file seeding (`src/kernel/task.ts`, `taskFiles`, `opened`, `packageGate`)**
-   Entries in `publicInput.files` are written at their own path in the workspace and replaced in the opening message by their path and byte size so large inputs are not duplicated as escaped JSON in turn 1. A new task with an invalid, reserved or overlapping path is refused. In older logs a reserved path was written under `public/files/` (`seededPath`).
+   Entries in `publicInput.files` are written at their own path in the workspace and replaced in the opening message by their path and byte size so large inputs are not duplicated as escaped JSON in turn 1. A new task with an invalid or overlapping path is refused.

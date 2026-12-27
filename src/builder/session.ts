@@ -179,9 +179,12 @@ export function publishShared(
   resources: readonly PublicResource[],
 ): void {
   mkdirSync(sharedDir, { recursive: true });
+  const { objective, ...shown } = publicContract(contract);
+  const items = objective?.items?.map(({ id, kind }) => ({ id, ...keyIfDefined("kind", kind) }));
+  const unweighed = { ...objective, ...keyIfDefined("items", items) };
   replaceFile(
     join(sharedDir, "contract.json"),
-    `${capturedJsonStringify(publicContract(contract), null, 2)}\n`,
+    `${capturedJsonStringify({ ...shown, ...keyIfDefined("objective", objective && unweighed) }, null, 2)}\n`,
   );
   replaceFile(join(sharedDir, "resources.json"), `${capturedJsonStringify(resources, null, 2)}\n`);
 }
@@ -518,7 +521,6 @@ async function converse(
     tools,
     ...keyIfDefined("env", env),
     toolTree: join(bench.home, HOME_TOOL_TREE),
-    toolCliStaging: bench.staged,
     trace: { log, of: "build" },
     before: halted,
     afterTools: async () => (early.length === 0 ? null : early.splice(0).join("\n\n")),

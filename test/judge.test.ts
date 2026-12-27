@@ -61,7 +61,6 @@ const TASK: Task = {
   hidden: { must: CANARY, points: sixPoints({ 1: 2 }) },
 };
 const CONTRACT: Contract = {
-  answerFormat: {},
   conventions: "",
   rules: [],
   scope: "Memos.",
@@ -74,7 +73,6 @@ const CONTRACT: Contract = {
     ],
   },
 };
-const { answerFormat: _none, ...WORKSPACE } = CONTRACT;
 const ALL = [1, 2, 3, 4, 5, 6];
 const scratch = mkdtempSync(join(tmpdir(), "ana-judge-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -252,8 +250,8 @@ describe("the Judge", () => {
       "case/reference/hidden.json",
       "Include every reconciliation table.",
       ...points.flatMap(({ point, shown: by }) => [point, by]),
-      "- short.md — case/answer/deliverables/short.md",
-      "- big.csv — case/answer/deliverables/big.csv",
+      "- short.md — case/answer/short.md",
+      "- big.csv — case/answer/big.csv",
       "case/task/files/data.csv",
       "kg",
     ])
@@ -281,7 +279,6 @@ describe("the Judge", () => {
           ],
         },
       },
-      contract: WORKSPACE,
     });
     const [full = ""] = crowded.sent;
     for (const part of [
@@ -324,7 +321,6 @@ describe("the Judge", () => {
           : ["read", { path: "case/answer-embedded/model.xlsx/xl/media/chart1.png" }],
       {
         input: ["text", "image"],
-        contract: WORKSPACE,
         files: [
           ...textFiles([{ path: "00_executive_summary.md", text: "STUFFED_EXEC_SUMMARY_BIAS" }]),
           { path: "model.xlsx", base64: workbook },
@@ -380,13 +376,13 @@ describe("the Judge", () => {
       const [shown = ""] = sent;
       expect(shown).toMatch(/lost\.csv[^}]*omitted[^}]*true/u);
       expect(shown.includes("letter.docx/word/media/seal.png")).toBe(turns === 15);
-      const [, rest] = /…(\d+) more staged files under case\/answer\/deliverables\//u.exec(shown) ?? [];
+      const [, rest] = /…(\d+) more staged files under case\/answer\//u.exec(shown) ?? [];
       const answer = fencedIn(shown);
       const named = answer.match(/- out\/\d+\.txt — case/gu)?.length ?? 0;
       expect(named + Number(rest)).toBe(listed.length + 1);
       expect(answer).not.toContain("cell values");
       expect(bytesOf(answer)).toBeWithin(15_900, 16_001);
-      expect(answer).toContain("(truncated; full copy in case/answer/answer.json)");
+      expect(answer).toContain("(truncated; full copy in case/answer.json)");
       expect(data?.extracts).toEqual({
         files: files.length,
         empty: 1,
@@ -436,7 +432,25 @@ describe("the Judge", () => {
       { input: ["text", "image"], files },
     );
     expect([sent.length, error]).toEqual([2, null]);
-    expect(data?.extracts).toEqual({ files: files.length, empty: 0, faults: 0, truncated: 0 });
+    expect(data?.extracts).toEqual({ files: files.length, empty: 0, faults: 1, truncated: 0 });
+    const [long, taken] = [`${"n".repeat(245)}.docx`, `file-${String(files.length + 3)}`];
+    const reading = await marked(
+      (seen) =>
+        seen.includes("Extraction incomplete")
+          ? marking(ALL)
+          : ["bash", { command: "cat case/answer-extracted/*" }],
+      {
+        files: [
+          ...files,
+          ...[taken, "a/b.docx", "a__b.docx", long].map((path) => ({ path, base64: docx })),
+          { path: "ascii.pdf", base64: btoa("%PDF-1.4 torn") },
+        ],
+      },
+    );
+    expect(reading.sent).toHaveLength(2);
+    const texts = ["report.docx", "a/b.docx", "a__b.docx", long].map((path) => `${path} (document)\\nChart`);
+    for (const part of [...texts, `${taken} (`, "bad.docx (binary)\\n", "ascii.pdf (pdf)\\n"])
+      expect(reading.sent[1]).toContain(part);
     const [shown = ""] = sent;
     expect(kinds.filter(({ path }) => shown.includes(`${path}\\n  [image: read`))).toEqual(
       kinds.slice(0, IMAGES.length),
@@ -474,7 +488,6 @@ describe("the Judge", () => {
       {
         input: ["text", "image"],
         walled: true,
-        contract: WORKSPACE,
         answer: { files: ["deliverables/fig1.png", "report.md"], deleted: ["obsolete.csv"] },
         files: [
           { path: "deliverables/fig1.png", base64: PNG_1X1 },

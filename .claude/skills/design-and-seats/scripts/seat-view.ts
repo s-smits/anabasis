@@ -61,7 +61,7 @@ export const SEATS = {
     tests: [
       {
         file: "test/solver-prompt.test.ts",
-        name: "is the task's public part, as the first message and as files in the home with the answer's format",
+        name: "is the task's public part and its public resources, as the first message and as a file in the home",
       },
       {
         file: "test/solve-sandbox.test.ts",
@@ -95,7 +95,7 @@ export const SEATS = {
     tests: [
       {
         file: "test/review.test.ts",
-        name: "handles deliverable text normalization, nested paths, archive members, and timeout/error/kill exits",
+        name: "handles bare file names, nested paths, archive members, and timeout/error/kill exits",
       },
     ],
   },

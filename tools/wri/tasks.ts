@@ -411,7 +411,7 @@ function aimMeasuredAndSaturation(
   for (const { session, data, pairs } of reported) {
     const starter = asString(data.starter);
     for (const pair of pairs) {
-      if (pair.objective === undefined) continue;
+      if (pair.objective === undefined || pair.marked?.code === null) continue;
       const [writer, best] = [writers.get(pair.task) ?? OPENING, bests.get(pair.task) ?? null];
       for (const side of ["old", "fresh"] as const) {
         const digest = asString(data[side]);
@@ -489,7 +489,7 @@ function aimMeasuredAndSaturation(
     .map(([w, { saturated: x, total }]) => `${w} ${String(x)}/${String(total)}`);
   return [
     ...table,
-    `first-comparison saturation (reference valid on all solves, no code headroom): ${String(saturation.totalSaturated)}/${String(saturation.totalFirst)} (${pct(saturation.totalSaturated, saturation.totalFirst)}); by writer: ${byWriter.join(", ") || "none"}`,
+    `first-comparison saturation (reference valid on all solves, no headroom): ${String(saturation.totalSaturated)}/${String(saturation.totalFirst)} (${pct(saturation.totalSaturated, saturation.totalFirst)}); by writer: ${byWriter.join(", ") || "none"}`,
     `saturated redraws: ${String(satRedraws)}/${String(totalDraws)} draws (${pct(satRedraws, totalDraws)}), billed $${(solveBilled + judgeBilled).toFixed(2)} (solves $${solveBilled.toFixed(2)}, judge $${judgeBilled.toFixed(2)})`,
   ];
 }

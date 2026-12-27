@@ -4,9 +4,9 @@ Invariants, diagnostic model, and ownership map for Anabasis. Read the owning sk
 
 | Scope | Read first | Related skills | Verify with |
 | --- | --- | --- | --- |
-| Seats, prompts, wall, harnesses | `design-and-seats` (§1–3) | `try-before-launch`, `system-audit`, `blank-intent` | `seat-view.ts`, wall & sandbox tests |
-| Campaign loop, log, practice, endings | `campaign-mechanics` (§4–6) | `run-management`, `campaign-checkup`, `run-improvement-campaign`, `anti-regression`, `whole-run-investigation`, `oracle-handover` | `runs replay`, `runs rehearse` |
-| Comparisons, scoring, A/A, `scheduler` | `comparison-reading` (§7–8) | `promotion-tuner`, `comparison-review`, `campaign-checkup` | `promotion-tuner` archive replay |
+| Seats, prompts, wall, harnesses | `design-and-seats` (§1–3) | `try-before-launch`, `system-audit` | `seat-view.ts`, wall & sandbox tests |
+| Campaign loop, log, practice, endings | `campaign-mechanics` (§4–6) | `run-management`, `run-improvement-campaign`, `anti-regression`, `whole-run-investigation`, `oracle-handover` | `runs replay`, `runs rehearse` |
+| Comparisons, scoring, A/A, `scheduler` | `comparison-reading` (§7–8) | `promotion-tuner` | `promotion-tuner` archive replay |
 | Code, checks, claims, stack, writing | `repository-practice` (§9–14), `tools/oxlint/HABITS.md` | `stack-pr`, `consolidate-stack`, `simplify`, `commit-r`, `test-code-alignment` | `bun run gate`, `preflight.ts` |
 
 Scripts: `bun .claude/skills/<skill>/scripts/<name>.ts`. Docs: `docs/plan.md`, `docs/backlog/v1-bar.md`, `docs/model-families.md`, `docs/v1.md`, `studies/`. Nudges: `tools/runtime/moments.ts`.
@@ -51,7 +51,7 @@ The host publishes the public contract, resources and released practice under re
 
 The Auditor is the exam’s adversary and holds a pen. Before new tasks are registered it answers them, attacks their keys and points, and repairs small faults itself (`src/audit/batch.ts`). The host keeps a repair only when the author’s answer still passes. Larger faults go back to the Examiner, who owns the request, its files and the scorer’s design. A comparison that has begun fixes its tasks.
 
-The Practice Auditor audits harness, work and exam as one whole, in one conversation for the campaign. It runs inside `compare`, before the pair is frozen and after its tasks are released. It warns and never blocks. First it reads both harnesses and the Solver’s work, and may write to the Builder, the Examiner or both. There it never sees a check, a hidden value, a point or a compared solve’s outcome. Before the first freeze and after each comparison the exam then opens in a copy of that conversation: the scorer, the starter’s work and the hidden values and points of that work, which the Examiner already owns. From there it writes to the Examiner alone, and the copy never feeds a later review. It reads released tasks only. Only its explicit messages travel (`send_message`). No seat has a reply tool.
+The Practice Auditor audits harness, work and exam as one whole, in one conversation for the campaign. It runs inside `compare`, before the pair is frozen and after its tasks are released. It warns and never blocks. First it reads both harnesses and the Solver’s work, and may write to the Builder, the Examiner or both. There it never sees a check, a hidden value, a point or a compared solve’s outcome. Before the first freeze and after each comparison the exam then opens in a copy of that conversation: the scorer, the work of the reference that each candidate met and the hidden values and points of that work, which the Examiner already owns. From there it writes to the Examiner alone, and the copy never feeds a later review. It reads released tasks only. Only its explicit messages travel (`send_message`). No seat has a reply tool.
 
 ## 2. The stance: code owns the conditions, models own the content
 
@@ -66,8 +66,8 @@ Code and OS kernels own walls, limits, verification, pairing, swaps, weights, st
 `design-and-seats` (`seats.md`, `operator-and-harness.md`) owns seat tools and home layouts:
 - **Examiner** (`src/examiner/`): `bash`/`read`/`write`; stages OSS engines, drafts exams, and writes tasks with their private points while the Builder works.
 - **Builder** (`src/builder/`): edits `harness/`, runs practice, inspects traces, freezes candidates; sees only §1's inputs and `kept/`.
-- **Solver** (`src/solver/`): native tools declared in `agent/tools-spec.json` and implemented in `.toolchain/bin/`, selected coding tools (`read`, `bash`, `edit`, `write`), `submit` (plain-workspace `INSTRUCTION.md`, or legacy `answer_format`), bounded by OS wall and `$ANA_SOLVE_CPUS`.
-- **Verifier** (`src/kernel/verify.ts`, `src/kernel/check-child.ts`): offline Bun TS / Python checks and code objectives; `{ pass, detail }` stays exam-side (`accept.ts`, Auditor, Examiner `try_answer`).
+- **Solver** (`src/solver/`): native tools declared in `agent/tools-spec.json` and implemented in `.toolchain/bin/`, selected coding tools (`read`, `bash`, `edit`, `write`), `submit` (the files it leaves in its working directory), bounded by OS wall and `$ANA_SOLVE_CPUS`.
+- **Verifier** (`src/kernel/verify.ts`, `src/kernel/check-child.py`): offline Python checks and code objectives; `{ pass, detail }` stays exam-side (`accept.ts`, Auditor, Examiner).
 - **Auditor** (`src/audit/`): attacks the draft and every new task, repairs `hidden` values and points before registration, rules on reproducible rejections (`solver-fail`, `check-defect`, `unclear`) with probes, and marks each compared answer alone against its points (`referee.marks`, exam side only).
 
 A content-addressed **harness** (`.toolchain/`, optional `agent/BUILT_AGENTS.md`, `agent/tools-spec.json`) has two states: **`baseStarter`** === **`bareSolver`** (`src/harness/starter.ts`; + `HARNESS.md` = **Starter Pack**) and **`builtSolver`**.

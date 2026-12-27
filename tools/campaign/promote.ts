@@ -1,5 +1,4 @@
 import { unpromoted } from "#src/campaign/scheduler.ts";
-import { openingOf, planOf } from "#src/campaign/opening.ts";
 import { append, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { comparedAs, opponentOf, promoted } from "#src/kernel/reports.ts";
 import { keyIfDefined } from "#src/meta/json-shape.ts";
@@ -7,7 +6,6 @@ import { dirname, join } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { namesOf } from "#src/campaign/admission.ts";
 import { harnessNamed, resolveCheckpoint, starter } from "./campaign.ts";
-import { COMPARISON_OPTIONS } from "./round.ts";
 
 const OPTIONS = {
   name: { type: "string" },
@@ -43,11 +41,7 @@ export async function runPromote(
   for (const { comparison, against, reading } of rests) {
     console.log(`  ${comparison}: against ${said(against)}, read ${reading}`);
   }
-  const plan = planOf(events, {
-    unprepared: false,
-    level: Number(openingOf(events)?.terms.level ?? COMPARISON_OPTIONS.level.default),
-  });
-  const why = kept.digest === least.digest ? null : unpromoted(events, plan, kept.digest);
+  const why = kept.digest === least.digest ? null : unpromoted(events, kept.digest);
   if (why !== null) console.log(`the plan would not promote it now: ${why}`);
   if (mode !== "record") {
     console.log("nothing is recorded without --yes");

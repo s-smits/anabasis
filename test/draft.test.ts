@@ -291,8 +291,6 @@ describe("draft shape and session gate", () => {
       [{ ...SOUND, checks: [...SOUND.checks, ...SOUND.checks] }, "check-product is named twice"],
       [{ ...SOUND, tasks: SOUND.tasks.slice(1) }, "example tasks, and at least"],
       [{ ...SOUND, tasks: SOUND.tasks.map((task) => ({ ...task, hidden: null })) }, "needs `hidden`"],
-      [{ ...SOUND, evaluatorLanguage: "typescript" }, "supply `evaluator` source in Python"],
-      [{ ...SOUND, answerFormat: { type: "object" } }, "answered in plain files"],
       [{ ...PY_HIDDEN_DRAFT, evaluator: "def broken(:\n" }, "Python check program did not parse"],
       [{ ...SOUND, evaluator: "other = {}\n" }, "does not define `CHECKS`"],
       [{ ...MEASURED, evaluator: SOUND.evaluator }, "does not define `def objective"],
@@ -362,7 +360,11 @@ describe("draft shape and session gate", () => {
       expect(mode.opening.split("\n\n")).toHaveLength(4 + 2 * extra.length);
       expect(mode.opening).toContain(prompt);
       expect(mode.system).toContain("treat any grading formula in the brief as a proposal");
-      for (const text of ["score the computed work and let marked points carry judgement", ASKED, POINTED])
+      for (const text of [
+        "Points alone suit work where the figures follow from standard methods",
+        ASKED,
+        POINTED,
+      ])
         expect(mode.system.includes(text)).toBe(lane === "judged");
       const put = toolOf(mode);
       expect(/judge/iu.test(JSON.stringify(put.parameters))).toBe(lane === "judged");
@@ -547,8 +549,7 @@ describe.concurrent("staging and offline verifier cell reading", () => {
     expect(aimOf(OBJECTIVE)).toEqual([{ ...OBJECTIVE, statement: objectiveLine(OBJECTIVE) }]);
   });
 
-  it("evaluates Python hidden-target interpreters, interior unit baselines, custom evaluators, and hidden/deliverable probes inside the verifier cell", async () => {
-    const binaryBaseDraft: Draft = { ...RUBRIC_DRAFT, evaluator: scoring(0, 0, 0) };
+  it("evaluates Python hidden-target interpreters, tied baselines, custom evaluators, and hidden/deliverable probes inside the verifier cell", async () => {
     const keyChecked: Draft = {
       ...MEASURED,
       tasks: SOUND.tasks.map((t, i) => ({ ...t, hidden: { [`k${String(i)}`]: i + 1 } })),
@@ -564,10 +565,9 @@ describe.concurrent("staging and offline verifier cell reading", () => {
       i === 0 ? { task: 0, ...control("12") } : c,
     );
     const cell = (tag: string, draft: Draft) => draftReading(join(root, tag), draft, 2);
-    const [pyOk, rubricOk, binaryBaseRes, tiedBaseRes, laxRes, unreadRes, keyRes] = await Promise.all([
+    const [pyOk, rubricOk, tiedBaseRes, laxRes, unreadRes, keyRes] = await Promise.all([
       cell("cell-py-hidden", PY_HIDDEN_DRAFT),
       cell("cell-rubric", RUBRIC_DRAFT),
-      cell("cell-binary-base", binaryBaseDraft),
       cell("cell-tied-base", { ...MEASURED, baseline: tiedBaseline }),
       cell("cell-lax", { ...SOUND, evaluator: pythonCheck("True") }),
       cell("cell-unread", { ...SOUND, tasks: SOUND.tasks.map((t, seed) => ({ ...t, hidden: { seed } })) }),
@@ -577,11 +577,10 @@ describe.concurrent("staging and offline verifier cell reading", () => {
     expect([
       rubricOk.read?.reading.notes.some((n) => n.startsWith("[flat:constant-item]")),
       keyRes.read?.reading.notes.some((n) => n.includes("[probe-faulty:hidden-swap:objective]")),
-      binaryBaseRes.read?.reading.notes.some((n) => n.startsWith("[baseline-interior:ex-001]")),
       tiedBaseRes.faults.some((f) => f.startsWith("[baseline:ex-001]")),
       laxRes.faults.length,
       unreadRes.faults[0]?.includes("Swapping hidden values across examples"),
-    ]).toEqual([true, true, true, true, 9, true]);
+    ]).toEqual([true, true, true, 9, true]);
   });
 
   it("pins host and Examiner .toolchain/ engines under Rule 10 and refuses hostile tool trees", async () => {
@@ -769,7 +768,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       const tried: (readonly [string, unknown])[] = [];
       const [openings, audits, left]: [string[], number[], (typeof solves)[number][]] = [[], [], [...solves]];
       const started = () => read(log).filter(({ kind }) => kind === "solve.started").length;
-      const run = async (id: string) =>
+      const run = async (id: string, times = puts) =>
         await runDraft({
           name,
           id,
@@ -779,14 +778,13 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
           audit: referee((target) => {
             audits.push(started());
             for (const { taskId, files, said } of target.tried ?? []) {
-              const answer = files?.[0]?.text;
-              tried.push([taskId, said === undefined ? answer : { answer, said }]);
+              tried.push([taskId, { answer: files?.[0]?.text, said }]);
             }
             return SOUND_AUDIT;
           }),
           scripted: {
             examiner: scriptedModel([
-              ...Array.from({ length: puts }, () => ({
+              ...Array.from({ length: times }, () => ({
                 wait: async (context: { readonly messages: unknown }) => {
                   openings.push(JSON.stringify(context.messages));
                   return ["draft_exam", draftArgs(drafts[openings.length - 1] ?? SOUND)] as const;
@@ -807,8 +805,15 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     opened(name, false, REVIEWER);
     const trial = starting(
       name,
-      [{ ...SOUND, evaluator: repaired }, SOUND],
-      [answering("12"), answering("17"), [{ error: "authentication token is expired" }]],
+      [{ ...SOUND, evaluator: repaired }, SOUND, SOUND],
+      [
+        answering("12"),
+        answering("17"),
+        [{ error: "authentication token is expired" }],
+        answering("12"),
+        answering("18"),
+        answering("24"),
+      ],
     );
     const first = await trial.run("d-1");
     expect([first.ended, first.puts, trial.audits, trial.started()]).toEqual(["finished", 0, [], 3]);
@@ -819,8 +824,9 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       "ex-003: no result, which says nothing about the exam",
     ];
     for (const line of lines) expect(told).toContain(line);
-    const second = await trial.run("d-2");
-    expect([second.ended, trial.audits, trial.started()]).toEqual(["stands", [3], 3]);
+    const second = await trial.run("d-2", 2);
+    expect([second.ended, trial.audits, trial.started()]).toEqual(["stands", [6], 6]);
+    expect(trial.tried.map(([taskId]) => taskId)).toEqual(["ex-001", "ex-002", "ex-003"]);
     for (const line of lines) expect(trial.openings[1]).toContain(line);
     expect([told, ...trial.openings].join("")).not.toContain("17-secret");
     expect(callTexts(trial.log).at(-1)).toContain("The draft stands");
@@ -836,15 +842,14 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     const billed = events.flatMap(({ kind, data }) =>
       kind === "solve.finished" ? [Number(data.billed)] : [],
     );
-    expect(billed).toHaveLength(3);
+    expect(billed).toHaveLength(6);
     expect(billedAll(events)).toBeGreaterThanOrEqual(billed.reduce((sum, one) => sum + one, 0));
     expect([countedSolves(events).length, practiceRan(events).length]).toEqual([0, 0]);
 
     const cut = `${STEM}-trial-cut`;
     opened(cut, false, REVIEWER);
-    const seeded = read(trial.log).filter(({ kind, data }) =>
-      kind === "condition.recorded" ? true : kind === "solve.started" && data.task === "ex-001",
-    );
+    const begun = events.find(({ kind, data }) => kind === "solve.started" && data.task === "ex-001");
+    const seeded = events.filter((each) => each.kind === "condition.recorded" || each === begun);
     append(campaignLog(cut), "draft.started", { session: "d-1" });
     for (const { kind, data } of seeded) append(campaignLog(cut), kind, data);
     expect(cutSessions(read(campaignLog(cut)))).toMatchObject([{ session: "d-1", tries: 0 }]);
@@ -862,7 +867,12 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     const kept = starting(same, [SOUND], [answering("12"), answering("18"), answering("24")], 2);
     expect((await kept.run("d-1")).ended).toBe("stands");
     expect(kept.audits).toEqual([3]);
-    expect(kept.tried).toEqual(["12", "18", "24"].map((answer, at) => [`ex-00${String(at + 1)}`, answer]));
+    expect(kept.tried).toEqual(
+      ["12", "18", "24"].map((answer, at) => {
+        const said: unknown = expect.stringContaining(`ex-00${String(at + 1)}: valid`);
+        return [`ex-00${String(at + 1)}`, { answer, said }];
+      }),
+    );
 
     const ruled = `${STEM}-trial-ruled`;
     opened(ruled, false, REVIEWER);
@@ -1155,7 +1165,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     mkdirSync(dirname(toolPath), { recursive: true });
     writeFileSync(toolPath, "#!/bin/sh\necho v1\n");
     chmodSync(toolPath, 0o755);
-    const contract = contractOf(readPack(staged.bundle).brief, SOUND.answerFormat);
+    const contract = contractOf(readPack(staged.bundle).brief);
     const toolsDir = join(staged.bundle, TOOL_TREE_DIR);
     const digestV1 = draftInstrumentDigest(contract, { checks: staged.checks, tools: toolsDir });
     const asJson = (d: Draft) => parseJsonAs<JsonObject>(capturedJsonStringify(d));
@@ -1234,7 +1244,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       opened(target, false, REVIEWER);
       const tLog = campaignLog(target);
       const st = stageExam(dirname(tLog), draft);
-      const c = contractOf(readPack(st.bundle).brief, draft.answerFormat);
+      const c = contractOf(readPack(st.bundle).brief);
       append(tLog, "exam.drafted", { session: "d-1", draft: asJson(draft) });
       logAudit(
         tLog,

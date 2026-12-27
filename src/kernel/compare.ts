@@ -86,8 +86,8 @@ export const SCREEN_MIN_TASKS = 12;
 export const TIE_TOLERANCE = 0.01;
 const ZERO_FLOOR = 1e-12;
 const POINTS_SCALE = 1000;
-export const JUDGE_STEP = 0.15;
-export const TIE_BREAK_STEP = 0.05;
+const JUDGE_STEP = 0.15;
+const TIE_BREAK_STEP = 0.05;
 export const MARKED: ObjectiveRule = { direction: "higher", scale: "unit" };
 const BOUND_TAIL = 0.05;
 

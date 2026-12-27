@@ -30,16 +30,20 @@ def parse_xml(raw):
         decls = "".join(f' xmlns:{p}="urn:x:{p}"' for p in sorted(set(UNDECLARED_NS.findall(s)) - {"xml"}) if f"xmlns:{p}=" not in s)
         return ET.fromstring(re.sub(r"(<[A-Za-z_][\w.:-]*)", lambda m: m.group(1) + decls, s, count=1))
 
-def docx(zf):
-    root = parse_xml(read_member(zf, "word/document.xml"))
-    body = next((n for n in root if tag(n) == "body"), root)
+def inside(node, name, but=("Fallback",)):
+    for el in node:
+        if tag(el) == name: yield el
+        elif tag(el) not in but: yield from inside(el, name, but)
+
+def lines_of(node):
     lines = []
-    for node in body:
-        kind = tag(node)
-        if kind == "p" and (line := text_of(node, "t")): lines.append(line)
-        elif kind == "tbl":
-            lines.extend("\t".join(cells) for tr in node if tag(tr) == "tr" and any(cells := [text_of(tc, "t").replace("\t", " ") for tc in tr if tag(tc) == "tc"]))
-    return {"text": "\n".join(lines), "formulas": None}
+    for el in node:
+        if (kind := tag(el)) == "p":
+            lines.append("".join(t.text or "" for t in inside(el, "t", ("Fallback", "txbxContent"))))
+            for box in inside(el, "txbxContent"): lines += lines_of(box)
+        elif kind == "tr": lines.append("\t".join(cells) if any(cells := [" ".join(lines_of(tc)).replace("\t", " ") for tc in inside(el, "tc")]) else "")
+        elif kind != "Fallback": lines += lines_of(el)
+    return [line for line in lines if line]
 
 def fair_cap(parts, budget):
     left, sizes = max(0, budget - 2 * max(0, len(parts) - 1)), sorted(map(len, parts))
@@ -125,9 +129,13 @@ if mode == "sqlite": res = db(raw, max_chars)
 else:
     with zipfile.ZipFile(io.BytesIO(raw)) as zf:
         if mode == "xlsx": res = xlsx(zf, max_cells, max_empty, max_chars)
-        elif mode == "docx": res = docx(zf)
         else:
-            slides = sorted((p for p in zf.namelist() if re.match(r"^ppt/slides/slide\d+\.xml$", p)), key=num)
-            res = {"text": "\n\n".join(f"## slide {num(p)}\n" + "\n".join(line for el in parse_xml(read_member(zf, p)).iter() if tag(el) == "p" and (line := text_of(el, "t"))) for p in slides), "formulas": None}
+            sys.setrecursionlimit(20_000)
+            names = set(zf.namelist())
+            notes = [p for p in ("word/footnotes.xml", "word/endnotes.xml") if p in names]
+            wanted = ["word/document.xml", *notes] if mode == "docx" else sorted((p for p in names if re.match(r"^ppt/slides/slide\d+\.xml$", p)), key=num)
+            parts = [(num(p), "\n".join(lines_of(parse_xml(read_member(zf, p))))) for p in wanted]
+            text = "\n".join(part for _, part in parts if part) if mode == "docx" else "\n\n".join(f"## slide {n}\n{part}" for n, part in parts)
+            res = {"text": text, "formulas": None}
 res["text"] = cap_text(res["text"], max_chars)
 sys.stdout.write(json.dumps(res))

@@ -2,6 +2,7 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { getCurrentTools, type TranscriptContext } from "@earendil-works/pi-ai";
 import { reviewBatch, reviewWritten, toReview } from "../src/audit/batch.ts";
 import { practiceAdvice } from "../src/audit/draft-audit.ts";
+import { keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
 import type { Contract } from "../src/kernel/contract.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { proposalsOf } from "../src/kernel/solves.ts";
@@ -24,10 +25,9 @@ writeFileSync(
     truthChecks: [{ id: "span", citedDecisionIds: ["R1"], execution: {} }],
   }),
 );
-writeFileSync(join(checks, "evaluator.ts"), "export const checks = {};\n");
+writeFileSync(join(checks, "evaluator.py"), "CHECKS = {}\n");
 
 const CONTRACT: Contract = {
-  answerFormat: {},
   conventions: "",
   rules: [{ id: "R1", statement: "Name the span." }],
   scope: "Spans.",
@@ -49,23 +49,39 @@ const HIDDEN = { span: 12, points: pointsOf(6) };
 const taskOf = (taskId: string, hidden: JsonObject = HIDDEN): Task => ({
   taskId,
   family: `family-${taskId}`,
-  publicInput: { load: taskId },
+  publicInput: { brief: "Name the span.", load: taskId },
   hidden,
 });
 const pack = (task: Task) => ({ ...task, ruleIds: ["R1"], checks });
-const verify: Verifier = async (task, answer) =>
-  asRecord(answer)?.span === asRecord(task.hidden)?.span
+const verify: Verifier = async (task, _answer, _signal, files) =>
+  files?.[0]?.text === JSON.stringify(asRecord(task.hidden)?.span)
     ? { kind: "pass" }
     : { kind: "fail", blocking: ["span"] };
 
 type Step = readonly [string, JsonObject] | { readonly error: string };
+const HEARD = [
+  ["referee.practice", { from: "practice-g-1-after-exam", to: "examiner", message: "An old fault." }],
+  ["comparison.reported", { session: "g-1" }],
+  ["referee.practice", { from: "practice-g-1-after-work", to: "both", message: "A slow tool." }],
+  ["referee.practice", { from: "practice-g-1-after-exam", to: "examiner", message: "Keys give it away." }],
+  ["comparison.reported", { session: "g-1" }],
+] as const;
 async function review(ids: readonly string[], steps: readonly Step[], mayReturn = true, idle = 8) {
   const log = join(mkdtempSync(join(root, "log-")), "log.jsonl");
+  for (const [kind, data] of HEARD) append(log, kind, data);
   const versions = ids.map((id) => {
     const version = taskVersion(pack(taskOf(id)));
     append(log, "task.proposed", { version, taskId: id, session: "x-1", task: { ...taskOf(id) } });
     if (id !== "bare")
-      append(log, "task.feasible", { version, session: "x-1", answer: { span: 12 }, objective: 1 });
+      append(log, "task.feasible", {
+        version,
+        session: "x-1",
+        answer: { files: ["span.txt"] },
+        files: keepAnswerFiles(log, textFiles([{ path: "span.txt", text: "12" }])).map((file) => ({
+          ...file,
+        })),
+        objective: 1,
+      });
     append(log, "task.gate", { version, gate: 1, outcome: "passed" });
     return version;
   });
@@ -105,7 +121,7 @@ describe("the Auditor's review of new tasks", () => {
       ["t-1", "t-2", "t-3", "bare"],
       [
         repair,
-        edited("t-1", { span: 12, points: pointsOf(5) }),
+        edited("t-1", { span: 12, points: pointsOf(2) }),
         repair,
         edited("t-1", { span: 13, points: pointsOf(6) }),
         repair,
@@ -116,8 +132,10 @@ describe("the Auditor's review of new tasks", () => {
         FINISH,
       ],
     );
+    expect(said[0]).toContain("Keys give it away.");
+    expect(said[0]).not.toMatch(/An old fault|A slow tool/u);
     expect(said[1]).toContain("has not changed");
-    expect(said[3]).toContain("holds 5 points");
+    expect(said[3]).toContain("holds 2 points");
     expect(said[5]).toContain("no longer passes");
     expect(said[7]).toContain("verify_dir now scores t-1 your way");
     expect(said[9]).toContain("unknown task t-9; choose one of t-1, t-2, t-3");
@@ -135,7 +153,7 @@ describe("the Auditor's review of new tasks", () => {
     expect(batch.reviewed).toEqual([repaired, stands, bare]);
     expect(toReview(log)).toEqual([]);
     expect(practiceAdvice(events, "examiner")).toContain("Returned t-2 (family-t-2): The files give");
-    expect(practiceAdvice(events, "builder")).toBe("");
+    expect(practiceAdvice(events, "builder")).toBe("A slow tool.");
   });
 
   it("offers no return once the Examiner has replaced tasks", async () => {
@@ -200,8 +218,35 @@ describe("the Auditor's review of new tasks", () => {
     append(log, "referee.batch", { reviewed: [], returned: 1 });
     await unread(true);
     append(log, "exam.finished", { session: "x-2" });
+    await unread(true);
+    append(log, "referee.batch", { reviewed: ["v-new"], returned: 0 });
+    append(log, "task.proposed", {
+      version: "v-later",
+      taskId: "t-4",
+      session: "x-2",
+      task: { ...taskOf("t-4") },
+    });
+    append(log, "task.gate", { version: "v-later", gate: 1, outcome: "passed" });
     await unread(false);
     append(log, "build.checkpoint", { session: "b-2", harness: "h-2" });
     await unread(true);
+    append(log, "referee.batch", { reviewed: ["v-later"], returned: 0 });
+    for (const [version, taskId, session] of [
+      ["v-old", "t-5", "x-1"],
+      ["v-late", "t-6", "x-2"],
+    ] as const) {
+      append(log, "task.proposed", { version, taskId, session, task: { ...taskOf(taskId) } });
+      append(log, "task.gate", { version, gate: 1, outcome: "passed" });
+      if (version === "v-old") append(log, "referee.batch", { reviewed: [], returned: 1 });
+    }
+    const groups: (readonly [readonly string[], boolean])[] = [];
+    await reviewWritten(log, async (open, mayReturn) => {
+      groups.push([open, mayReturn]);
+      append(log, "referee.batch", { reviewed: [...open], returned: 0 });
+    });
+    expect(groups).toEqual([
+      [["v-old"], true],
+      [["v-late"], false],
+    ]);
   });
 });

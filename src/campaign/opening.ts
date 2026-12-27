@@ -269,21 +269,21 @@ export const pauseCountOf = (
     );
   }).length;
 
-export function stepAwaitsPromotion(events: readonly LogEvent[], upTo = events.length): boolean {
+export function awaitingPromotion(events: readonly LogEvent[], upTo = events.length): string[] {
   const [reference, starter] = [referenceOf(events, upTo), starterIn(events, upTo)];
+  if (reference === null) return [];
   const epoch = epochSlices(events, lastReports(events, "current", upTo), upTo).at(-1);
-  return (
-    reference !== null &&
-    epoch?.reports.some(
-      ({ data }) =>
-        data.old === reference &&
-        isString(data.fresh) &&
-        data.fresh !== reference &&
-        data.fresh !== starter &&
-        data.reading === "step",
-    ) === true
+  return (epoch?.reports ?? []).flatMap(({ data: { old, fresh, reading } }) =>
+    reading === "step" && old === reference && isString(fresh) && fresh !== reference && fresh !== starter
+      ? [fresh]
+      : [],
   );
 }
+
+export const awaitsReport = (after: string): boolean => after.split("|").includes("reported");
+
+export const promotesSoon = (events: readonly LogEvent[], upTo = events.length): boolean =>
+  openingOf(events, upTo)?.attended !== true && awaitingPromotion(events, upTo).length > 0;
 
 export const pausePointReached = (
   events: readonly LogEvent[],
@@ -292,13 +292,13 @@ export const pausePointReached = (
   upTo = events.length,
 ): boolean =>
   pauseCountOf(events, pauseKindsOf(after), upTo) > base &&
-  (after !== "reported" || !stepAwaitsPromotion(events, upTo));
+  !(awaitsReport(after) && promotesSoon(events, upTo));
 
 const asksAblation = ({ event: { kind, data } }: ReturnType<typeof eventsOf>[number]) =>
   kind === "campaign.word" && data.word === PAUSE && data.after === ABLATION_AFTER;
 
 export function ablationPause(events: readonly LogEvent[]): string | null {
-  if (eventsOf(events, "campaign.word").some(asksAblation) || stepAwaitsPromotion(events)) return null;
+  if (eventsOf(events, "campaign.word").some(asksAblation) || promotesSoon(events)) return null;
   const reports = lastReports(events);
   const starter = starterIn(events);
   const candidates = reports.filter(
@@ -339,8 +339,9 @@ function pauseReachedAt(
     return { ...baseHit, bounded: true };
   }
   if (!pausePointReached(events, after, base, upTo)) return null;
-  const affectKinds: readonly EventKind[] =
-    after === "reported" ? [...kinds, "harness.promoted", "harness.reverted"] : kinds;
+  const affectKinds: readonly EventKind[] = awaitsReport(after)
+    ? [...kinds, "harness.promoted", "harness.reverted"]
+    : kinds;
   const step = eventsOf(events, affectKinds, upTo).findLast(
     ({ index: at }) => at > index && !pausePointReached(events, after, base, at - 1),
   );

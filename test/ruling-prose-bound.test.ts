@@ -1,12 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
+import { keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
 import type { Contract } from "../src/kernel/contract.ts";
 import { append, read } from "../src/kernel/log.ts";
 import { unfinished } from "../src/kernel/trace.ts";
 import type { Task, VerifyResult } from "../src/kernel/verify.ts";
 import { boundText } from "../src/meta/text.ts";
 import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
-import { asRecord, type JsonObject } from "../src/meta/json-shape.ts";
+import type { JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { auditRejection } from "../src/audit/auditor.ts";
@@ -15,18 +16,18 @@ import { lay } from "./helpers/lay.ts";
 
 const TASK: Task = { taskId: "t-1", family: "span", publicInput: {}, hidden: {} };
 const CONTRACT: Contract = {
-  answerFormat: { type: "object" },
   conventions: "SI units.",
   rules: [{ id: "R1", statement: "The span is at most 10 m." }],
   scope: "Spans.",
 };
+const SPAN = "file:span.txt";
 const LONG_REASON = "The span exceeds the declared limit. ".repeat(40);
 const scratch = mkdtempSync(join(tmpdir(), "ana-ruling-prose-"));
 const checks = join(scratch, "checks");
 let readings = 0;
 const toolUse = { stopReason: "toolUse" } as const;
 const PROBE = [
-  fauxAssistantMessage(fauxToolCall("write", { path: "work/answer.json", content: '{"span":9}\n' }), toolUse),
+  fauxAssistantMessage(fauxToolCall("write", { path: "work/span.txt", content: "9\n" }), toolUse),
   fauxAssistantMessage(fauxToolCall("verify_dir", {}), toolUse),
 ];
 
@@ -41,7 +42,7 @@ beforeAll(() => {
 });
 
 function ruling(reason: string, rest: JsonObject = {}) {
-  return { ruling: "solver-fail", rule: "R1", field: "$.span", probes: [1], reason, ...rest };
+  return { ruling: "solver-fail", rule: "R1", field: SPAN, probes: [1], reason, ...rest };
 }
 
 function record(args: JsonObject) {
@@ -74,7 +75,8 @@ async function run(responses: ReturnType<typeof fauxAssistantMessage>[]) {
     task: TASK.taskId,
     kind: "fail",
     blocking: ["span"],
-    answer: { span: 12 },
+    answer: { files: ["span.txt"] },
+    files: keepAnswerFiles(log, textFiles([{ path: "span.txt", text: "12\n" }])).map((file) => ({ ...file })),
   });
   const finding = await auditRejection(
     { model: faux.getModel(), effort: "medium", models: () => models },
@@ -84,8 +86,8 @@ async function run(responses: ReturnType<typeof fauxAssistantMessage>[]) {
       contract: CONTRACT,
       checks,
       log,
-      verify: async (_task, answer): Promise<VerifyResult> =>
-        asRecord(answer)?.span === 9 ? { kind: "pass" } : { kind: "fail", blocking: ["span"] },
+      verify: async (_task, _answer, _signal, files): Promise<VerifyResult> =>
+        files?.[0]?.text === "9\n" ? { kind: "pass" } : { kind: "fail", blocking: ["span"] },
     },
   );
   const events = read(log);
@@ -109,7 +111,7 @@ describe("ruling prose", () => {
         ruling: kind,
         check: kind === "check-defect" ? "span" : null,
         rule: kind === "solver-fail" ? "R1" : null,
-        field: kind === "solver-fail" ? "$.span" : null,
+        field: kind === "solver-fail" ? SPAN : null,
         probes: [1],
         reason: boundText(LONG_REASON, 700).shown,
       });

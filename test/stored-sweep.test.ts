@@ -14,12 +14,12 @@ afterAll(() => {
 it("copies a bundle's check program without its battery, and nothing of a copy cut short", () => {
   const model = join(root, "bundle", "correctness-model");
   mkdirSync(join(model, "reference"), { recursive: true });
-  for (const file of ["evaluator.ts", "brief.json", "tasks.json", "controls.json", "reference/model.ts"]) {
+  for (const file of ["evaluator.py", "brief.json", "tasks.json", "controls.json", "reference/model.ts"]) {
     writeFileSync(join(model, file), "{}");
   }
   const checks = checkProgram(join(root, "bundle"), join(root, "checks"));
   expect(
-    ["evaluator.ts", "brief.json", "reference/model.ts", "tasks.json", "controls.json"].map((file) =>
+    ["evaluator.py", "brief.json", "reference/model.ts", "tasks.json", "controls.json"].map((file) =>
       existsSync(join(checks, file)),
     ),
   ).toEqual([true, true, true, false, false]);

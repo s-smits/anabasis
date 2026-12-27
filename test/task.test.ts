@@ -21,12 +21,6 @@ import { lay } from "./helpers/lay.ts";
 import { logged } from "./helpers/logged.ts";
 
 const CONTRACT: Contract = {
-  answerFormat: {
-    type: "object",
-    properties: { depth: { type: "number" }, steel: { type: "string" } },
-    required: ["depth"],
-    additionalProperties: false,
-  },
   conventions: "SI units",
   rules: [
     { id: "span-rule", statement: "The beam spans the gap." },
@@ -49,7 +43,7 @@ function program(cited: string[] | undefined): string {
   const check = { id: "spans", citedDecisionIds: cited, execution: {} };
   lay(dir, {
     "brief.json": JSON.stringify({ correctnessContract: "check-program/v1", truthChecks: [check] }),
-    "evaluator.ts": "export const checks = {};",
+    "evaluator.py": "CHECKS = {}\n",
   });
   return dir;
 }
@@ -60,7 +54,7 @@ function pkg(changes: Partial<TaskPackage> = {}): TaskPackage {
   return {
     taskId: "beam-01",
     family: "beams",
-    publicInput: { gapM: 4 },
+    publicInput: { instruction: "Size the beam.", gapM: 4 },
     hidden: [],
     ruleIds: ["span-rule", "load-rule"],
     checks,
@@ -87,7 +81,7 @@ describe("the shape check", () => {
     expect(other).not.toBe(present(plain));
   });
 
-  it("fail-closes invalid packages, malformed or non-array publicInput.files, reserved paths, and oversized inline payloads", () => {
+  it("fail-closes invalid packages, malformed or non-array publicInput.files, and oversized inline payloads", () => {
     const blob = "x".repeat(70 * 1024);
     for (const [changes, fact] of [
       [{ publicInput: null }, /inputs/u],
@@ -106,18 +100,6 @@ describe("the shape check", () => {
         /text, base64, or entries/u,
       ],
       [{ publicInput: { gapM: 4, files: [{ path: "in.csv" }] } }, /text, base64, or entries/u],
-      [
-        {
-          publicInput: {
-            gapM: 4,
-            files: [
-              { path: "in.csv", text: "a" },
-              { path: "public/files/load.csv", text: "b" },
-            ],
-          },
-        },
-        /load\.csv lies under public\/files\//u,
-      ],
       [
         { publicInput: { gapM: 4, files: [{ path: "in.csv", text: { from_file: "parts/in.csv" } }] } },
         /unresolved from_file/u,
@@ -143,40 +125,30 @@ describe("the shape check", () => {
         },
         /duplicates or overlaps/u,
       ],
-      [{ publicInput: { workspace: { "data.csv": blob } } }, /publicInput\.files/u],
+      [{ publicInput: { brief: "Size it.", workspace: { "data.csv": blob } } }, /publicInput\.files/u],
     ] satisfies [Partial<TaskPackage>, RegExp][]) {
       expect(packageGate(CONTRACT, pkg(changes))).toMatchObject({
         outcome: "refused",
         reason: matching(fact),
       });
     }
-    for (const reserved of [
-      "public/load.csv",
-      "PUBLIC/task.json",
-      "answer.json",
-      "ANSWER.JSON",
-      "answer.json/data.csv",
-      "deliverables/out.csv",
-    ]) {
-      expect(
-        packageGate(CONTRACT, pkg({ publicInput: { gapM: 4, files: [{ path: reserved, text: "x" }] } })),
-      ).toMatchObject({ outcome: "refused", reason: matching(/reserved workspace host path/u) });
-    }
     expect(
-      packageGate(CONTRACT, pkg({ publicInput: { from_file: "parts/in.csv", extra: 1 } })),
+      packageGate(CONTRACT, pkg({ publicInput: { brief: "Size it.", from_file: "parts/in.csv", extra: 1 } })),
     ).toMatchObject({ outcome: "passed" });
     expect(INLINE_INPUT_BYTES).toBe(65_536);
-    const overhead = Buffer.byteLength(JSON.stringify({ d: "" }, null, 2), "utf8");
-    const exact = { d: "x".repeat(INLINE_INPUT_BYTES - overhead) };
+    const overhead = Buffer.byteLength(JSON.stringify({ brief: "" }, null, 2), "utf8");
+    const exact = { brief: "x".repeat(INLINE_INPUT_BYTES - overhead) };
     expect(packageGate(CONTRACT, pkg({ publicInput: exact }))).toEqual({ outcome: "passed" });
-    expect(packageGate(CONTRACT, pkg({ publicInput: { d: `${exact.d}x` } }))).toMatchObject({
+    expect(packageGate(CONTRACT, pkg({ publicInput: { brief: `${exact.brief}x` } }))).toMatchObject({
       outcome: "refused",
       reason: matching(/publicInput\.files/u),
     });
     expect(
       packageGate(
         CONTRACT,
-        pkg({ publicInput: { series: Array.from({ length: 12_000 }, (_, index) => index) } }),
+        pkg({
+          publicInput: { brief: "Plot it.", series: Array.from({ length: 12_000 }, (_, index) => index) },
+        }),
       ),
     ).toMatchObject({ outcome: "refused", reason: matching(/publicInput\.files/u) });
     expect(opened({ files: [{ path: "a.csv", text: "x" }] }, "public/files")).toEqual({
@@ -187,10 +159,10 @@ describe("the shape check", () => {
         CONTRACT,
         pkg({
           publicInput: {
-            gapM: 4,
+            brief: "Size the beam.",
             files: [
-              { path: "inputs/public/load.csv", text: blob },
-              { path: "files/public/files.csv", text: "ok" },
+              { path: "public/load.csv", text: blob },
+              { path: "deliverables/answer.json", text: "ok" },
             ],
           },
         }),

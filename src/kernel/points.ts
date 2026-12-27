@@ -7,7 +7,7 @@ export interface RubricPoint {
   readonly weight: 1 | 2;
 }
 
-export const POINTS = { least: 6, most: 16, characters: 400 } as const;
+export const POINTS = { least: 3, most: 12, characters: 400 } as const;
 
 export const rubricPoints = (hidden: JsonValue): RubricPoint[] =>
   asArray(asRecord(hidden)?.points).flatMap((each) => {

@@ -37,6 +37,7 @@ export interface Task {
   readonly direction: "lower" | "higher" | null;
   readonly scale?: "unit";
   readonly judged?: Paired["judged"];
+  readonly marked?: Paired["marked"];
   readonly retained: boolean;
   readonly old: readonly Solve[];
   readonly fresh: readonly Solve[];
@@ -82,6 +83,7 @@ export function paired(task: Task): Paired {
           },
     ),
     ...keyIfDefined("judged", task.judged),
+    ...keyIfDefined("marked", task.marked),
   };
 }
 
@@ -108,6 +110,7 @@ function taskOf(
     direction: pair.objective?.direction ?? null,
     ...keyIfDefined("scale", pair.objective?.scale),
     ...keyIfDefined("judged", pair.judged),
+    ...keyIfDefined("marked", pair.marked),
     retained: retained.has(pair.task),
     old: side("old"),
     fresh: side("fresh"),
@@ -137,20 +140,27 @@ export function readsStarter(events: readonly LogEvent[], { session, data }: Com
   return data.fresh === (startOf(events, session)?.starter ?? data.starter);
 }
 
+const flipped = <T>({ old, fresh }: { readonly old: T; readonly fresh: T }) => ({ old: fresh, fresh: old });
+
 export const swapped = (task: Task): Task => ({
   ...task,
-  old: task.fresh,
-  fresh: task.old,
+  ...flipped(task),
   ...keyIfDefined(
     "judged",
     task.judged && {
       weights: task.judged.weights,
-      votes: task.judged.votes.map(({ fresh, old, judge, holistic }) => ({
-        fresh: old,
-        old: fresh,
-        judge: -judge,
-        holistic: -holistic,
+      votes: task.judged.votes.map((vote) => ({
+        ...flipped(vote),
+        judge: -vote.judge,
+        holistic: -vote.holistic,
       })),
+    },
+  ),
+  ...keyIfDefined(
+    "marked",
+    task.marked && {
+      code: task.marked.code && flipped(task.marked.code),
+      shares: flipped(task.marked.shares),
     },
   ),
 });
@@ -247,7 +257,7 @@ export async function recordOf({
     if (!(Date.parse(head.slice(AT.length)) >= from)) continue;
     try {
       const events = readCompact(path, TRACE_KINDS);
-      if (!rehearsed(events)) comparisons.push(...comparisonsIn(name, events));
+      if (names.length > 0 || !rehearsed(events)) comparisons.push(...comparisonsIn(name, events));
     } catch (error) {
       unread.push(`${name}: ${errorMessage(error)}`);
     }

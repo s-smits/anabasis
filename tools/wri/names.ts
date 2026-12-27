@@ -1,6 +1,6 @@
 import { starterIn, starterReads } from "#src/campaign/climb.ts";
 import { short } from "#src/campaign/admission.ts";
-import { DRAFT_NOTES_HEADING, draftOf } from "#src/campaign/opening.ts";
+import { DRAFT_NOTES_HEADING, draftOf, draftRecord } from "#src/campaign/opening.ts";
 import { formatKeys, QUOTE_WORDS, readHarnessFiles, scanTaskLeaks } from "#src/harness/files.ts";
 import { formatBytes, harnessInventory } from "#src/harness/programs.ts";
 import { objectiveCeiling, objectiveRuleIn, testOf } from "#src/kernel/compare.ts";
@@ -86,7 +86,7 @@ export function portabilityRows(events: readonly LogEvent[], statesDir: string):
   const kept = keptStates(statesDir);
   if (kept.length === 0) return [`portability: no kept harness under ${statesDir}`];
   const draft = draftOf(events);
-  const answerKeys = [...new Set(formatKeys(draft?.answerFormat))];
+  const answerKeys = [...new Set(formatKeys(draftRecord(events)?.answerFormat))];
   const ruleIds = [...new Set((draft?.rules ?? []).map(({ id }) => id).filter(Boolean))];
   const starter = starterIn(events);
   const promoted = new Map<string, number>();

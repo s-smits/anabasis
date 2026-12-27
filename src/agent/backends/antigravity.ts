@@ -49,7 +49,7 @@ import { capturedSpawn, errorMessage } from "../../meta/process.ts";
 import { createLineReader, terminateAndReapProcessGroupId } from "../../meta/subprocess.ts";
 import { hasText } from "../../meta/text.ts";
 import { removeWhole } from "../../sandbox/policy.ts";
-import { toolchainSearchDirs, toolCliDir, toolTreeEnv } from "../../sandbox/isolation.ts";
+import { toolchainSearchDirs, toolTreeEnv } from "../../sandbox/isolation.ts";
 import type { AgentRun, AgentSpec, traceSink } from "../session.ts";
 import {
   addUsage,
@@ -420,20 +420,14 @@ function spawnAntigravity(
   const env = antigravityEnv({ ...(isolatedHome === null ? {} : { HOME: isolatedHome }), ...options.env });
   const toolTree = asString(seat.toolTree);
   let toolBuild: string | null = null;
-  let cli: string | null = null;
   if (toolTree !== null) {
     toolBuild = seat.toolBuild ?? null;
-    if (seat.toolCliStaging !== undefined) {
-      cli = toolCliDir(seat.toolCliStaging);
-      mkdirSync(cli, { recursive: true });
-    }
     env.ANA_TOOLCHAIN = toolTree;
     const envScript = toolTreeEnv(toolTree);
     if (envScript !== undefined) env.BASH_ENV = envScript;
     if (toolBuild !== null) env.ANA_TOOLCHAIN_BUILD = toolBuild;
   }
-  const bins = [...(cli === null ? [] : [cli]), ...toolchainSearchDirs(toolTree, toolBuild)];
-  env.PATH = [...bins, env.PATH].filter(hasText).join(":");
+  env.PATH = [...toolchainSearchDirs(toolTree, toolBuild), env.PATH].filter(hasText).join(":");
   const args = [
     executable,
     "--input-format",
@@ -448,7 +442,7 @@ function spawnAntigravity(
     AGENT_NAME,
     "--settings",
     settings,
-    ...[toolTree, cli, toolBuild].flatMap((d) => (d === null ? [] : ["--add-dir", d])),
+    ...[toolTree, toolBuild].flatMap((d) => (d === null ? [] : ["--add-dir", d])),
   ];
   return capturedSpawn(args, {
     cwd: run.workDir,

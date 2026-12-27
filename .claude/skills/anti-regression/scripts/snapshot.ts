@@ -4,7 +4,7 @@ import { campaignName, canonicalPath, type Found, isInsideRoot, rawLocalLogs } f
 import { type Run as CampaignRun, loadRuns, runFromEvents } from "#skills/main/runs.ts";
 import { summed } from "#skills/main/stats.ts";
 import { releaseRows } from "#skills/promotion-tuner/scripts/table.ts";
-import { promptDrift } from "#skills/run-improvement-campaign/scripts/wri2p2.ts";
+import { LAUNCH_TEXTS, promptDrift } from "#skills/run-improvement-campaign/scripts/wri2p2.ts";
 import { openingOf } from "#src/campaign/opening.ts";
 import { LOG_FILE, read } from "#src/kernel/log.ts";
 import { DAY_MS } from "#src/meta/text.ts";
@@ -418,11 +418,8 @@ function transferSection(input: SnapshotInput): string[] {
 }
 
 function attentionSection(input: SnapshotInput, syntheses: ReturnType<typeof recentSyntheses>): string[] {
-  const activeDomains = new Set([...input.domains, ...input.runs.map(({ domain }) => domain)]);
   const items: string[] = [
-    ...(input.knownRuns.length === 0 || activeDomains.size === 0
-      ? []
-      : promptDrift(input.knownRuns, activeDomains, true)),
+    ...promptDrift(input.knownRuns, LAUNCH_TEXTS, true),
     ...(input.wriRoot !== null && existsSync(input.wriRoot)
       ? pendingOutsideReads(outsideOf(input.wriRoot))
       : []),

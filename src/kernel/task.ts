@@ -1,4 +1,4 @@
-import { CHECK_BRIEF, EVALUATOR_FILE, EVALUATOR_PY_FILE, INSTRUCTION_FILE } from "../meta/bundle-layout.ts";
+import { CHECK_BRIEF, EVALUATOR_FILE, INSTRUCTION_FILE } from "../meta/bundle-layout.ts";
 import { hashJsonValue, sha256 } from "../meta/digest.ts";
 import { existsSync } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
@@ -9,13 +9,14 @@ import {
   isString,
   type JsonObject,
   type JsonValue,
+  keyIfDefined,
   memoByArray,
   textOf,
 } from "../meta/json-shape.ts";
 import { join } from "../meta/path.ts";
 import { errorMessage } from "../meta/process.ts";
-import { DELIVERABLES, fileRowBytes, isReservedWorkspacePath, TASK_FILES } from "./answer-files.ts";
-import { type Contract, hasJudge, isWorkspaceContract } from "./contract.ts";
+import { DELIVERABLES, fileRowBytes } from "./answer-files.ts";
+import { type Contract, hasJudge } from "./contract.ts";
 import type { EventKind, LogEvent } from "./log.ts";
 import { pointsFault } from "./points.ts";
 import { checkProgramFiles, checkProgramVersion, readBrief, type Task } from "./verify.ts";
@@ -71,9 +72,6 @@ const taskEventsOf = memoByArray((events: readonly LogEvent[]) => {
   return list;
 });
 
-export const seededPath = (path: string, filesDir = ""): string =>
-  filesDir !== "" ? `${filesDir}/${path}` : isReservedWorkspacePath(path) ? `${TASK_FILES}/${path}` : path;
-
 function scanPublicFiles(publicInput: JsonValue) {
   const [files, byIndex] = [new Map<string, Buffer>(), new Map<number, Buffer>()];
   const raw = asRecord(publicInput)?.files;
@@ -92,9 +90,6 @@ function scanPublicFiles(publicInput: JsonValue) {
       fault ??= "publicInput.files entry (unnamed) has an invalid path or unreadable content";
       continue;
     }
-    if (path.startsWith(`${TASK_FILES}/`))
-      fault ??= `file ${path} lies under ${TASK_FILES}/, which the host keeps: name it as the solver should find it in its workspace`;
-    if (isReservedWorkspacePath(path)) fault ??= `file ${path} collides with a reserved workspace host path`;
     if (!("text" in row || "base64" in row || "entries" in row)) {
       fault ??= `publicInput.files entry "${path}" must carry text, base64, or entries`;
       continue;
@@ -141,7 +136,12 @@ function openedFrom(publicInput: JsonValue, byIndex: ReadonlyMap<number, Buffer>
       const bytes = byIndex.get(index);
       if (held === null || bytes === undefined || !isString(held.path)) return row;
       const { text: _t, base64: _b, entries: _e, ...rest } = held;
-      return { ...rest, path: held.path, file: seededPath(held.path, filesDir), bytes: bytes.length };
+      return {
+        ...rest,
+        path: held.path,
+        ...keyIfDefined("file", filesDir === "" ? undefined : `${filesDir}/${held.path}`),
+        bytes: bytes.length,
+      };
     }),
   };
 }
@@ -176,11 +176,8 @@ export function instructionOf(publicInput: JsonValue): { readonly text?: string;
   return key === undefined ? {} : { text: textOf(row?.[key]).trimEnd(), key };
 }
 
-export const instructionFault = (
-  contract: Pick<Contract, "answerFormat">,
-  publicInput: JsonValue,
-): string | null =>
-  isWorkspaceContract(contract) && (instructionOf(publicInput).text ?? "").trim() === ""
+export const instructionFault = (publicInput: JsonValue): string | null =>
+  (instructionOf(publicInput).text ?? "").trim() === ""
     ? `no assignment: put the task's brief in ${INSTRUCTION_FILE} under public_input.files`
     : null;
 
@@ -191,17 +188,14 @@ function packageFault(contract: Contract, task: TaskPackage): string | null {
       ["inputs", task.publicInput === null],
       ["rule ids", task.ruleIds.length === 0],
       [CHECK_BRIEF, !existsSync(join(task.checks, CHECK_BRIEF))],
-      [
-        `${EVALUATOR_FILE} or ${EVALUATOR_PY_FILE}`,
-        !existsSync(join(task.checks, EVALUATOR_FILE)) && !existsSync(join(task.checks, EVALUATOR_PY_FILE)),
-      ],
+      [EVALUATOR_FILE, !existsSync(join(task.checks, EVALUATOR_FILE))],
     ] as const
   ).find(([, missing]) => missing);
   if (absent !== undefined) return `no ${absent[0]}`;
   const scanned = scanPublicFiles(task.publicInput);
   const fileFault = unresolvedFromFile(task.publicInput) ?? unresolvedFromFile(task.hidden) ?? scanned.fault;
   if (fileFault !== null) return fileFault;
-  const unbriefed = instructionFault(contract, task.publicInput);
+  const unbriefed = instructionFault(task.publicInput);
   if (unbriefed !== null) return unbriefed;
   const unmarkable = hasJudge(contract.objective) ? pointsFault(task.hidden) : null;
   if (unmarkable !== null) return unmarkable;

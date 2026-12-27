@@ -13,7 +13,6 @@ import {
 import { contractHash, hasJudge } from "#src/kernel/contract.ts";
 import { append, eventsOf, type LogEvent, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { type Brief, OBJECTIVE, readBrief } from "#src/kernel/verify.ts";
-import { capturedJsonStringify } from "#src/meta/json-runtime.ts";
 import { isString, keyIfDefined, keysIf } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
@@ -55,7 +54,7 @@ export function keepReading(
     readonly despite: string;
   },
 ): { readonly faults: readonly string[]; readonly frozen: boolean } {
-  const { runs, checks, idle, unformed, rejected } = reading;
+  const { runs, checks, idle, rejected } = reading;
   const admitted = new Set([
     ...word.admitted,
     ...checks.flatMap(({ id, instrument }) =>
@@ -67,10 +66,7 @@ export function keepReading(
     ...checker,
     controls: runs.length,
     rows: checks.map((row) => ({ ...row, missing: [...row.missing] })),
-    doNothing:
-      unformed === null
-        ? { answer: idle, tasks: rejected.length, rejected: reading.idleRejections }
-        : { unformed },
+    doNothing: { answer: idle, tasks: rejected.length, rejected: reading.idleRejections },
     admitted: [...admitted],
     faults: [...faults],
     ...keyIfDefined("notes", reading.notes.length > 0 ? [...reading.notes] : undefined),
@@ -94,13 +90,11 @@ function printAcceptSummary(
   opts: { readonly freeze?: boolean },
   frozen: boolean,
 ): number {
-  const { runs, checks, idle, unformed, rejected } = reading;
+  const { runs, checks, rejected } = reading;
   console.log(`${String(runs.length)} controls twice`);
-  if (unformed === null) {
-    console.log(
-      `the do-nothing answer ${capturedJsonStringify(idle)}: rejected on ${String(reading.idleRejections)} of ${plural(rejected.length, "task")}`,
-    );
-  }
+  console.log(
+    `a delivery without files: rejected on ${String(reading.idleRejections)} of ${plural(rejected.length, "task")}`,
+  );
   console.log("check\tinstrument\tpassed\trefused\tcontrols refused of those naming it");
   for (const row of checks) {
     console.log(

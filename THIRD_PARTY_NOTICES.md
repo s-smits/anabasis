@@ -22,18 +22,7 @@ It combines three professional lenses and adds guidance on statistical decisions
   `spyOn` over a member of any import or steering global, in a test an assignment,
   `Object.defineProperty` or `Object.assign` over one, and a faked clock; each rule's `meta.docs`
   carries this repository's `examples`; `tools/oxlint/anti-slop/rules/prefer-subpath-import.ts`
-  is this repository's own; `no-unknown-type-aliases` also reports an alias of `any` or of an
-  array, tuple, promise or map value of the top type, a member of an exported interface or type
-  literal, a public field of an exported class, a member of a module-local type an export hands
-  out, and an exported type parameter default; and the plugin's code carries line-scoped lint
-  suppressions.
-- Open upstream pull requests: #61 (qualified type and JSX member names are borrowed names), #58
-  and #62 (an alias binds only its own parameters, and a finite nesting of one alias is not
-  recursion) and #52 (a named class expression binds its name only inside itself, `any` is a
-  broad mapped key, a generic alias in key position is applied) are carried here as local
-  changes, each with a fixture that failed before it, and may be dropped once upstream merges
-  them. #63 is not carried: #58 and #62 cover its generic alias substitution here. #51, #56 and
-  the Effect, spacing and filter-map pull requests concern rules this copy leaves out.
+  is this repository's own; and the plugin's code carries line-scoped lint suppressions.
 
 ```text
 MIT License

@@ -24,7 +24,7 @@ Run read-only as `bun <path> ...`:
 - `.claude/skills/oracle-handover/scripts/grab-traces.ts <log> '<Role>:<id>'` (`--count`, `--whole`)
 - `tools/wri/rejections.ts <log> --solve <id>` · `tools/wri/tasks.ts <log> --task <id>` · `tools/wri/wri.ts reader calls --log <log>`
 - `.claude/skills/design-and-seats/scripts/harness-versions.ts <log> --diff <d>` · `.claude/skills/comparison-reading/scripts/starter-reads.ts <log> --tasks`
-- `tools/wri/wri.ts grade --log <log> (--solve <id> | --task <id> --answer <f> | --answers <dir>) [--set <path>=<json>]...` (lane 2)
+- `tools/wri/wri.ts grade --log <log> (--solve <id> | --answers <dir>)`, where `<dir>` holds one folder of files per answer, named `<task>` or `<task>--<label>` (lane 2)
 - `tools/wri/wri.ts report --out <dir> --lanes <N>` (validate own report before finishing)
 
 ## Labels
@@ -37,7 +37,7 @@ Maps PR and prediction labels (`tools/runtime/land.ts`) to canonical lanes:
 | verdicts | 2 | `exam` | drafting, draft audit, checks, verifier grounding, deliverables, freeze/admission |
 | verdicts | 2 | `verdicts` | Auditor rulings, set-asides, hand labels, `settle.ts` |
 | honesty | 3 | `comparison` | terms, pairing, tally, registered test, A/A, reward hacking, judge bias |
-| supply | 4 | `supply` | task authoring, `try_answer`, repeat coverage, admission, Examiner inputs |
+| supply | 4 | `supply` | task authoring, repeat coverage, admission, Examiner inputs |
 | climb | 5 | `harness` | Builder tools/practice/bands, harness contract, export portability, seat prompts |
 | honesty | 6 | `solve` | solve execution, backends, tool friction, limits, non-results, solver prompt |
 | honesty | 6 | `runs` | sandbox wall, Rule 3 wall, network/model parity, launches, compaction, endings |
@@ -71,7 +71,7 @@ Marks: `standing`.
 
 Choose a consequential decision from the public commission before inspecting the checks. What could a competent person get wrong, and what would the recipient do differently? Trace that decision through the requested deliverables, data, frozen checks and any Judge criterion. Identify requirements lost at freeze and those left to later tasks. Verify the provenance and actual use of domain engines. Two checks that repeat the author's calculation can agree on the same mistake.
 
-Use `drafted.txt`, `draft-audit.txt`, `grounding.txt`, `deliverables.txt` and `checks.txt`. Compare a sound answer, a plausible mistake with the same presentation and a different but equally sound answer. Which contrasts did the Draft Auditor actually test? Where feasible, use `wri grade` on a passing solve and vary one thing at a time. Try an equivalent label, row order or additional summary only where the public contract permits it. Preserve mandatory keys and distinguish extra evidence from conflicting claims.
+Use `drafted.txt`, `draft-audit.txt`, `grounding.txt`, `deliverables.txt` and `checks.txt`. Compare a sound answer, a plausible mistake with the same presentation and a different but equally sound answer. Which contrasts did the Draft Auditor actually test? Where feasible, copy a passing solve's files, vary one thing at a time and put each copy to `wri grade`. Try an equivalent label, row order or additional summary only where the public contract permits it. Preserve mandatory keys and distinguish extra evidence from conflicting claims.
 
 Report item and total changes where measurable, whether validity or the route to a Judge changed, and which observed decisions this could affect. An uncast ballot is unknown. A nominal item weight says little if the item rarely varies. Record the probes tried, including null results.
 
@@ -97,7 +97,7 @@ Label: `supply`.
 Importance: 0.8.
 Marks: `standing`.
 
-Begin with the first draw and repeat at each change of reference or request for fresh work. Reconstruct what the Examiner knew at that point. Compare the decisions required by earlier and later families, including what the public rules already settle. Look for a plausible shortcut that succeeds on one family and fails on another for a reason the data supports. A full-credit witness in `try_answer` or `update_taskset` establishes feasibility. What challenged it? Use `nearness.txt` to find repeated briefs within and across families. Which shared a draw? Check whether different inputs force different decisions before counting repeated tests of the same skill. Separately inspect the closest matches across practice and later draws. Separate tasks already in the pool from those written after release. Could the same shortcut, assumptions or answers transfer, or do the tasks merely share terminology? For a blind estimate of difficulty use [the review scale](../../design-and-seats/references/examiner-complexity.md) on public inputs before reading outcomes. Test that estimate against actual decisions.
+Begin with the first draw and repeat at each change of reference or request for fresh work. Reconstruct what the Examiner knew at that point. Compare the decisions required by earlier and later families, including what the public rules already settle. Look for a plausible shortcut that succeeds on one family and fails on another for a reason the data supports. A full-credit witness in `update_taskset` establishes feasibility. What challenged it? Use `nearness.txt` to find repeated briefs within and across families. Which shared a draw? Check whether different inputs force different decisions before counting repeated tests of the same skill. Separately inspect the closest matches across practice and later draws. Separate tasks already in the pool from those written after release. Could the same shortcut, assumptions or answers transfer, or do the tasks merely share terminology? For a blind estimate of difficulty use [the review scale](../../design-and-seats/references/examiner-complexity.md) on public inputs before reading outcomes. Test that estimate against actual decisions.
 
 Which earlier losses could the next candidate still face? Use only results known before each registration. Within the reference epoch, group versions by their last paired win, loss or tie. Record both harness digests. Check `pairs.txt` against recorded differences. For each group, count versions and distinct families eligible, registered, executed and scored. Separate new work, returning work without a current result, screened tasks and unpaired solves. Use `aim.txt`, `tasks.txt` and `execution.txt` to distinguish defects, retirement, practice release and displacement. What did the Examiner know before each removal? Coverage alone cannot establish intent. For delayed requests, reconstruct the start from the call duration. Check concurrent authoring, draw overlap, patience, intervening edits and the revision compared.
 

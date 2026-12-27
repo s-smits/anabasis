@@ -20,6 +20,7 @@ import {
   containsPath,
   copyTree,
   existsSync,
+  hasEscapingSymlinkInTree,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -58,7 +59,7 @@ import {
   solverToolsIdentity,
 } from "../harness/setup.ts";
 import { writeStarter } from "../harness/starter.ts";
-import { installToolCli, selectedCodingTools, text, tool } from "../tools/answer.ts";
+import { selectedCodingTools, text, tool } from "../tools/answer.ts";
 import { captureSandboxed, type CommandSandbox } from "../tools/command.ts";
 import { namesOf, short } from "../campaign/admission.ts";
 
@@ -196,6 +197,8 @@ function keptTree(bench: Freezing): string | null {
   try {
     copyTree(real, dir);
     refuseNamingHome(dir, bench.home, HOME_TOOL_TREE);
+    if (hasEscapingSymlinkInTree(dir))
+      throw new Error(`${HOME_TOOL_TREE} holds a link that points outside it: copy the file in instead`);
     const envFile = join(dir, TOOL_TREE_ENV);
     const envStat = lstatSync(envFile, { throwIfNoEntry: false });
     if (envStat !== undefined) {
@@ -273,7 +276,7 @@ function portabilityIssues(dir: string, files: ReturnType<typeof readHarnessFile
     ],
     [
       fetchers !== "",
-      `harness/ runs unvendored package fetchers at solve time (${files.unvendoredFetchers.map((file) => `.toolchain/${file}`).join(", ")}): vendor packages into .toolchain/ (for example via a relocatable .venv) instead of invoking uv run --with, uvx, or online pip install inside tool scripts`,
+      `harness/ runs unvendored package fetchers at solve time (${files.unvendoredFetchers.map((file) => `.toolchain/${file}`).join(", ")}): vendor packages into .toolchain/ (for example with uv pip install --target .toolchain/lib) instead of invoking uv run --with, uvx, or online pip install inside tool scripts`,
       `Practice and comparisons refuse unvendored package fetchers (${fetchers}): vendor packages into .toolchain/ instead of running uv run --with, uvx, or online pip install at solve time.`,
     ],
   ];
@@ -491,7 +494,7 @@ function checkSummary(
   return [
     "The harness opens.",
     harness.tools.length > 0 &&
-      `Solver tools: ${harness.tools.map(({ name }) => name).join(", ")}. Definitions: ${formatBytes(toolBytes)} of JSON. Check ana-tool <name> --help against the current implementation.`,
+      `Solver tools: ${harness.tools.map(({ name }) => name).join(", ")}. Definitions: ${formatBytes(toolBytes)} of JSON, loaded on every turn.`,
     `Programs: ${programs.join(", ") || "none"}.`,
     (libraries.length > 0 || envScript) &&
       `Libraries: ${shortList(libraries, 8) || "none"}${envScript ? " (env.sh auto-sourced)" : ""}.`,
@@ -629,7 +632,6 @@ export function checkTool(bench: Checkable, sandbox: CommandSandbox): AgentTool 
     parameters: Type.Object({}),
     execute: async (_args, _api, context) =>
       await frozen(bench, async ({ dir, harness }) => {
-        installToolCli(sandbox.dirs.staged, harness.tools);
         const built = await buildToolchain(bench, harness.toolTree, context.abortSignal);
         const checkSandbox =
           built?.buildDir != null

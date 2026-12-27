@@ -1,5 +1,11 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { forecastOf, promptDrift, stepOf } from "#skills/run-improvement-campaign/scripts/wri2p2.ts";
+import {
+  forecastOf,
+  LAUNCH_TEXTS,
+  longRested,
+  promptDrift,
+  stepOf,
+} from "#skills/run-improvement-campaign/scripts/wri2p2.ts";
 import { pulse } from "#tools/runs/pulse.ts";
 import { promptOpeningOf, type Run } from "#tools/runs/registry.ts";
 import { progressOf as rowOf, triggerOf } from "#tools/runs/summary.ts";
@@ -181,6 +187,17 @@ describe("the forecast of a run", () => {
     expect(forecastOf(join(folder, "none"), "r1", []).open).toBeNull();
   });
 
+  it("asks a run that rested for days only for the forecasts somebody wrote and left open", () => {
+    const folder = scratch();
+    expect(longRested(folder, "r1")).toEqual([]);
+    writeFileSync(join(folder, "joint.md"), `Runs: \`r0\`, \`r1\`\n${claim}`);
+    expect(longRested(folder, "r1")).toEqual([
+      "settle · r1 · closed · f1 still open in predictions/joint.md",
+    ]);
+    writeFileSync(join(folder, "r1.md"), claim.replace("pending", "refuted, 2 of 9"));
+    expect(longRested(folder, "r1")).toEqual([]);
+  });
+
   it("counts a comparison as read once a line names it and the run, not another run or comparison", () => {
     const folder = scratch();
     const unread = (text: string) => {
@@ -195,51 +212,28 @@ describe("the forecast of a run", () => {
 });
 
 describe("a domain's prompt", () => {
-  it("warns when the newest run opened under another prompt than the newest that promoted", () => {
+  it("warns when the text to launch is not the one the newest run of its domain opened with", () => {
     const folder = scratch();
-    const run = (
-      name: string,
-      hours: number,
-      promotions: number,
-      prompt: string,
-      also: { readonly project?: string; readonly more?: readonly LogEvent[] } = {},
-    ): Run => {
+    const run = (name: string, hours: number, prompt: string, project?: string): Run => {
       const path = join(folder, `${name}.jsonl`);
-      const data = { prompt, ...(also.project === undefined ? {} : { project: also.project }) };
-      const events = [
-        event(hours, "campaign.opened", data),
-        ...promotedEvents(promotions).slice(1),
-        ...(also.more ?? []),
-      ];
-      writeFileSync(path, events.map((each) => `${JSON.stringify(each)}\n`).join(""));
+      const data = { prompt, ...(project === undefined ? {} : { project }) };
+      writeFileSync(path, `${JSON.stringify(event(hours, "campaign.opened", data))}\n`);
       return { name, tree: folder, path };
     };
-    const domains = new Set(["jobstat", "buffer", "truss"]);
-    const drifted = [
-      run("jobstat-fresh-opus-v12-x", 1, 2, "old"),
-      run("jobstat-fresh-opus-r2-x", 2, 0, "new"),
-      run("sim-jobstat-fresh-x", 3, 0, "tried"),
-      run("buffer-fresh-opus-r1-x", 1, 2, "same"),
-      run("buffer-fresh-opus-r2-x", 2, 0, "same"),
-      run("truss-fresh-opus-r1-x", 1, 0, "never promoted"),
+    const runs = [
+      run("jobstat-fresh-opus-r2-x", 2, "new"),
+      run("jobstat-fresh-opus-r1-x", 1, "old"),
+      run("sim-jobstat-fresh-x", 3, "tried"),
+      run("jobstat-fresh-opus-r4-x", 5, "other work", "truss-fresh"),
+      run("buffer-fresh-opus-r1-x", 1, "same"),
     ];
-    const lines = promptDrift(drifted, domains);
+    const drift = (...texts: [string, string][]) => promptDrift(runs, new Map(texts));
+    expect(drift(["jobstat", "new"], ["buffer", "same"], ["truss", "never ran"])).toEqual([]);
+    const lines = drift(["jobstat", "old"], ["buffer", "same"]);
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toStartWith("prompt-drift · jobstat · jobstat-fresh-opus-r2-x prompt ");
-    expect(lines[0]).toContain("newest promoted run jobstat-fresh-opus-v12-x");
-    expect(promptDrift(drifted, new Set(["buffer"]))).toEqual([]);
-    expect(promptDrift([...drifted, run("jobstat-fresh-opus-r3-x", 4, 1, "new")], domains)).toEqual([]);
-
-    const other = run("jobstat-fresh-opus-r4-x", 5, 1, "other work", { project: "truss-fresh" });
-    expect(promptDrift([...drifted, other], domains)).toEqual(lines);
-    const reverted = event(9, "harness.reverted", { harness: "h-0" });
-    const whole = run("jobstat-fresh-opus-r5-x", 6, 1, "new", { more: [reverted] });
-    const copy = run("jobstat-fresh-opus-r5-copy", 6, 1, "new");
-    for (const copies of [
-      [whole, copy],
-      [copy, whole],
-    ])
-      expect(promptDrift([...drifted, ...copies], domains)[0]).toContain("jobstat-fresh-opus-r5-x prompt");
+    expect(lines[0]).toStartWith("prompt-drift · jobstat · the text to launch (");
+    expect(lines[0]).toContain("is not the one jobstat-fresh-opus-r2-x opened with (");
+    expect([...LAUNCH_TEXTS.keys()]).toContain("jobstat");
 
     const bigLog = join(scratch(), "big.jsonl");
     const bigPrompt = "x".repeat(70_000);

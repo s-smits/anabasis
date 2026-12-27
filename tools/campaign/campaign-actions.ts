@@ -19,7 +19,7 @@ import {
   stopRule,
 } from "#src/campaign/admission.ts";
 import { startOf } from "#src/campaign/comparison.ts";
-import { boundedPause, draftOf, type Opening, pendingSignals } from "#src/campaign/opening.ts";
+import { boundedPause, draftRecord, type Opening, pendingSignals } from "#src/campaign/opening.ts";
 import { CRASHES_IN_A_ROW, nextAction } from "#src/campaign/scheduler.ts";
 import { campaignOf, isTalliedComparison } from "#src/campaign/summary.ts";
 import { conversing, examine } from "#src/examiner/session.ts";
@@ -627,7 +627,7 @@ export function formatCampaignStatus(
 ): string {
   const pool = poolOf(ev);
   const tallies = formatComparisonHistory(campaignOf(ev).steps);
-  const draft = draftOf(ev);
+  const draft = draftRecord(ev);
   const deliv =
     draft !== null && isString(draft.domain) && draft.answerFormat === undefined
       ? deliverablesSummary(ev, new Set(practiceRan(ev).map(({ id }) => id)))

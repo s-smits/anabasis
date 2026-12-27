@@ -192,16 +192,12 @@ function commandSearchPath(toolTree: string | null, toolBuild: string | null, so
   );
 }
 
-export const toolCliDir = (staged: string): string => join(staged, "tool-cli");
-
 function commandIsolationEnvironment(
   dirs: CommandDirectories,
 ): Record<string, string> & { readonly PATH: string } {
-  const cli = toolCliDir(dirs.staged);
-  const path = commandSearchPath(dirs.toolTree, dirs.toolBuild, dirs.overlay?.lower);
   return {
     ...hostToolchainEnv(),
-    PATH: existsSync(cli) ? `${cli}:${path}` : path,
+    PATH: commandSearchPath(dirs.toolTree, dirs.toolBuild, dirs.overlay?.lower),
     HOME: dirs.home,
     TMPDIR: dirs.temp,
     TEMP: dirs.temp,

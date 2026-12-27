@@ -14,7 +14,7 @@ import {
   testOf,
   wholePoints,
 } from "../kernel/compare.ts";
-import { OPENING, writersOf } from "../kernel/solves.ts";
+import { OPENING, type Ran, writersOf } from "../kernel/solves.ts";
 import {
   type EventKind,
   eventsOf,
@@ -28,6 +28,7 @@ import {
   freshIncumbent,
   lastReports,
   pairsReported,
+  referenceAtStart,
 } from "../kernel/reports.ts";
 import { heldAtGate } from "../kernel/task.ts";
 import {
@@ -171,6 +172,13 @@ export function epochSlices(
 
 export function starterIn(events: readonly LogEvent[], upTo = events.length): string | null {
   return asString(eventsOf(events, "comparison.started", upTo)[0]?.event.data.starter);
+}
+
+export function byReference(events: readonly LogEvent[]) {
+  const met = new Map(lastReports(events, "all").map(({ session, data }) => [session, data.old]));
+  const practised = referenceAtStart(events);
+  return ({ start, started, under }: Ran): boolean =>
+    under.harness === (isString(start.comparison) ? met.get(start.comparison) : practised(started));
 }
 
 export const epochsOf = (events: readonly LogEvent[], upTo = events.length): Epoch[] => {

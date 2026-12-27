@@ -31,7 +31,6 @@ import {
   textOf,
 } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
-import { starterIn } from "./climb.ts";
 import { pendingSignals } from "./opening.ts";
 
 export interface Supply {
@@ -404,7 +403,6 @@ export function campaignState(events: readonly LogEvent[], plan: Plan) {
     latestBuilt(events),
   ];
   const reports = all.filter((each): each is ReportedComparison => each.report !== null);
-  const starter = starterIn(events);
   const waiting = latest === reference ? null : latest;
   const read =
     waiting === null
@@ -420,8 +418,6 @@ export function campaignState(events: readonly LogEvent[], plan: Plan) {
     all,
     reports,
     sinceReference: reports.filter(({ at }) => at > refAt),
-    reference,
-    starter,
     waiting,
     read,
   };

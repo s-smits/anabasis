@@ -47,13 +47,12 @@ const ROUTES: readonly Route[] = [
   {
     id: "reading",
     command:
-      /\bbun run runs (?:view|replay|source|status|pulse|active|zip)\b|tools\/wri\/|wri2p2\.ts|studies\/harness2\/(?:score|compare)\.ts|\blog\.jsonl\b/u,
+      /\bbun run runs (?:view|replay|source|status|pulse|active|alerts)\b|tools\/wri\/|wri2p2\.ts|studies\/harness2\/(?:score|compare)\.ts|\blog\.jsonl\b/u,
     said: "Run evidence (AGENTS.md §9): a run proves only its own commit (`bun run runs source --has <text>`). Prefer owning folds (`runs view`, `table.ts`, `reading.ts`, `starter-reads.ts`, `harness-versions.ts`, or `src/kernel/log.ts:read`, where log events wrap payloads under `{ at, kind, data }`); separate outcome counts with denominators.",
     skill: "whole-run-investigation",
     also: [
       ["claims & transfer framing", "comparison-reading"],
       ["forecasts, continue or pause, repairs", "run-improvement-campaign"],
-      ["comparison, external-bench or cross-solver diagnosis", "comparison-review"],
       ["archiving a run or an external review bundle", "oracle-handover"],
     ],
   },
@@ -62,10 +61,7 @@ const ROUTES: readonly Route[] = [
     command: /\bbun run runs (?:rehearse|seed)\b|--dry-run\b/u,
     said: "Rehearsals prove code paths and log events, not model behaviour (Auditor is empty, so scripted rejections remain unruled).",
     skill: "try-before-launch",
-    also: [
-      ["archive scoring or decision replay", "promotion-tuner"],
-      ["cross-solver seed comparison", "comparison-review"],
-    ],
+    also: [["archive scoring or decision replay", "promotion-tuner"]],
   },
   {
     id: "suite",
@@ -89,13 +85,10 @@ const ROUTES: readonly Route[] = [
   },
   {
     id: "measurement",
-    path: /(?:^|\/)src\/kernel\/(?:compare|reports|size|solve)\.ts$|(?:^|\/)src\/campaign\/(?:comparison|round|scheduler|admission|climb|state)\.ts$/u,
+    path: /(?:^|\/)src\/kernel\/(?:compare|points|reports|solve)\.ts$|(?:^|\/)src\/campaign\/(?:comparison|round|scheduler|admission|climb)\.ts$/u,
     said: "Evaluation (AGENTS.md §7; rules 1, 4, 5, 12): pre-register terms, solve both arms afresh, keep one owner per decision. Verify reader changes with `bun run runs replay` and replay decision-rule changes over `data/runs/` before editing (`size.ts`, `reading.ts`, `starter-reads.ts`).",
     skill: "comparison-reading",
-    also: [
-      ["archive decision or scoring replay", "promotion-tuner"],
-      ["comparison diagnosis", "comparison-review"],
-    ],
+    also: [["archive decision or scoring replay", "promotion-tuner"]],
   },
   {
     id: "campaign",
@@ -116,7 +109,7 @@ const ROUTES: readonly Route[] = [
   },
   {
     id: "log",
-    path: /(?:^|\/)src\/kernel\/(?:log|task|condition|trace)\.ts$/u,
+    path: /(?:^|\/)src\/kernel\/(?:log|task|solves|trace)\.ts$/u,
     said: "Campaign log (AGENTS.md §5): one store, one reader per fact, preserve historical `EVENT_KINDS` (`runs view <name>` and `runs source <name>` show solve settings).",
     skill: "campaign-mechanics",
   },
@@ -129,9 +122,8 @@ const ROUTES: readonly Route[] = [
   {
     id: "outside",
     path: /(?:^|\/)studies\/harness2\//u,
-    said: "External benchmarks (AGENTS.md §1 & §10): measure out-of-distribution transfer rather than gating promotions; verify experimental conditions and Starter rollout variance before attributing deficits to a harness.",
-    skill: "comparison-review",
-    also: [["external evaluation", "run-improvement-campaign"]],
+    said: "External benchmarks (AGENTS.md §1 & §10): measure out-of-distribution transfer rather than gating promotions; verify experimental conditions and Starter rollout variance before attributing deficits to a harness. To learn why two arms differ, seal half of the tasks before you open one (`compare.ts levels --salt`, `references/outside.md`).",
+    skill: "run-improvement-campaign",
   },
   {
     id: "code",

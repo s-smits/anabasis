@@ -291,11 +291,20 @@ export async function session(
   const { practiceSolves, ...sessionLimits } = limits;
   const boundedByBudget = request.campaign !== undefined && openingOf(before)?.budget != null;
   let last: LogEvent["data"] | undefined;
+  let hasSucceededTurn = false;
   if (prior !== undefined) {
     eachEvent(
       log,
       (event) => {
         if (event.data.activeSeconds !== undefined) last = event.data;
+        if (
+          (event.kind === "build.call" && event.data.tool !== "steer") ||
+          (event.kind === "build.turn" &&
+            event.data.stopReason !== "error" &&
+            event.data.stopReason !== "aborted" &&
+            !isString(event.data.error))
+        )
+          hasSucceededTurn = true;
       },
       (kind) => kind !== "build.turn" && kind !== "build.call",
     );
@@ -332,7 +341,7 @@ export async function session(
   const persistence =
     store === undefined
       ? undefined
-      : { dir: store, offset: numberOf(last?.turn), elapsed: active.clock.seconds };
+      : { dir: store, offset: hasSucceededTurn ? numberOf(last?.turn) : 0, elapsed: active.clock.seconds };
   if (last?.tool === "finish" && last.isError === false) {
     const args = asRecord(last.args);
     active.bench.note = asString(args?.note)?.trim() ?? null;

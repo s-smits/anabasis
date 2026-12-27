@@ -4,7 +4,7 @@ import { calibrationsOf, writtenTasks } from "#src/kernel/solves.ts";
 import { canonicalFamily } from "#src/kernel/reports.ts";
 import { hashJsonValue } from "#src/meta/digest.ts";
 import { refuseNamingHome } from "#src/builder/store.ts";
-import { checkerFields, type CheckerSource, type Draft } from "#src/examiner/draft.ts";
+import type { Draft } from "#src/examiner/draft.ts";
 import { referenceTrial } from "#src/examiner/record.ts";
 import { PLAIN_ANSWERS } from "#src/examiner/shell.ts";
 import { type Control, liveChecker, readChecker, type ToolAvailability } from "#src/kernel/acceptance.ts";
@@ -16,7 +16,7 @@ import {
   objectiveLine,
   publicContractHash,
 } from "#src/kernel/contract.ts";
-import { eventsOf, type LogEvent, read, TRACE_KINDS } from "#src/kernel/log.ts";
+import { read, TRACE_KINDS } from "#src/kernel/log.ts";
 import { exampleId, type TaskPackage, taskVersion } from "#src/kernel/task.ts";
 import {
   type Brief,
@@ -49,7 +49,7 @@ import {
   writeFileSync,
 } from "#src/meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "#src/meta/json-runtime.ts";
-import { asRecord, type JsonObject, type JsonValue, keyIfDefined } from "#src/meta/json-shape.ts";
+import { type JsonObject, type JsonValue, keyIfDefined } from "#src/meta/json-shape.ts";
 import { basename, dirname, isSafePathSegment, join } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/process.ts";
 import { toolTreeSearchDirs } from "#src/sandbox/isolation.ts";
@@ -272,8 +272,6 @@ export function stageExam(dir: string, draft: Draft, sourceHome?: string): Stage
 
 type Exam = Staged & {
   readonly log: string;
-  readonly draft: Draft;
-  readonly events: readonly LogEvent[];
   readonly packRoots?: readonly string[];
   readonly otherTrees?: readonly string[];
 };
@@ -324,7 +322,7 @@ export async function draftReading(dir: string, draft: Draft, width: number, sou
   }
 }
 
-type PublicExam = Pick<OpenExam, "contract" | "tasks">;
+type PublicExam = Pick<OpenExam, "contract" | "checks" | "tasks">;
 
 function clearShown(home: string | undefined): void {
   if (home !== undefined) rmSync(join(home, PLAIN_ANSWERS), { recursive: true, force: true });
@@ -345,21 +343,28 @@ export function plainAnswers(log: string) {
   const keyOf = (contract: Contract, { publicInput }: Task) =>
     hashJsonValue({ contract: publicContractHash(contract), publicInput });
   return {
-    keep({ contract, tasks }: PublicExam, from: number, home?: string): string[] {
+    keep({ contract, checks, tasks }: PublicExam, from: number, home?: string): string[] {
       const events = read(log, TRACE_KINDS);
       const { answers, lines } = referenceTrial(
         events,
         calibrationsOf(events).filter(({ started }) => started >= from),
       );
-      for (const task of tasks)
-        for (const { answer, files, valid } of answers.filter(({ taskId }) => taskId === task.taskId))
+      const currentContract = contractHash(contract);
+      const brief = readBrief(checks);
+      const program = checkProgramVersion(checks);
+      for (const task of tasks) {
+        const currentVersion = taskVersion(packageOf(checks, task, brief), program);
+        for (const ans of answers.filter(({ taskId }) => taskId === task.taskId)) {
+          const matched = ans.contract === currentContract && ans.version === currentVersion;
           kept.unshift({
-            key: keyOf(contract, task),
+            key: matched ? keyOf(contract, task) : `${ans.contract}:${ans.version}`,
             task,
-            plain: { answer, files: readAnswerFiles(log, files) },
-            valid,
-            said: lines.get(task.taskId),
+            plain: { answer: ans.answer, files: readAnswerFiles(log, ans.files) },
+            valid: ans.valid,
+            said: ans.line,
           });
+        }
+      }
       clearShown(home);
       const latest = new Map(kept.map(({ task, plain }) => [task.taskId, plain] as const).toReversed());
       if (home !== undefined)
@@ -389,44 +394,37 @@ export function plainAnswers(log: string) {
 }
 
 export function taskCheckers(exam: Exam) {
-  const { log, events } = exam;
+  const { log } = exam;
   const base = openExam(exam);
-  const known = new Map<string | undefined, OpenExam>([
-    [undefined, base],
-    [base.checker.checks, base],
-  ]);
-  function resolve(digest: string | undefined) {
-    const selected = known.get(digest);
-    if (!selected || hashJsonValue(checkProgramVersion(selected.checks)) !== selected.checker.checks)
+  const checkBase = () => {
+    if (hashJsonValue(checkProgramVersion(base.checks)) !== base.checker.checks)
       throw new Error("Unknown or changed task checker");
-    return selected;
-  }
-  for (const {
-    event: { data },
-  } of eventsOf(events, "checker.admitted")) {
-    const source = parseJsonAs<CheckerSource>(asRecord(data.source) ?? {});
-    const { baseline: _baseline, ...shared } = exam.draft;
-    const later = { ...shared, ...checkerFields(source) };
-    const seen = openExam(stageExam(dirname(log), later), exam);
-    if (data.digest !== seen.checker.checks) throw new Error("Invalid or changed checker");
-    known.set(seen.checker.checks, seen);
-  }
-  const route: Verifier = (task, ...args) =>
-    (task.checker === undefined ? base : resolve(task.checker)).verify(task, ...args);
+  };
+  const match = (digest: string | undefined) => {
+    if (digest !== undefined && digest !== base.checker.checks)
+      throw new Error("Unknown or changed task checker");
+  };
+  const route: Verifier = (task, ...args) => {
+    if (task.checker !== undefined) {
+      match(task.checker);
+      checkBase();
+    }
+    return base.verify(task, ...args);
+  };
   const pack = (task: Task) => {
-    const seen = resolve(task.checker);
-    return packageOf(seen.checks, task, seen.brief);
+    match(task.checker);
+    checkBase();
+    return packageOf(base.checks, task, base.brief);
   };
   const { brief, contract, checker, tasks } = base;
   const verify = Object.assign(route, base.verify);
   function packages() {
-    const snapshot = new Map<string | undefined, OpenExam>();
+    checkBase();
     return new Map(
       [...tasks, ...writtenTasks(read(log, TRACE_KINDS))].map((task) => {
-        const seen = snapshot.get(task.checker) ?? resolve(task.checker);
-        snapshot.set(task.checker, seen);
-        const entry = packageOf(seen.checks, task, seen.brief);
-        return [taskVersion(entry, seen.program), entry];
+        match(task.checker);
+        const entry = packageOf(base.checks, task, base.brief);
+        return [taskVersion(entry, base.program), entry];
       }),
     );
   }

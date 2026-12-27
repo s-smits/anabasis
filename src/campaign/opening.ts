@@ -172,6 +172,8 @@ export const comparedReusedTasks = (events: readonly LogEvent[]): boolean =>
 export function assertContinuable(events: readonly LogEvent[]): void {
   if (comparedReusedTasks(events))
     throw new Error("this campaign compared harnesses on reused tasks: it can be read, and a new one opened");
+  if (eventsOf(events, "checker.admitted").length > 0)
+    throw new Error("this campaign used later-admitted checkers: it can be read, and a new one opened");
 }
 
 export function openingOf(events: readonly LogEvent[], upTo = events.length): Opening | null {

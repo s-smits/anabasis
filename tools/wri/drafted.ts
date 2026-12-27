@@ -168,7 +168,7 @@ export async function grade({ log, solve, answers, emit = console.log }: GradeOp
   const events = read(log);
   const staged = stagedExamOf(log, events);
   if (staged === null) throw new Error("the campaign drafted no exam of its own");
-  const { verify, tasks } = taskCheckers({ ...staged, log, events, packRoots: [staged.bundle] });
+  const { verify, tasks } = taskCheckers({ ...staged, log, packRoots: [staged.bundle] });
   const byTaskId = new Map<string, Task>([...writtenTasks(events), ...tasks].map((t) => [t.taskId, t]));
   const graded =
     solve !== undefined

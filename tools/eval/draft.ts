@@ -246,7 +246,9 @@ async function recoverStandingDraft(
   const currentInstrument = checkerDigest(seen.checker);
   const needed = unaudited(events, currentInstrument);
   if (!isRetryableAuditError(needed) && needed !== INSTRUMENT_MISMATCH) return null;
-  const { faults: auditFaults } = await draftAuditGate({ ...given, session: priorSession })(seen);
+  const plain = plainAnswers(log);
+  plain.keep(seen, 0);
+  const { faults: auditFaults } = await draftAuditGate({ ...given, session: priorSession, plain })(seen);
   const afterError = unaudited(readCompact(log, TRACE_KINDS), currentInstrument);
   if (isRetryableAuditError(afterError)) throw auditFailure(afterError);
   const emit = (ended: Examined["ended"]): Examined => {
@@ -296,7 +298,7 @@ export async function runDraft(input: {
           model: modelNamed(reviewerModel),
           // SAFETY: `effort` is a pi thinking level validated by the backend on call.
           effort: (input.reviewer?.effort ?? recordedReviewer?.effort ?? "high") as ThinkingLevel,
-          models: hostSession({ webSearch: false, cacheTtl: "1h" }),
+          models: hostSession({ webSearch: false, cacheTtl: "5m" }),
         };
   const setting = input.setting ?? settingAsked({}, recordedSetting(events));
   const { wallSeconds, modelTurns } = setting.named.limits;

@@ -196,7 +196,7 @@ const draftParameters = (lane: RubricLane) => {
   });
 };
 type DraftArgs = Static<ReturnType<typeof draftParameters>>;
-export type CheckerSource = Pick<DraftArgs, keyof typeof CHECKER_FIELDS | "tasks">;
+type CheckerSource = Pick<DraftArgs, keyof typeof CHECKER_FIELDS | "tasks">;
 
 const FLOOR = `${String(TIE_TOLERANCE * 100)}%`;
 const LANE_CHOICE = `Rank valid work by what able solvers still do differently, because whatever they all get right ranks nobody!
@@ -514,7 +514,7 @@ export const witnessFingerprints = ({ files = [] }: Witness): string[] =>
     return bytes >= PLANTED_TEXT_MIN_BYTES ? [hashJsonValue(file.text ?? file.base64)] : [];
   });
 
-export function checkerFields(args: CheckerSource) {
+function checkerFields(args: CheckerSource) {
   const controlOf = ({ task, files }: CheckerSource["accept_controls"][number]) => ({
     task,
     ...deliveryOf(files),

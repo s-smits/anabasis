@@ -6,6 +6,7 @@ import { nonRetryableProvider } from "../kernel/solve.ts";
 import { taskSets } from "../kernel/task.ts";
 import { asArray, isString, numberOf, textOf } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
+import { fixedIn, judgingLeft, NO_LABELS, rejections, solvesUnder } from "./comparison.ts";
 import { awaitingPromotion, draftRecord, openingOf } from "./opening.ts";
 import {
   campaignState,
@@ -43,6 +44,8 @@ const ROWS: readonly {
       if (ended?.move === "end" && ended.ending === "budget") {
         const pending = pendingPromotion(state);
         if (pending !== null) return { ...pending, code: "step" };
+        const marksOnly = unfinishedMarksOnly(state);
+        if (marksOnly !== null) return { ...marksOnly, code: "unfinished" };
       }
       return ended;
     },
@@ -290,6 +293,34 @@ function tasks(state: CampaignState): Move | null {
 
 export const tasksToAskFor = (events: readonly LogEvent[], plan: Plan): number =>
   shortBy(campaignState(events, plan));
+
+function unfinishedMarksOnly(state: CampaignState): Move | null {
+  const { events, plan, supply, all } = state;
+  const { left } = plan;
+  if (left === null) return null;
+  const open = all.find(({ report }) => report === null);
+  if (open === undefined) return null;
+  const fixed = fixedIn(events, open.id);
+  if (fixed === null) return null;
+  const held = new Set(taskSets(events).held);
+  const active = new Set(fixed.tasks.filter((task) => held.has(task)));
+  if (rejections(events, fixed, NO_LABELS).some(({ task, ruling }) => ruling === null && active.has(task)))
+    return null;
+  const counted = Map.groupBy(
+    solvesUnder(events, fixed).filter(({ counts }) => counts),
+    ({ under }) => under.task,
+  );
+  const solvesDone = [...active].every((task) => {
+    const row = counted.get(task) ?? [];
+    return (
+      row.filter(({ under }) => under.harness === fixed.old).length >= fixed.solves &&
+      row.filter(({ under }) => under.harness === fixed.fresh).length >= fixed.solves
+    );
+  });
+  if (!solvesDone) return null;
+  const marks = fixed.judge === undefined ? 0 : judgingLeft(events, fixed).size;
+  return marks === 0 || left.dollars >= marks * supply.markCost ? unfinished(state) : null;
+}
 
 function unfinished({ all }: CampaignState): Move | null {
   const open = all.find(({ report }) => report === null);

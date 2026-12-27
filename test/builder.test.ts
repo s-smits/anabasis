@@ -2393,6 +2393,25 @@ describe.concurrent("a Builder session", () => {
     expect(s.of(BUILD_CALL).findLast(({ tool: name }) => name === "practice")?.text).toContain(
       "t-2 is no longer a practice task",
     );
+
+    const t1 = await setup([fauxAssistantMessage("", { stopReason: "error", errorMessage: "boom" }), finish]);
+    const t1Dirs = { ...t1, store: join(t1.scratch, "pi") };
+    await expect(session(t1.request, t1Dirs, t1.walled)).rejects.toThrow("boom");
+    append(t1.request.log, BUILD_CALL, {
+      session: t1.request.id,
+      turn: 0,
+      tool: "steer",
+      text: "examiner done",
+    });
+    append(t1.request.log, "build.turn", {
+      session: t1.request.id,
+      turn: 1,
+      activeSeconds: 1,
+      stopReason: "aborted",
+    });
+    const t1Resumed = await session(t1.request, t1Dirs, t1.walled);
+    expect(t1Resumed.ended).toBe("finished");
+    expect(t1.sent.at(-1)).not.toContain("Continue in the same workspace.");
   });
 
   it("takes a task out of practice when its own check could not run", async () => {

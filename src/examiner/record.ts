@@ -371,7 +371,7 @@ export function plainWork(events: readonly LogEvent[]) {
 
 export function referenceTrial(events: readonly LogEvent[], tried = calibrationsOf(events)) {
   const [verdicts, marked] = [verdictsOf(events), marksOf(events)];
-  const trials = tried.map(({ id, start, ending, end }) => {
+  const trials = tried.map(({ id, start, ending, end, under }) => {
     const task = textOf(start.task);
     const crashed = checkCouldNotRun(ending);
     if (ending === null || (ending.outcome === "non-result" && !crashed))
@@ -396,9 +396,24 @@ export function referenceTrial(events: readonly LogEvent[], tried = calibrations
       turns !== null && plural(turns, "turn"),
     ]).filter((part) => part !== "");
     const valid = ending.outcome === "pass";
+    const line = `${task}: ${parts.join("; ")}`;
     return {
-      line: [task, `${task}: ${parts.join("; ")}`] as const,
-      answers: answer === undefined ? [] : [{ taskId: task, answer, files, valid, measure }],
+      line: [task, line] as const,
+      answers:
+        answer === undefined
+          ? []
+          : [
+              {
+                taskId: task,
+                answer,
+                files,
+                valid,
+                measure,
+                line,
+                contract: under.contract,
+                version: under.task,
+              },
+            ],
     };
   });
   return {

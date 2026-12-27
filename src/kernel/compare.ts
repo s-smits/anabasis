@@ -78,6 +78,10 @@ interface PairScope {
   readonly upTo?: number | undefined;
 }
 
+export const SIZE = { tasks: 20, solves: 2 } as const;
+export const EXAMINE_BATCH = SIZE.tasks;
+export const MIN_POWERED_TASKS = 15;
+export const THRIFT = { ratio: 0.8, level: 0.05, loss: 20 } as const;
 const DETECTION_CHANCE = 0.8;
 export const DEFAULT_LEVEL = 0.15;
 export const SCREEN_TASKS = 10;
@@ -213,7 +217,111 @@ export const isStepResult = (
   level: number,
   method: StepTest = "wilcoxon",
   vetoed = false,
-) => !vetoed && isSignificant(scores, level, method);
+  thrifty = false,
+) => !vetoed && (thrifty || isSignificant(scores, level, method));
+
+export interface CostComparison {
+  readonly ratio: number;
+  readonly gaps: readonly number[];
+  readonly rawRatio: number;
+  readonly rawGaps: readonly number[];
+  readonly minRatio: number;
+}
+
+const snapLog = (value: number): number =>
+  Math.abs(value) <= ZERO_FLOOR ? 0 : Math.round(value * 1e9) / 1e9;
+
+export function costOf(pairs: readonly Paired[]): CostComparison | null {
+  if (pairs.length === 0) return null;
+  const oldValid = validCount(pairs.flatMap((pair) => pair.old));
+  const freshValid = validCount(pairs.flatMap((pair) => pair.fresh));
+  const allowance =
+    oldValid > 0 ? Math.max(1, freshValid / oldValid) : freshValid > 0 ? Number.POSITIVE_INFINITY : 1;
+  const [oldAll, freshAll, gaps, rawGaps]: [number[], number[], number[], number[]] = [[], [], [], []];
+  let [minSum, maxSum] = [0, 0];
+  for (const pair of pairs) {
+    const oldBills = pair.used?.old.map(({ billed }) => billed);
+    const freshBills = pair.used?.fresh.map(({ billed }) => billed);
+    if (
+      oldBills === undefined ||
+      freshBills === undefined ||
+      oldBills.length === 0 ||
+      freshBills.length === 0 ||
+      !oldBills.every((value): value is number => isNumber(value) && value > 0) ||
+      !freshBills.every((value): value is number => isNumber(value) && value > 0)
+    ) {
+      return null;
+    }
+    oldAll.push(...oldBills);
+    freshAll.push(...freshBills);
+    const [oldMean, freshMean] = [mean(oldBills), mean(freshBills)];
+    if (oldMean === null || freshMean === null) return null;
+    minSum += Math.min(oldMean, freshMean);
+    maxSum += Math.max(oldMean, freshMean);
+    const rawDiff =
+      oldMean === freshMean
+        ? 0
+        : Math.sign(oldMean - freshMean) *
+          Math.log(Math.max(oldMean, freshMean) / Math.min(oldMean, freshMean));
+    rawGaps.push(snapLog(rawDiff));
+    if (Number.isFinite(allowance)) gaps.push(snapLog(rawDiff + Math.log(allowance)));
+  }
+  const [oldMean, freshMean] = [mean(oldAll), mean(freshAll)];
+  return oldMean === null || freshMean === null
+    ? null
+    : {
+        ratio: Number.isFinite(allowance) ? freshMean / (oldMean * allowance) : 0,
+        gaps,
+        rawRatio: freshMean / oldMean,
+        rawGaps,
+        minRatio: maxSum > 0 ? minSum / maxSum : 1,
+      };
+}
+
+export const isDearer = (cost: CostComparison | null, level: number, margin = true): boolean =>
+  cost !== null &&
+  cost.ratio > 1 + ZERO_FLOOR &&
+  (!margin || wilcoxonP(cost.gaps.map((gap) => -gap)) <= level);
+
+export const isCheaper = (cost: CostComparison | null): boolean =>
+  cost !== null && cost.rawRatio <= THRIFT.ratio + ZERO_FLOOR && wilcoxonP(cost.rawGaps) <= THRIFT.level;
+
+export const isThriftAble = (
+  pairs: readonly Paired[],
+  cost: CostComparison | null,
+  minTasks = MIN_POWERED_TASKS,
+): boolean =>
+  pairs.length >= minTasks &&
+  cost !== null &&
+  cost.minRatio <= THRIFT.ratio + ZERO_FLOOR &&
+  wilcoxonP(cost.rawGaps.map(Math.abs)) <= THRIFT.level;
+
+export function isThrifty(
+  pairs: readonly Paired[],
+  differences: readonly number[],
+  level: number,
+  method: StepTest = "wilcoxon",
+  options: {
+    readonly maxLoss?: number;
+    readonly minTasks?: number;
+    readonly cost?: CostComparison | null;
+  } = {},
+): boolean {
+  const { maxLoss = THRIFT.loss, minTasks = MIN_POWERED_TASKS, cost = costOf(pairs) } = options;
+  const freshValid = validCount(pairs.flatMap((pair) => pair.fresh));
+  return (
+    pairs.length >= minTasks &&
+    freshValid > 0 &&
+    freshValid >= validCount(pairs.flatMap((pair) => pair.old)) &&
+    (mean(differences) ?? Number.NEGATIVE_INFINITY) >= -maxLoss - ZERO_FLOOR &&
+    !isSignificant(
+      differences.map((one) => -one),
+      level,
+      method,
+    ) &&
+    isCheaper(cost)
+  );
+}
 export const stepTestIn = (data: JsonObject | undefined, fallback: StepTest = "wilcoxon"): StepTest => {
   const test = data?.test;
   return test === "sign" || test === "wilcoxon" ? test : fallback;
@@ -712,10 +820,6 @@ function collectPairs(
   });
   return { pairs, short };
 }
-
-export const SIZE = { tasks: 20, solves: 2 } as const;
-export const EXAMINE_BATCH = SIZE.tasks;
-export const MIN_POWERED_TASKS = 15;
 
 const COMPARISON_MARGIN = 2;
 const RESULTS_SHOWN = 3;

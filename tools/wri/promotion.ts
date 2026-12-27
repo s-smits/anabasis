@@ -384,6 +384,9 @@ export function promotionTriggers(log: Index): Trigger[] {
   const carriers = log.compared.flatMap(({ session, test, last }) => {
     const unbilled = scoresIn(last.scored);
     if (text(last.reading) !== "step" || unbilled.length === 0) return [];
+    if (asRecord(last.scored)?.thrifty === true) {
+      return [`${session} won on thrift (${formatTally(testOf(unbilled, test))} unbilled)`];
+    }
     const spare = spareOf(unbilled, count(last.level), test);
     const ret = testOf(scoresIn(last.retained), test);
     const won = Object.values(asRecord(last.families) ?? {})

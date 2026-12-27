@@ -27,14 +27,16 @@ import {
   numberOf,
   textOf,
 } from "../meta/json-shape.ts";
-import { countBy, hasText, pushTo } from "../meta/text.ts";
+import { countBy, hasText, mean, pushTo } from "../meta/text.ts";
 import {
   judgeIn,
   minUnanimousTasks,
   objectiveRuleIn,
   pairArms,
   type Paired,
+  scoresIn,
   splitMirroredAA,
+  THRIFT,
   validityConsistency,
 } from "./compare.ts";
 import {
@@ -127,6 +129,36 @@ export const promoted = (events: readonly LogEvent[], upTo = events.length): str
 
 export const opponentOf = (events: readonly LogEvent[], upTo = events.length): string | null =>
   promoted(events, upTo);
+
+export function thriftLossBudget(events: readonly LogEvent[], upTo = events.length): number {
+  let chain: { readonly harness: string; readonly at: number }[] = [];
+  const firstAt = new Map<string, number>();
+  for (const {
+    index,
+    event: { kind, data },
+  } of eventsOf(events, REFERENCE_KINDS, upTo)) {
+    const harness = asString(data.harness);
+    if (harness === null) continue;
+    if (kind === REVERTED) {
+      const at = chain.findLastIndex((entry) => entry.harness === harness);
+      const prior = firstAt.get(harness);
+      chain = at === -1 && prior !== undefined ? [{ harness, at: prior }] : chain.slice(0, at + 1);
+    } else {
+      chain = [...chain.filter((entry) => entry.harness !== harness), { harness, at: index }];
+      firstAt.set(harness, index);
+    }
+  }
+  const reports = lastReports(events, "current", upTo);
+  let drift = 0;
+  for (const { harness, at } of chain) {
+    const step = reports.findLast(
+      ({ index, data }) => index < at && data.fresh === harness && data.reading === "step",
+    );
+    const delta = step === undefined ? 0 : (mean(scoresIn(step.data.scored)) ?? 0);
+    drift = Math.min(0, drift + delta);
+  }
+  return Math.round((THRIFT.loss + drift) * 1000) / 1000;
+}
 
 const endingAt = (last: LogEvent | undefined) =>
   last?.kind === "campaign.ended" && isString(last.data.ending)

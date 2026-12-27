@@ -65,6 +65,7 @@ function rowOf(session: string, data: JsonObject, level: number | null, start?: 
   const method = stepTestIn(start?.data);
   const scored = asRecord(data.scored);
   const scoredVetoed = scored?.vetoed === true;
+  const scoredThrifty = scored?.thrifty === true;
   const tested = testedIn(data.scored);
   const unbilled = numbers(scored?.unbilled);
   const sized = testedSet(scored, asRecord(data.frontier));
@@ -86,6 +87,7 @@ function rowOf(session: string, data: JsonObject, level: number | null, start?: 
     level: at,
     test: method,
     vetoed: scoredVetoed,
+    thrifty: scoredThrifty,
     screened: data.screened === true,
     solves: each,
     scored:
@@ -115,6 +117,7 @@ function rowOf(session: string, data: JsonObject, level: number | null, start?: 
                     at,
                     method,
                     noiseSet.vetoed === true,
+                    noiseSet.thrifty === true,
                   ),
           },
     reverse:
@@ -127,11 +130,13 @@ function rowOf(session: string, data: JsonObject, level: number | null, start?: 
     margin:
       scores.length === 0
         ? null
-        : !isStepResult(scores, at, method)
-          ? { short: shortOf(scores, at, method) }
-          : scoredVetoed
-            ? { vetoed: scored?.dearer === true ? "its cost" : "material regression" }
-            : { spare: spareOf(scores, at, method) },
+        : scoredThrifty && !scoredVetoed
+          ? { thrifty: true as const }
+          : !isStepResult(scores, at, method)
+            ? { short: shortOf(scores, at, method) }
+            : scoredVetoed
+              ? { vetoed: scored?.dearer === true ? "its cost" : "material regression" }
+              : { spare: spareOf(scores, at, method) },
     need:
       scores.length === 0
         ? null
@@ -148,7 +153,7 @@ function rowOf(session: string, data: JsonObject, level: number | null, start?: 
     tallied: count(data.versions),
     apart: APART.flatMap((k) => (count(data[k]) === 0 ? [] : [`${String(count(data[k]))} ${k}`])),
     reread: Array.isArray(scored?.differences)
-      ? isStepResult(scoresIn(data.scored), at, method, scoredVetoed)
+      ? isStepResult(scoresIn(data.scored), at, method, scoredVetoed, scoredThrifty)
         ? ("step" as const)
         : ("no-step" as const)
       : null,
@@ -214,13 +219,15 @@ function rowLines(row: Row, called: Called): string[] {
   const marginText =
     margin === null
       ? ""
-      : "vetoed" in margin
-        ? `no step (vetoed by ${margin.vetoed})`
-        : "spare" in margin
-          ? `a step with ${String(margin.spare)} of its largest wins to spare`
-          : margin.short === null
-            ? "no step with every loss turned to a win"
-            : `${String(margin.short)} of its largest losses turned to wins read a step`;
+      : "thrifty" in margin
+        ? "a step (cheaper, no loss seen)"
+        : "vetoed" in margin
+          ? `no step (vetoed by ${margin.vetoed})`
+          : "spare" in margin
+            ? `a step with ${String(margin.spare)} of its largest wins to spare`
+            : margin.short === null
+              ? "no step with every loss turned to a win"
+              : `${String(margin.short)} of its largest losses turned to wins read a step`;
   const most =
     need?.most == null
       ? `${String(need?.untied)} untied tasks read no step even all won`
@@ -228,7 +235,7 @@ function rowLines(row: Row, called: Called): string[] {
   const rereadLine =
     row.reread === null
       ? `  read again: the report holds no frontier with its unbilled scores to read the step on${scored === null ? "" : `; its full score alone ${scored.p <= level ? "clears" : "does not clear"} ${String(level)}`}`
-      : `  read again at ${String(level)} (${row.test}, isStepResult${row.vetoed ? ", vetoed" : ""}): ${row.reread}${row.reread === row.reading ? ", as recorded" : `, where the report recorded ${row.reading}`}`;
+      : `  read again at ${String(level)} (${row.test}, isStepResult${row.vetoed ? ", vetoed" : row.thrifty ? ", thrifty" : ""}): ${row.reread}${row.reread === row.reading ? ", as recorded" : `, where the report recorded ${row.reading}`}`;
   const notes = [row.test === "sign" ? "test=sign" : "", row.screened ? "screened after stage 1" : ""].filter(
     Boolean,
   );
@@ -273,7 +280,7 @@ export function readingLines(events: readonly LogEvent[], rows = rowsOf(events, 
   const aaSteps = rows.filter(({ aa }) => aa?.step === true).length;
   const otherwise = rows.filter(({ reread, reading }) => reread !== null && reread !== reading).length;
   return [
-    `${String(rows.length)} comparisons reported${rows.length === 0 ? "" : `: ${said}`}; ${String(aaSteps)} A/A read a step; ${String(otherwise)} read otherwise by this tree's isSignificant`,
+    `${String(rows.length)} comparisons reported${rows.length === 0 ? "" : `: ${said}`}; ${String(aaSteps)} A/A read a step; ${String(otherwise)} read otherwise by this tree's isStepResult`,
     ...rows.flatMap((row) => rowLines(row, called)),
   ];
 }

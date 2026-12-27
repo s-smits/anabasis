@@ -672,7 +672,9 @@ function reportedScoreLines(
   const noiseOmitted = noiseRec?.judging === "omitted";
   const noted = asNumbers(noiseRec?.differences);
   const aaSummary = noiseOmitted ? "judging omitted; code-only" : formatTestSummary(data.noise, method);
-  const step = isStepResult(recorded, level, method, asRecord(data.scored)?.vetoed === true);
+  const scoredRec = asRecord(data.scored);
+  const thrifty = scoredRec?.thrifty === true;
+  const step = isStepResult(recorded, level, method, scoredRec?.vetoed === true, thrifty);
   const repeat = repeatLine(pairs, ctx.verdicts);
   const beatsAll = (p: Paired) =>
     p.fresh.every((fv, f) =>
@@ -712,7 +714,7 @@ function reportedScoreLines(
     )} · objective ${talliedScores(
       tested.map((p) => wholePoints(pointsOf(p).objective)),
       method,
-    )} · A/A ${aaSummary}${step ? `; spare ${String(spare)} wins` : ""}`,
+    )} · A/A ${aaSummary}${step ? (thrifty ? "; cheaper, no loss seen" : `; spare ${String(spare)} wins`) : ""}`,
     `  recorded: ${talliedScores(differences, method)} over ${String(differences.length)} tested tasks; the report's A/A ${aaSummary}`,
     `  recount: ${String(tested.filter((p, i) => differenceOf(p) !== recorded[i]).length)} of ${String(tested.length)} tasks matched by task (${String(unmatched)} unmatched) score otherwise in this tree than the report recorded; the recorded tally and the step lines read the record, the tallies by measure read the recount`,
     `  ${noiseOmitted ? "the report's A/A omitted judging (code-only; excluded from A/A comparison)" : noted.length === halves.length ? `${String(halves.filter((p, i) => differenceOf(p) !== noted[i]).length)} of ${String(halves.length)} A/A scores differ from the report's, by position (its A/A names no task; a report written before the mirrored split ran on from task to task split otherwise, pairsReported)` : `the report's A/A holds ${String(noted.length)} scores and this tree's halves ${String(halves.length)}`}`,
@@ -724,7 +726,7 @@ function reportedScoreLines(
     `  every new solve beat every reference solve: ${String(tested.filter(beatsAll).length)} of ${String(tested.length)} tasks`,
     `  by practice: ${split(() => true)}`,
     `  first tested here, ${String(tested.filter(({ task }) => !before.has(task)).length)} of ${String(tested.length)} tasks: ${split((t) => !before.has(t))}`,
-    ...(step
+    ...(step && !thrifty
       ? [
           `  without each win: ${wins.length === 0 ? "no win to remove" : `p from ${formatPValue(Math.min(...ps))} to ${formatPValue(Math.max(...ps))}; ${String(ps.filter((p) => p > level).length)} of ${String(wins.length)} single removals lose the step`}`,
           `  wins to spare, largest first (spareOf): ${String(spare)}; the step is lost once the ${String(Math.min(spare + 1, wins.length))} largest are removed`,

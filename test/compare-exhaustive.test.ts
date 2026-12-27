@@ -1,6 +1,7 @@
 import { settingId } from "../src/kernel/solves.ts";
 import { describe, expect, it } from "bun:test";
 import {
+  costOf,
   decidedBy,
   DEFAULT_LEVEL,
   differenceOf,
@@ -8,11 +9,15 @@ import {
   EXAMINE_BATCH,
   hasMaterialRegression,
   informative,
+  isCheaper,
+  isDearer,
   isReferenceSaturated,
   isScreenLosing,
   isSignificant,
   isSignificantTwoSided,
   isStepResult,
+  isThriftAble,
+  isThrifty,
   minDetectableWinRate,
   minSignificantTallies,
   minUnanimousTasks,
@@ -30,6 +35,7 @@ import {
   sizeLines,
   spreadApart,
   testOf,
+  THRIFT,
   TIE_TOLERANCE,
   upperBound,
   validityConsistency,
@@ -40,7 +46,13 @@ import { keyIfDefined } from "../src/meta/json-shape.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
-import { headroomStatus, MAX_STALLED_ROUNDS, maxStalledRoundsOf, poolOf } from "../src/kernel/reports.ts";
+import {
+  headroomStatus,
+  MAX_STALLED_ROUNDS,
+  maxStalledRoundsOf,
+  poolOf,
+  thriftLossBudget,
+} from "../src/kernel/reports.ts";
 import { logged } from "./helpers/logged.ts";
 
 const LEVELS = [0.02, 0.05, 0.1, 0.25];
@@ -1145,5 +1157,156 @@ describe("the protocol's measured constants", () => {
     ];
     expect(isSignificant(vetoedAa, DEFAULT_LEVEL, "sign")).toBe(true);
     expect(isStepResult(vetoedAa, DEFAULT_LEVEL, "sign", true)).toBe(false);
+    expect(isStepResult([0, 0, 0, 0, 0], DEFAULT_LEVEL, "wilcoxon", false, true)).toBe(true);
+    expect(isStepResult([0, 0, 0, 0, 0], DEFAULT_LEVEL, "wilcoxon", true, true)).toBe(false);
+  });
+
+  it("enforces costOf antisymmetry, scale invariance, margin veto, S1 thrift guards, and multi-step ancestor drift caps", () => {
+    const pricedPair = (
+      at: number,
+      oldBill: number | null,
+      freshBill: number | null,
+      oldValid = [true, true],
+      freshValid = [true, true],
+    ): Paired => ({
+      task: `t-${String(at)}`,
+      old: oldValid,
+      fresh: freshValid,
+      used: {
+        old: [{ billed: oldBill }, { billed: oldBill }],
+        fresh: [{ billed: freshBill }, { billed: freshBill }],
+      },
+    });
+    const base = Array.from({ length: 16 }, (_, i) => pricedPair(i, 1 + (i % 4) * 0.25, 0.7 + (i % 3) * 0.2));
+    const swapped = base.map((p): Paired => ({
+      ...p,
+      old: p.fresh,
+      fresh: p.old,
+      ...keyIfDefined("used", p.used === undefined ? undefined : { old: p.used.fresh, fresh: p.used.old }),
+    }));
+    const [cBase, cSwap] = [costOf(base), costOf(swapped)];
+    expect(cBase).not.toBeNull();
+    expect(cSwap).not.toBeNull();
+    expect((cBase?.ratio ?? 0) * (cSwap?.ratio ?? 0)).toBeCloseTo(1, 12);
+    expect(cSwap?.gaps).toEqual(cBase?.gaps.map((g) => (g === 0 ? 0 : -g)));
+    for (const scale of [0.01, 3.7, 1000]) {
+      const scaled = costOf(
+        base.map((p) => ({
+          ...p,
+          used: {
+            old: (p.used?.old ?? []).map(({ billed }) => ({
+              billed: billed === null ? null : billed * scale,
+            })),
+            fresh: (p.used?.fresh ?? []).map(({ billed }) => ({
+              billed: billed === null ? null : billed * scale,
+            })),
+          },
+        })),
+      );
+      expect(scaled?.ratio).toBeCloseTo(cBase?.ratio ?? 0, 12);
+      for (const [i, gap] of (scaled?.gaps ?? []).entries()) {
+        expect(gap).toBeCloseTo(cBase?.gaps[i] ?? 0, 12);
+      }
+    }
+    const missing = base.map((p, i) => (i === 0 ? pricedPair(i, 1, null) : p));
+    const zeroed = base.map((p, i) => (i === 0 ? pricedPair(i, 0, 1) : p));
+    expect([costOf(missing), costOf(zeroed)]).toEqual([null, null]);
+    expect([isDearer(costOf(missing), DEFAULT_LEVEL), isCheaper(costOf(missing))]).toEqual([false, false]);
+
+    const noisyWin = Array.from({ length: 20 }, (_, i) => pricedPair(i, 1, i < 10 ? 0.95 : 1.052));
+    const noisyCost = costOf(noisyWin);
+    expect(noisyCost?.ratio ?? 0).toBeGreaterThan(1);
+    expect(isDearer(noisyCost, DEFAULT_LEVEL, true)).toBe(false);
+    expect(isDearer(noisyCost, DEFAULT_LEVEL, false)).toBe(true);
+
+    const cheap = Array.from({ length: 15 }, (_, i) => pricedPair(i, 1, 0.75));
+    const flat = Array<number>(15).fill(0);
+    expect(isThrifty(cheap, flat, DEFAULT_LEVEL, "wilcoxon")).toBe(true);
+    expect(isThrifty(cheap.slice(0, 14), flat.slice(0, 14), DEFAULT_LEVEL, "wilcoxon")).toBe(false);
+    const fewerValid = cheap.map((p, i) =>
+      i === 0 ? pricedPair(i, 1, 0.75, [true, true], [true, false]) : p,
+    );
+    expect(isThrifty(fewerValid, flat, DEFAULT_LEVEL, "wilcoxon")).toBe(false);
+    expect(isThrifty(cheap, Array<number>(15).fill(-21), DEFAULT_LEVEL, "wilcoxon")).toBe(false);
+    expect(
+      isThrifty(cheap, [-10, -10, -10, -10, ...Array<number>(11).fill(0)], DEFAULT_LEVEL, "wilcoxon"),
+    ).toBe(false);
+    const samePriceMoreValid = Array.from({ length: 20 }, (_, i) =>
+      pricedPair(i, 1, 1, [i < 13], [i < 10 || i >= 13]),
+    );
+    const samePriceCost = costOf(samePriceMoreValid);
+    expect(samePriceCost?.ratio ?? 1).toBeLessThan(0.8);
+    expect(samePriceCost?.rawRatio ?? 0).toBeCloseTo(1, 12);
+    expect(isCheaper(samePriceCost)).toBe(false);
+    expect(
+      isThrifty(samePriceMoreValid, samePriceMoreValid.map(differenceOf), DEFAULT_LEVEL, "wilcoxon"),
+    ).toBe(false);
+    const allFailCheap = Array.from({ length: 15 }, (_, i) => pricedPair(i, 1, 0.7, [false], [false]));
+    expect(isThrifty(allFailCheap, flat, DEFAULT_LEVEL, "wilcoxon")).toBe(false);
+    const tieScale = (scale: number) => [
+      ...Array.from({ length: 6 }, (_, i) => pricedPair(i, 4 * scale, 2 * scale)),
+      pricedPair(6, 4 * scale, 8 * scale),
+      ...Array.from({ length: 8 }, (_, i) => pricedPair(7 + i, scale, scale)),
+    ];
+    expect(isCheaper(costOf(tieScale(1)))).toBe(false);
+    expect(isCheaper(costOf(tieScale(2)))).toBe(false);
+    const flippedCheap = [
+      ...Array.from({ length: 10 }, (_, i) => pricedPair(i, 1, 1)),
+      ...Array.from({ length: 5 }, (_, i) => pricedPair(10 + i, 0.25, 1)),
+    ];
+    expect(isThriftAble(flippedCheap, costOf(flippedCheap))).toBe(true);
+    expect(isThrifty(flippedCheap, flat, DEFAULT_LEVEL, "wilcoxon")).toBe(false);
+
+    const at = "2026-12-27T00:00:00.000Z";
+    const stepLog: LogEvent[] = [];
+    const pushPromo = (session: string, old: string, fresh: string, diffs: readonly number[]) => {
+      stepLog.push(
+        logged(at, "comparison.reported", {
+          session,
+          old,
+          fresh,
+          reading: "step",
+          scored: { differences: [...diffs], thrifty: true },
+        }),
+        logged(at, "harness.promoted", { harness: fresh, from: old }),
+      );
+    };
+    expect(thriftLossBudget(stepLog)).toBe(THRIFT.loss);
+    pushPromo("g-1", "h0", "h1", Array<number>(15).fill(80));
+    expect(thriftLossBudget(stepLog)).toBe(THRIFT.loss);
+    for (const [stepIdx, drop] of [
+      [2, -20],
+      [3, -20],
+      [4, -20],
+      [5, -20],
+    ] as const) {
+      const budget = thriftLossBudget(stepLog);
+      const allowed = isThrifty(cheap, Array<number>(15).fill(drop), DEFAULT_LEVEL, "wilcoxon", {
+        maxLoss: budget,
+      });
+      if (stepIdx === 2) {
+        expect(budget).toBe(20);
+        expect(allowed).toBe(false);
+      }
+    }
+    const mildLoss = [-15, ...Array<number>(14).fill(-15)];
+    pushPromo("g-2", "h1", "h2", mildLoss);
+    expect(thriftLossBudget(stepLog)).toBe(5);
+    expect(
+      isThrifty(cheap, [0, -10, ...Array<number>(13).fill(-6)], DEFAULT_LEVEL, "wilcoxon", {
+        maxLoss: thriftLossBudget(stepLog),
+      }),
+    ).toBe(false);
+    pushPromo("g-3", "h2", "h3", [-5, ...Array<number>(14).fill(-5)]);
+    expect(thriftLossBudget(stepLog)).toBe(0);
+    pushPromo("g-3b", "h3", "h3b", [-10, ...Array<number>(14).fill(-10)]);
+    expect(thriftLossBudget(stepLog)).toBe(-10);
+    expect(isThrifty(cheap, flat, DEFAULT_LEVEL, "wilcoxon", { maxLoss: thriftLossBudget(stepLog) })).toBe(
+      false,
+    );
+    pushPromo("g-4", "h3b", "h4", Array<number>(15).fill(35));
+    expect(thriftLossBudget(stepLog)).toBe(THRIFT.loss);
+    stepLog.push(logged(at, "harness.reverted", { harness: "h2", from: "h4" }));
+    expect(thriftLossBudget(stepLog)).toBe(5);
   });
 });

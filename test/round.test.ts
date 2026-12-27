@@ -698,6 +698,8 @@ describe("a round", () => {
         defects: 3,
         cap: null,
         priced: true,
+        margin: true,
+        thrift: true,
         tasks: HELD,
       },
     ]);
@@ -2250,5 +2252,118 @@ describe("a judged comparison", () => {
       }),
     ]);
     expect(epochs.at(-1)?.confirmed).toBe(true);
+  });
+
+  it("promotes code-scored thrifty harnesses without loss, skips stage-1 screen when thrifty, keeps S1 off on marked exams, and counts thrifty A/A steps", async () => {
+    const s = await setup([], (version, side) => {
+      const idx = twenty.indexOf(version);
+      return {
+        ending: PASS,
+        objective: side === "old" ? 0.8 : idx < 2 ? 0.78 : 0.8,
+        billed: side === "old" ? 1 : 0.7,
+      };
+    });
+    admitTasks(s.log, twenty);
+    const report = await checkpoint(
+      s.paired("g-thrift", {
+        tasks: twenty,
+        screen: 10,
+        level: 0.15,
+        objective: { direction: "higher", scale: "unit" },
+      }),
+    );
+    expect(report.versions).toHaveLength(20);
+    expect(report.reading).toBe("step");
+    expect(report.scored?.thrifty).toBe(true);
+    expect(report.scored?.vetoed).toBeUndefined();
+    const events = read(s.log);
+    expect(campaignOf(events).steps.find((one) => one.step === "comparison")?.thrifty).toBe(true);
+
+    const marked = await setup([], (_version, side) => ({ ending: PASS, billed: side === "old" ? 1 : 0.5 }));
+    admitTasks(marked.log, twenty);
+    const markedReport = await checkpoint(
+      marked.paired("g-marked-thrift", {
+        tasks: twenty,
+        level: 0.15,
+        judge: {
+          weights: { code: 0, judge: 1, marks: true },
+          reviewer: "r",
+          mark: async (version, asked) => {
+            append(marked.log, "referee.marks", {
+              comparison: asked.comparison,
+              task: version,
+              solve: asked.solve,
+              share: 0.8,
+              marks: [],
+            });
+          },
+        },
+      }),
+    );
+    expect(markedReport.reading).toBe(NO_STEP);
+    expect(markedReport.scored?.thrifty).toBeUndefined();
+
+    const aaEvent = (kind: EventKind, data: JsonObject): LogEvent => ({
+      at: "2026-12-27T00:00:00.000Z",
+      kind,
+      data,
+    });
+    const aaReported: JsonObject = {
+      session: "g-aa-thrift",
+      old: "h0",
+      fresh: "h1",
+      starter: "h0",
+      level: 0.15,
+      reading: "step",
+      scored: { wins: 0, losses: 0, ties: 16, p: 1, differences: Array<number>(16).fill(0), thrifty: true },
+      noise: {
+        wins: 0,
+        losses: 0,
+        ties: 16,
+        p: 1,
+        differences: Array<number>(16).fill(0),
+        flips: 0,
+        thrifty: true,
+        thriftAble: true,
+        thriftEither: true,
+      },
+    };
+    const aaMirror: JsonObject = {
+      ...aaReported,
+      session: "g-aa-thrift-rev",
+      noise: {
+        wins: 0,
+        losses: 0,
+        ties: 16,
+        p: 1,
+        differences: Array<number>(16).fill(0),
+        flips: 0,
+        thriftAble: true,
+        thriftEither: true,
+      },
+    };
+    const controls = climbReportData([
+      aaEvent(COMPARISON_STARTED, {
+        session: "g-aa-thrift",
+        old: "h0",
+        fresh: "h1",
+        starter: "h0",
+        level: 0.15,
+        thrift: true,
+      }),
+      aaEvent(COMPARISON_REPORTED, aaReported),
+      aaEvent(COMPARISON_STARTED, {
+        session: "g-aa-thrift-rev",
+        old: "h0",
+        fresh: "h1",
+        starter: "h0",
+        level: 0.15,
+        thrift: true,
+      }),
+      aaEvent(COMPARISON_REPORTED, aaMirror),
+    ]).controls;
+    expect(controls[0]).toMatchObject({ able: true, step: true, either: true });
+    expect(controls[1]).toMatchObject({ able: true, step: false, either: true });
+    expect(reportLine(aaReported, "wilcoxon")).toContain("false positive");
   });
 });

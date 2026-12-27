@@ -209,5 +209,37 @@ describe("what the next comparison would score", () => {
     expect(vetoOut).toContain("no false positive");
     expect(vetoOut).not.toContain("wins to spare");
     expect(vetoOut).not.toContain("0 of its largest losses");
+
+    const thriftDir = mkdtempSync(join(tmpdir(), "reading-thrift-"));
+    const flatDiffs = Array<number>(16).fill(0);
+    const thriftEvents: LogEvent[] = [
+      logged(AT, "comparison.started", {
+        session: "g-thrift",
+        old: STARTER,
+        fresh: NEW,
+        priced: true,
+        margin: true,
+        thrift: true,
+      }),
+      logged(AT, "comparison.reported", {
+        session: "g-thrift",
+        old: STARTER,
+        fresh: NEW,
+        level: 0.15,
+        reading: "step",
+        scored: { wins: 0, losses: 0, ties: 16, p: 1, differences: flatDiffs, thrifty: true },
+        noise: { wins: 0, losses: 0, ties: 16, p: 1, differences: flatDiffs, flips: 0, thrifty: true },
+      }),
+    ];
+    writeFileSync(
+      join(thriftDir, LOG_FILE),
+      `${thriftEvents.map((e) => capturedJsonStringify(e)).join("\n")}\n`,
+    );
+    const thriftRan = runSync([capturedExecPath, readingScript, thriftDir]);
+    expect(thriftRan.exitCode).toBe(0);
+    const thriftOut = decodeOutput(thriftRan.stdout);
+    expect(thriftOut).toContain("isStepResult, thrifty): step, as recorded");
+    expect(thriftOut).toContain("a step (cheaper, no loss seen)");
+    expect(thriftOut).toContain("false positive");
   });
 });

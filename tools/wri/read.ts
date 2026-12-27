@@ -360,7 +360,7 @@ function comparisonTriggers(log: Index): Trigger[] {
         "REFERENCE AGAINST ITSELF",
         noise === null
           ? ""
-          : `${session}: ${String(noise.wins)} won, ${String(noise.losses)} lost and ${String(noise.ties)} tied between two samples of the reference harness${omittedAa ? " (judging omitted)" : isStepResult(scoresIn(last.noise), count(last.level), test, asRecord(last.noise)?.vetoed === true) ? ", which reads a step where none can be" : ""}`,
+          : `${session}: ${String(noise.wins)} won, ${String(noise.losses)} lost and ${String(noise.ties)} tied between two samples of the reference harness${omittedAa ? " (judging omitted)" : isStepResult(scoresIn(last.noise), count(last.level), test, asRecord(last.noise)?.vetoed === true, asRecord(last.noise)?.thrifty === true) ? ", which reads a step where none can be" : ""}`,
       ],
     ]);
   });
@@ -477,7 +477,11 @@ function reviewTriggers(log: Index): Trigger[] {
       };
       const readAs = (v: JsonValue | undefined) => {
         const told = tallyOf(v, test);
-        return told !== null && asRecord(v)?.vetoed === true ? { ...told, p: 1 } : told;
+        const rec = asRecord(v);
+        if (told === null) return null;
+        if (rec?.vetoed === true) return { ...told, p: 1 };
+        if (rec?.thrifty === true) return { ...told, p: 0 };
+        return told;
       };
       const sides = [
         [readAs(own.counted), readAs(own.scored), ""],

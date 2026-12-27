@@ -3,7 +3,7 @@ import { antigravityVendor, servedByAntigravity } from "#src/agent/backends/anti
 import { servedByClaude } from "#src/agent/backends/claude.ts";
 import { admitComparison, admitSession, comparisonsOf, Refused, stopRule } from "#src/campaign/admission.ts";
 import { fixedIn, judgeWeightsFor, predicted, type Report } from "#src/campaign/comparison.ts";
-import { type AgentConfig, openingOf } from "#src/campaign/opening.ts";
+import { type AgentConfig, assertContinuable, openingOf } from "#src/campaign/opening.ts";
 import { checkpoint, type CheckpointRequest, refuseTerms, scoredSet } from "#src/campaign/round.ts";
 import { build, type BuildRequest, type Practised, sessionOnce } from "#src/builder/session.ts";
 import { publicView } from "#src/solver/prompt.ts";
@@ -13,8 +13,7 @@ import {
   DEFAULT_LEVEL,
   poweredFloor,
   scoresIn,
-  SCREEN_MIN_TASKS,
-  SCREEN_TASKS,
+  screenOf,
   type StepTest,
   stepTestIn,
   testedSet,
@@ -23,15 +22,7 @@ import {
 import { codeObjective, hasJudge, publicContractHash } from "#src/kernel/contract.ts";
 import { eventsOf, type LogEvent, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { priceKey } from "#src/kernel/meter.ts";
-import {
-  type Cap,
-  capHolds,
-  freshIncumbent,
-  pendingDecision,
-  publicDraw,
-  referenceOf,
-} from "#src/kernel/reports.ts";
-import { solverLast } from "#src/kernel/solves.ts";
+import { type Cap, capHolds, pendingDecision, referenceOf } from "#src/kernel/reports.ts";
 import { type TaskPackage, taskSets } from "#src/kernel/task.ts";
 import { asRecord, keyIfDefined, numberOf, textOf } from "#src/meta/json-shape.ts";
 import { hasText, median, percent, plural } from "#src/meta/text.ts";
@@ -39,14 +30,13 @@ import {
   type AskedSetting,
   campaignLog,
   commandSeconds,
-  firstRecord,
   keepSetting,
   type Kept,
   modelNamed,
   openCampaign,
   PACK_OPTIONS,
-  PROMOTED,
   recordedSetting,
+  REFERENCE,
   resolveCheckpoint,
   SETTING_OPTIONS,
   settingAsked,
@@ -77,7 +67,7 @@ export type Seated = (
 ) => Seats;
 
 export const COMPARISON_OPTIONS = {
-  reference: { type: "string", default: PROMOTED },
+  reference: { type: "string", default: REFERENCE },
   reviewer: { type: "string" },
   "reviewer-effort": { type: "string", default: "high" },
   target: { type: "string" },
@@ -117,6 +107,8 @@ const reviewersNamed = (campaign: Campaign, seat: AgentConfig | null): Reviewers
   seat === null
     ? null
     : campaign.reviewers(campaign.reader(modelNamed(seat.model), effortNamed(seat.effort)));
+export const taskReviewOf = (campaign: Campaign, seat: AgentConfig | null, seated?: AuditorConfig) =>
+  (seated === undefined ? reviewersNamed(campaign, seat) : campaign.reviewers(seated))?.reviewTasks;
 
 export const solved: Seated = (campaign, { builder }) => ({
   builder: builder === undefined ? null : { model: modelNamed(builder), models: campaign.seat },
@@ -179,20 +171,10 @@ export async function campaignFor(
   const seats = seated === solved ? "paid" : "scripted";
   const cap = capNamed(values, seats);
   const reviewer = refereeNamed(values, seats);
-  const setting = settingAsked(values, recordedSetting(readCompact(campaignLog(pack.name), TRACE_KINDS)));
-  const campaign = await openCampaign({ ...pack, ...setting.named });
-  if (seats === "paid") {
-    const unrecorded = firstRecord(
-      setting,
-      {
-        solver: { model: priceKey(campaign.test.model), effort: campaign.test.effort },
-        limits: setting.named.limits,
-      },
-      solverLast(readCompact(campaign.log, TRACE_KINDS)),
-    );
-    if (unrecorded !== undefined) throw new Error(unrecorded);
-  }
-  return { cap, setting, campaign, reviewer };
+  const events = readCompact(campaignLog(pack.name), TRACE_KINDS);
+  assertContinuable(events);
+  const setting = settingAsked(values, recordedSetting(events));
+  return { cap, setting, campaign: await openCampaign({ ...pack, ...setting.named }), reviewer };
 }
 
 function refuseUnpaired(
@@ -261,34 +243,26 @@ export async function runCheckpoint(input: {
   }
   const starterKept = await starter(campaign);
   const trace = read(campaign.log, TRACE_KINDS);
-  const isStarterRead = candidate.digest === starterKept.digest;
   const fixed = fixedIn(trace, id);
-  const freshOnly = freshIncumbent(trace);
   const tasks = fixed?.tasks ?? scoredSet(trace, setting.target, publicContractHash(campaign.contract)).tasks;
-  if (fixed === null && freshOnly)
+  if (fixed === null)
     refuseUnpaired(
       trace,
       { level: input.level, target: setting.target, tasks: tasks.length },
       { old: old.digest, fresh: candidate.digest, starter: starterKept.digest },
     );
-  const screen =
-    (freshOnly || !isStarterRead) && tasks.length >= SCREEN_MIN_TASKS && setting.solves >= 2
-      ? SCREEN_TASKS
-      : undefined;
+  const screen = screenOf(tasks.length, setting.solves);
   const briefObj = codeObjective(campaign.contract.objective);
   const judgeWeights = judgeWeightsFor(campaign.contract.objective);
-  const test =
-    fixed !== null ? fixed.test : judges !== null && judgeWeights !== undefined ? "sign" : undefined;
   const request: CheckpointRequest = {
     log: campaign.log,
     id,
     old,
     fresh: candidate,
     starter: starterKept,
-    tasks: fixed?.tasks ?? (screen === undefined || freshOnly ? tasks : publicDraw(trace, tasks, id)),
+    tasks,
     solves: setting.solves,
     level: input.level,
-    ...keyIfDefined("test", test),
     objective:
       briefObj === undefined
         ? undefined
@@ -311,7 +285,7 @@ export async function runCheckpoint(input: {
         : {
             weights: judgeWeights,
             reviewer: judges.reviewer,
-            pair: (version, asked, signal) => judges.pair(packageOf(version), asked, signal),
+            mark: (version, asked, signal) => judges.mark(packageOf(version), asked, signal),
           },
     ...keyIfDefined("kill", kill),
   };
@@ -321,17 +295,11 @@ export async function runCheckpoint(input: {
       target: setting.target,
       solves: setting.solves,
       level: input.level,
-      builds: false,
       cap: cap ?? null,
       judged: request.judge !== undefined,
     },
     seats: seats.paid ? "paid" : "scripted",
     own: () => {
-      if (old.digest === candidate.digest) {
-        throw new Error(
-          `--reference ${reference} and --new ${fresh} name one harness, ${old.digest}: there is nothing to compare${fresh === "latest" ? " until a Builder session has left a harness" : ""}. A harness is read against itself beside every comparison`,
-        );
-      }
       refuseTerms(request, { log: campaign.log, id });
     },
   });
@@ -366,7 +334,7 @@ export async function runSession(input: {
   const limits = asRecord(prior?.limits);
   const [parent, reference] = await Promise.all([
     resolveCheckpoint(campaign, "--parent", textOf(began, input.parent ?? "latest")),
-    resolveCheckpoint(campaign, "--reference", PROMOTED),
+    resolveCheckpoint(campaign, "--reference", REFERENCE),
   ]);
   const seats = seated(campaign, { builder: input.builder?.model, reference: reference.dir });
   if (seats.builder === null) throw new Error("name --builder");
@@ -397,6 +365,7 @@ export async function runSession(input: {
     ...keyIfDefined("externalWebSearch", openingOf(events)?.externalWebSearch),
     otherTrees: campaign.trees,
     practiceReviewer: seats.practiceReviewer ?? reviewers?.practiceReviewer,
+    reviewTasks: taskReviewOf(campaign, input.reviewer, seats.practiceReviewer),
     practise: (task, dir, digest, kill) => seats.solve(packageOf(task.version), { dir, digest }, kill),
     auditor:
       reviewers === null
@@ -421,7 +390,7 @@ export async function runSession(input: {
   console.log(
     kept === null
       ? `session ${session} left the harness it started from: there is nothing of it to compare`
-      : `session ${session} left harness ${kept.digest}: tools/campaign/checkpoint.ts --new latest compares it`,
+      : `session ${session} left harness ${kept.digest}`,
   );
   return kept;
 }

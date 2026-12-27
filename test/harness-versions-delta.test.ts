@@ -86,6 +86,13 @@ describe("what moved between kept harnesses", () => {
       }
     }
   });
+
+  it("still reads a kept harness by its letter when no solve would run it any more", () => {
+    lay(join(states, child), { ".toolchain/hooks/start": ["#!/bin/sh\n", 0o755] });
+    const { code, stdout } = run("--diff", "C", "--against", "B");
+    expect(code).toBe(0);
+    expect(stdout).toContain(`${short(child)} opens refused: hooks/start`);
+  });
 });
 
 describe("what an installer wrote, beside what the harness wrote", () => {

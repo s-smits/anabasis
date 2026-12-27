@@ -1,11 +1,9 @@
-import { removeWhole, type SolveDirs } from "#src/sandbox/policy.ts";
-import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
-import { type AssistantMessage, createModels, type ThinkingLevel } from "@earendil-works/pi-ai";
+import { endHolders, removeWhole, type SolveDirs } from "#src/sandbox/policy.ts";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { AssistantMessage, ThinkingLevel } from "@earendil-works/pi-ai";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { Type } from "typebox";
-import { openrouter } from "#src/agent/backends/models.ts";
-import { read } from "#src/kernel/log.ts";
 import { unanswered } from "#src/kernel/solve.ts";
 import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "#src/meta/filesystem.ts";
 import { tmpdir } from "#src/meta/os.ts";
@@ -15,19 +13,17 @@ import { isString, keyIfDefined } from "#src/meta/json-shape.ts";
 import { join, resolve } from "#src/meta/path.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 import {
-  BEFORE_SUBMIT,
   codingTools,
   directCodingTools,
   ending,
-  installToolCli,
   selectedCodingTools,
-  submitHookCommand,
   tavilySearchTools,
   text,
   tool,
 } from "#src/tools/answer.ts";
 import {
   type CommandSandbox,
+  networkReach,
   runSandboxed,
   sandboxBase,
   type SolveClock,
@@ -35,12 +31,11 @@ import {
 } from "#src/tools/command.ts";
 import { sandboxedEnv } from "#src/tools/env.ts";
 import { CAMPAIGN_FILE_RE } from "#src/harness/files.ts";
-import { beforeSubmitHook, harnessCapabilities, openHarness } from "#src/harness/programs.ts";
+import { harnessCapabilities, openHarness } from "#src/harness/programs.ts";
 import { materializeToolchain } from "#src/harness/setup.ts";
 import { NUDGE, promptEnvelope, sandboxEnvironment } from "#src/solver/prompt.ts";
-import { beforeSubmitRunner, initialFiles, startDeadline, timed } from "#src/solver/run.ts";
-import { type AgentSpec, type AgentTool, runAgent } from "#src/agent/session.ts";
-import { trajectoryOf } from "./atif.ts";
+import { startDeadline, timed } from "#src/solver/run.ts";
+import { type AgentTool, runAgent } from "#src/agent/session.ts";
 import { assertDisjointFromDenyRoots, assertExactHarnessEntries } from "./bundle.ts";
 import { shellQuote, toolchainSearchDirs, toolTreeEnv } from "#src/sandbox/isolation.ts";
 import { LIMITS, modelNamed, seatBackends, sweepOptions } from "#tools/campaign/campaign.ts";
@@ -54,12 +49,8 @@ const CAMPAIGN_REF_RE = new RegExp(`\\binput\\.json\\b|${CAMPAIGN_FILE_RE.source
 const OPTIONS = {
   harness: { type: "string" },
   instruction: { type: "string" },
-  model: { type: "string" },
-  "base-url": { type: "string" },
-  key: { type: "string" },
   solver: { type: "string" },
   effort: { type: "string" },
-  "model-turns": { type: "string" },
   "wall-minutes": { type: "string" },
   "budget-usd": { type: "string" },
   prompts: { type: "string" },
@@ -73,8 +64,6 @@ const OPTIONS = {
 } as const;
 
 type Ending = "submitted" | "crash" | "budget" | ReturnType<typeof unanswered>["kind"];
-type Route = Readonly<{ model: string; baseUrl: string; key: string }> | Readonly<{ solver: string }>;
-type Served = Pick<AgentSpec, "model" | "models">;
 type Asked = ReturnType<typeof asked>;
 type StringOption = Exclude<
   keyof typeof OPTIONS,
@@ -97,17 +86,12 @@ function asked(args: readonly string[]) {
   if (budgetUsd !== undefined && (!Number.isFinite(budgetUsd) || !(budgetUsd > 0)))
     throw new Error("--budget-usd is finite dollars above 0");
   const harness = need("harness");
-  const route: Route =
-    values.solver === undefined
-      ? { model: need("model"), baseUrl: need("base-url"), key: need("key") }
-      : { solver: values.solver };
   return {
     harness,
     instruction: readFileSync(need("instruction"), "utf8"),
-    route,
+    solver: need("solver"),
     // SAFETY: pi refuses a level its catalogue entry does not map, on the first call.
     effort: need("effort") as ThinkingLevel,
-    modelTurns: values["model-turns"] === undefined ? undefined : count("model-turns"),
     wallSeconds: count("wall-minutes") * 60,
     budgetUsd,
     prompts: count("prompts"),
@@ -126,10 +110,6 @@ function asked(args: readonly string[]) {
 
 function duty(ask: Asked, guide: string | null): string {
   const mins = String(Math.round(ask.wallSeconds / 60));
-  const limit =
-    ask.modelTurns === undefined
-      ? `${mins} minutes of solve time. Every tool result ends with how much of it is used. When it runs out`
-      : `${mins} minutes of solve time and ${String(ask.modelTurns)} turns of yours, a turn being one reply of yours with the tool calls in it. Every tool result ends with how much of both is used. When either runs out`;
   return [
     "Complete the task the first message gives with the available tools; the method is yours to choose.",
     "For source code or files, write complete working files, not fragments or descriptions.",
@@ -139,43 +119,20 @@ function duty(ask: Asked, guide: string | null): string {
           "This task has no input.json, public/ folder, or answer.json: the first message is the whole task, and the files you leave are the answer, whatever a guide says of them.",
         ]
       : []),
-    `The case has ${limit} the task ends with the files as they stand.`,
+    `The case has ${mins} minutes of solve time. Every tool result ends with how much of it is used. When it runs out the task ends with the files as they stand.`,
   ].join(" ");
 }
 
-function submitTool(
-  said: { submitted: boolean },
-  beforeSubmit?: (context: Context) => Promise<string | null>,
-  remainingTurns?: () => number | undefined,
-  remainingWallSeconds?: () => number | undefined,
-): AgentTool {
-  const pause = BEFORE_SUBMIT.gate(beforeSubmit, remainingTurns, remainingWallSeconds);
+function submitTool(said: { submitted: boolean }): AgentTool {
   return tool({
     name: "submit",
     description: "End the task: the working directory and the files the task names are graded as they stand.",
     parameters: Type.Object({}),
-    execute: async (_args, _api, context) => {
-      const paused = await pause(context);
-      if (paused !== null) return paused;
+    execute: async () => {
       said.submitted = true;
       return ending(text("Submitted."));
     },
   });
-}
-
-function throughProxy(route: Extract<Route, { model: string }>): Served {
-  const provider = openrouter();
-  const listed = provider.getModels().find(({ id }) => id === route.model);
-  if (listed === undefined) throw new Error(`OpenRouter as the backends serve it has no ${route.model}`);
-  const model = { ...listed, baseUrl: route.baseUrl };
-  const models = createModels({
-    authContext: {
-      env: async (name) => (name === "OPENROUTER_API_KEY" ? route.key : undefined),
-      fileExists: async () => false,
-    },
-  });
-  models.setProvider({ ...provider, getModels: () => [model], getAllModels: () => [model] });
-  return { model, models: () => models };
 }
 
 export function keyless(names: readonly string[]): Record<string, undefined> {
@@ -228,28 +185,10 @@ async function rollout(ask: Asked, root: string) {
   const envScript = toolTreeEnv(harness.toolTree);
   const said = { submitted: false };
   const capabilities = harnessCapabilities(ask.harness, harness, toolBuild);
-  const toolCli = capabilities.toolCli === true;
   const selected = selectedCodingTools(harness.presets);
   const visiblePrograms = capabilities.programs;
-  const prompt = promptEnvelope({
-    home: cwd,
-    guide: harness.guide,
-    capabilities: ask.sandbox ? capabilities : { ...capabilities, editable: false },
-    addendum: duty(ask, harness.guide),
-    environment: sandboxEnvironment(
-      ask.sandbox ? { sandboxed: true, limits: LIMITS, wallSeconds: ask.wallSeconds } : { sandboxed: false },
-    ),
-  });
-  const { route } = ask;
-  const named = "solver" in route ? route.solver : route.model;
-  const served: Served =
-    "solver" in route
-      ? {
-          model: modelNamed(route.solver),
-          models: (home, shutdown, seatCwd) => seatBackends(sweepOptions(home, undefined, shutdown, seatCwd)),
-        }
-      : throughProxy(route);
-  const searchTools = tavilySearchTools(served.model.provider, ask.externalWebSearch, ask.denyDomains);
+  const model = modelNamed(ask.solver);
+  const searchTools = tavilySearchTools(model.provider, ask.externalWebSearch, ask.denyDomains);
   const dirs: SolveDirs = {
     root: join(root, "solve"),
     home: cwd,
@@ -267,7 +206,16 @@ async function rollout(ask: Asked, root: string) {
         clock,
       })
     : null;
-  if (sandbox === null && toolCli) path.unshift(installToolCli(dirs.staged, harness.tools));
+  const prompt = promptEnvelope({
+    guide: harness.guide,
+    capabilities: ask.sandbox ? capabilities : { ...capabilities, editable: false },
+    addendum: duty(ask, harness.guide),
+    environment: sandboxEnvironment(
+      sandbox === null
+        ? { sandboxed: false }
+        : { limits: LIMITS, wallSeconds: ask.wallSeconds, network: await networkReach(sandbox) },
+    ),
+  });
   const prefix = path.length === 0 ? undefined : `export PATH=${shellQuote(path.join(":"))}:"$PATH"`;
   if (ask.dryRun) {
     const network = sandbox?.base.network ?? true;
@@ -281,17 +229,10 @@ async function rollout(ask: Asked, root: string) {
       ...searchTools.map((entry) => entry.name),
       "submit",
     ];
-    const proxy =
-      "solver" in route
-        ? null
-        : await fetch(new URL("/health", route.baseUrl)).then(
-            async (response) => ({ status: response.status, body: await response.text() }),
-            (error: unknown) => ({ status: null, body: errorMessage(error) }),
-          );
     return {
       ending: "dry-run",
       harness: harness.digest,
-      model: named,
+      model: ask.solver,
       effort: ask.effort,
       sandboxed: ask.sandbox,
       network,
@@ -300,74 +241,39 @@ async function rollout(ask: Asked, root: string) {
       found,
       ...keyIfDefined("toolBuild", toolBuild ?? undefined),
       ...keyIfDefined("buildDigest", built.outputDigest ?? undefined),
-      proxy,
     };
   }
   const turns: AssistantMessage[] = [];
-  const remainingTurns = () => (ask.modelTurns === undefined ? undefined : ask.modelTurns - turns.length);
-  const remainingWallSeconds = () =>
-    clock.started === null ? undefined : clock.seconds - (performance.now() - clock.started) / 1000;
-  let env: ExecutionEnv;
-  let runHook: ((context: Context) => Promise<string | null>) | undefined;
-  let baseTools: AgentTool[];
-  if (sandbox !== null) {
-    env = sandboxedEnv(sandbox);
-    runHook = beforeSubmitRunner(sandbox, env);
-    baseTools = codingTools(sandbox, selected, harness.tools);
-  } else {
-    const directInputs = initialFiles(cwd);
-    const directEnv = new NodeExecutionEnv({
-      cwd,
-      shellPath: "/bin/bash",
-      shellEnv: {
-        ...baseEnv,
-        MPLBACKEND: "Agg",
-        ...keyIfDefined("BASH_ENV", envScript),
-        ...keyIfDefined("ANA_TOOLCHAIN", harness.toolTree ?? undefined),
-        ...keyIfDefined("ANA_TOOLCHAIN_BUILD", toolBuild ?? undefined),
-        ...keyIfDefined(
-          "ANA_HARNESS_DOCS",
-          harness.toolTree === null ? undefined : join(harness.toolTree, "docs"),
-        ),
-      },
-    });
-    env = directEnv;
-    runHook =
-      harness.toolTree === null
-        ? undefined
-        : async (context: Context): Promise<string | null> => {
-            const liveHook = beforeSubmitHook(harness.toolTree);
-            if (liveHook === null) return null;
-            const rem = remainingWallSeconds();
-            const left =
-              rem === undefined
-                ? BEFORE_SUBMIT.seconds
-                : Math.max(1, Math.min(BEFORE_SUBMIT.seconds, Math.floor(rem)));
-            let hookCmd: string;
-            try {
-              hookCmd = submitHookCommand(dirs.staged, liveHook, directInputs);
-            } catch {
-              return null;
-            }
-            return await BEFORE_SUBMIT.run(
-              directEnv,
-              prefix === undefined ? hookCmd : `${prefix}\n${hookCmd}`,
-              context,
-              left,
-            );
-          };
-    baseTools = directCodingTools(selected, prefix, harness.tools);
-  }
+  const env: ExecutionEnv =
+    sandbox === null
+      ? new NodeExecutionEnv({
+          cwd,
+          shellPath: "/bin/bash",
+          shellEnv: {
+            ...baseEnv,
+            MPLBACKEND: "Agg",
+            ...keyIfDefined("BASH_ENV", envScript),
+            ...keyIfDefined("ANA_TOOLCHAIN", harness.toolTree ?? undefined),
+            ...keyIfDefined("ANA_TOOLCHAIN_BUILD", toolBuild ?? undefined),
+            ...keyIfDefined(
+              "ANA_HARNESS_DOCS",
+              harness.toolTree === null ? undefined : join(harness.toolTree, "docs"),
+            ),
+          },
+        })
+      : sandboxedEnv(sandbox);
   const defined = [
-    ...baseTools,
+    ...(sandbox === null
+      ? directCodingTools(selected, prefix, harness.tools)
+      : codingTools(sandbox, selected, harness.tools)),
     ...searchTools,
-    submitTool(said, runHook, remainingTurns, remainingWallSeconds),
+    submitTool(said),
   ];
   const started = performance.now();
   clock.started = started;
   const deadline = startDeadline(ask.wallSeconds);
   const tools = defined.map((entry) =>
-    timed(entry, { clock, turns: () => turns.length, modelTurns: ask.modelTurns }),
+    timed(entry, { clock, turns: () => turns.length, modelTurns: undefined }),
   );
   const log = join(ask.logs, TRACE_FILE);
   let prompts = 1;
@@ -390,11 +296,13 @@ async function rollout(ask: Asked, root: string) {
   const safeBudget = (): void => {
     checkBudget().catch(() => undefined);
   };
+  const stops = [deadline.signal, budget.signal];
   let crash: string | null = null;
   let spent: Awaited<ReturnType<typeof runAgent>>["spent"];
   try {
     const ran = await runAgent({
-      ...served,
+      model,
+      models: (home, shutdown, seatCwd) => seatBackends(sweepOptions(home, undefined, shutdown, seatCwd)),
       cwd,
       id: "pi-solve",
       effort: ask.effort,
@@ -403,11 +311,9 @@ async function rollout(ask: Asked, root: string) {
       tools,
       env,
       toolTree: sandbox?.dirs.overlay ?? sandbox?.toolTree ?? harness.toolTree,
-      toolCliStaging: toolCli ? dirs.staged : undefined,
       toolBuild,
       trace: { log, of: "solve" },
       turns,
-      most: ask.modelTurns,
       before: checkBudget,
       spending: (readNow) => {
         readSpend = readNow;
@@ -424,20 +330,15 @@ async function rollout(ask: Asked, root: string) {
         prompts += 1;
         return NUDGE;
       },
-      stops: [deadline.signal, budget.signal],
+      stops,
     });
     crash = ran.thrown;
     spent = ran.spent;
   } finally {
     deadline.stop();
     await env.cleanup?.(BACKGROUND_CONTEXT).catch(() => undefined);
+    if (ask.sandbox) endHolders([dirs.root, dirs.home]);
   }
-  const trajectory = trajectoryOf(read(log), "solve", "pi-solve", {
-    name: "anabasis",
-    version: harness.digest,
-    model: named,
-  });
-  writeFileSync(join(ask.logs, "trajectory.json"), `${capturedJsonStringify(trajectory, null, 2)}\n`);
   const endingKind: Ending =
     crash !== null
       ? "crash"
@@ -448,7 +349,7 @@ async function rollout(ask: Asked, root: string) {
           : unanswered({
               wallEnded: deadline.signal.aborted,
               silentSeconds: deadline.silentSeconds,
-              turnsEnded: turns.length >= (ask.modelTurns ?? Infinity),
+              turnsEnded: false,
               last: turns.at(-1),
             }).kind;
   return {
@@ -456,7 +357,7 @@ async function rollout(ask: Asked, root: string) {
     crash,
     harness: harness.digest,
     ...keyIfDefined("buildDigest", built.outputDigest ?? undefined),
-    model: named,
+    model: ask.solver,
     effort: ask.effort,
     sandboxed: ask.sandbox,
     prompts,

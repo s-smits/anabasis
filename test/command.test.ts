@@ -282,8 +282,8 @@ describe.concurrent("a solve's walled commands", () => {
     writeFileSync(hidden, "pack-canary\n");
     try {
       await inSeat(repoRoot, async (wall) => {
-        const readUnder = async (packRoots: string[]) => {
-          const base = solveIsolationPolicy({ repoRoot, packRoots });
+        const readUnder = async (otherTrees: string[]) => {
+          const base = solveIsolationPolicy({ repoRoot, otherTrees });
           if ("unsupported" in base) {
             throw new Error(`this host cannot run the isolation: ${base.unsupported}`);
           }

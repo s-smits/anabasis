@@ -165,7 +165,7 @@ describe.concurrent("a campaign killed and run again", () => {
     const cut = await killedAt({ kind: "task.proposed", count: 9 }, 1, true, false, false);
     expectContinued(cut);
     const sets = taskSets(cut.after);
-    expect([sets.held.length, sets.released.length]).toEqual([PACK_TASKS.length - 2, 2]);
+    expect([sets.held.length, sets.released.length]).toEqual([0, PACK_TASKS.length]);
   });
 
   it("resumes the original Builder after a kill at its opening", async () => {

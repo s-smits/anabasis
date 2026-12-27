@@ -1,9 +1,10 @@
 #!/usr/bin/env bun
 import { minUnanimousTasks, sizeLines } from "#src/kernel/compare.ts";
 import { AGENT_DIR, GUIDE_FILE } from "#src/meta/bundle-layout.ts";
-import { sha256 } from "#src/meta/digest.ts";
+import { carriedTreeDigest, sha256 } from "#src/meta/digest.ts";
 import {
   assertContainedNoSymlink,
+  copyTree,
   cpSync,
   existsSync,
   isContainedRealDir,
@@ -37,7 +38,7 @@ import {
   JOBBENCH_TASKS,
   readJudgedStoreSnapshot,
 } from "#tools/runs/bench-store.ts";
-import { HARNESS_DIR, harnessExportDigest } from "../shared/bundle.ts";
+import { HARNESS_DIR } from "../shared/bundle.ts";
 import {
   DEFAULT_JUDGE_EFFORT,
   DEFAULT_JUDGE_MODEL,
@@ -803,7 +804,7 @@ export function deriveTree(from: string, guide: string, into: string): void {
     throw new Error(`${from} holds no ${piAgent} or CLAUDE.md, so it is no tree`);
   }
   const guideBytes = readFileSync(guide);
-  cpSync(from, into, { recursive: true });
+  copyTree(from, into);
   writeFileSync(join(into, targetGuide), guideBytes);
   const exportedMeta = join(into, "export.json");
   if (existsSync(exportedMeta)) {
@@ -811,7 +812,7 @@ export function deriveTree(from: string, guide: string, into: string): void {
     if (isRecord(parsed)) {
       const { harness: derivedFrom, exportDigest: _stale, ...rest } = parsed;
       const hDir = join(into, HARNESS_DIR);
-      const nextDigest = existsSync(hDir) ? harnessExportDigest(hDir) : undefined;
+      const nextDigest = existsSync(hDir) ? carriedTreeDigest(hDir) : undefined;
       writePrettyJson(exportedMeta, {
         ...rest,
         ...keyIfDefined("derivedFrom", isString(derivedFrom) ? derivedFrom : undefined),

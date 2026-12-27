@@ -4,7 +4,7 @@ import type { EventKind, LogEvent } from "../src/kernel/log.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
 import { climbText } from "../tools/wri/climb.ts";
-import { judgeDecisions } from "../tools/wri/promotion.ts";
+import { epochsOf, judgeDecisions } from "../tools/wri/promotion.ts";
 import { overview } from "../tools/wri/read.ts";
 import { practiceRows } from "../tools/wri/tasks.ts";
 import { conditionOf, roundSolves } from "./helpers/logged-round.ts";
@@ -137,7 +137,6 @@ describe("practice feedback in WRI", () => {
       "@ Practice Auditor to unknown",
     ]);
     expect(text).not.toContain(secret);
-    expect(practiceRows(events, "b-1").join("\n")).not.toContain("Recorded sends");
   });
 
   it("includes further practice before a repeat comparison without a new freeze", () => {
@@ -150,6 +149,44 @@ describe("practice feedback in WRI", () => {
     ]);
     expect(rows.find((r) => r.startsWith("g-1 "))).toContain("0 paired");
     expect(rows.find((r) => r.startsWith("g-2 "))).toContain("1 paired");
+  });
+
+  it("groups before-work and before-exam audits with the next comparison and ends reverted epochs", () => {
+    const events = [
+      event("build.started", { session: "b-1", parent: old }),
+      ...practice("ref", old),
+      ...practice("cand", fresh),
+      event("referee.call", {
+        reader: "practice-opening-before-work",
+        tool: "read_trace",
+        args: { solve: "ref", file: "a.txt" },
+        isError: false,
+      }),
+      event("referee.call", {
+        reader: "practice-opening-before-work",
+        tool: "read_trace",
+        args: { solve: "cand", file: "a.txt" },
+        isError: false,
+      }),
+      event("referee.practice", { reader: "practice-opening-before-work", after: "opening", solves: 2 }),
+      event("referee.practice", { reader: "practice-opening-before-2-work", after: "opening", solves: 2 }),
+      event("referee.practice", { reader: "practice-opening-before-exam", after: "opening", solves: 2 }),
+      freeze,
+      event("comparison.started", start),
+      event("harness.promoted", { harness: fresh }),
+      event("harness.reverted", { harness: old, from: fresh }),
+      event("harness.promoted", { harness: other }),
+    ];
+    const text = practiceRows(events).join("\n");
+    expect(text).toContain("audit work @");
+    expect(text).toContain("audit work recheck @");
+    expect(text).toContain("file requests on both arms for 1/1 passing pairs at cutoff");
+    expect(text).toContain("audit exam @");
+    expect(text).not.toMatch(/audit exam @\d+ recorded, 2 solves listed, file requests/u);
+    const epochs = epochsOf(events);
+    expect(epochs).toHaveLength(2);
+    expect(epochs[0]?.until).toBe(events.findIndex((e) => e.kind === "harness.reverted"));
+    expect(epochs[1]?.until).toBe(events.length);
   });
 
   it("excludes missing and partial votes from the count of fully judged ties", () => {

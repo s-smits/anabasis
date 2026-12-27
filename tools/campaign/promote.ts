@@ -1,13 +1,11 @@
-import { unpromoted } from "#src/campaign/scheduler.ts";
-import { openingOf, planOf } from "#src/campaign/opening.ts";
+import { awaitingPromotion } from "#src/campaign/opening.ts";
 import { append, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
-import { comparedAs, promoted } from "#src/kernel/reports.ts";
+import { comparedAs, opponentOf, promoted } from "#src/kernel/reports.ts";
 import { keyIfDefined } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
-import { namesOf } from "#src/campaign/admission.ts";
+import { namesOf, short } from "#src/campaign/admission.ts";
 import { harnessNamed, resolveCheckpoint, starter } from "./campaign.ts";
-import { COMPARISON_OPTIONS } from "./round.ts";
 
 const OPTIONS = {
   name: { type: "string" },
@@ -25,12 +23,12 @@ export async function runPromote(
   const campaign = { log, states: join(dirname(log), "states") };
   const events = readCompact(log, TRACE_KINDS);
   const [kept, least] = [await resolveCheckpoint(campaign, "--harness", harness), await starter(campaign)];
-  const now = promoted(events) ?? least.digest;
+  const now = opponentOf(events) ?? least.digest;
   const names = namesOf(events);
   const said = (digest: string) =>
     digest === least.digest ? "the starter" : `${names.get(digest) ?? "harness"} ${digest}`;
-  if (kept.digest === now) {
-    console.log(`${said(kept.digest)} is the campaign's reference harness already`);
+  if (kept.digest === now && now === (promoted(events) ?? least.digest)) {
+    console.log(`${said(kept.digest)} stands already: no other harness is promoted over it`);
     return 0;
   }
   const rests = comparedAs(events, kept.digest);
@@ -43,11 +41,10 @@ export async function runPromote(
   for (const { comparison, against, reading } of rests) {
     console.log(`  ${comparison}: against ${said(against)}, read ${reading}`);
   }
-  const plan = planOf(events, {
-    unprepared: false,
-    level: Number(openingOf(events)?.terms.level ?? COMPARISON_OPTIONS.level.default),
-  });
-  const why = kept.digest === least.digest ? null : unpromoted(events, plan, kept.digest);
+  const why =
+    kept.digest === least.digest || awaitingPromotion(events).includes(kept.digest)
+      ? null
+      : `harness ${short(kept.digest)} has not beaten the harness it met in a comparison yet`;
   if (why !== null) console.log(`the plan would not promote it now: ${why}`);
   if (mode !== "record") {
     console.log("nothing is recorded without --yes");
@@ -60,10 +57,11 @@ export async function runPromote(
     );
     return 1;
   }
+  const from = kept.digest === now ? (rests.at(-1)?.against ?? least.digest) : now;
   append(log, "harness.promoted", {
     harness: kept.digest,
-    from: now,
-    rests,
+    from,
+    rests: rests.filter(({ against }) => against === from),
     ...keyIfDefined("despite", why === null ? undefined : despite),
   });
   console.log(

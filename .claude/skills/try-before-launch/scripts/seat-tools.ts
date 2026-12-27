@@ -303,7 +303,7 @@ function builderHomeSnapshot(
     ...(inv === null
       ? ["harness inventory: unavailable"]
       : [
-          `harness inventory: programs [${inv.programs.join(", ") || "none"}], hook ${inv.hook ? "before_submit" : "none"}, docs [${inv.docs.join(", ") || "none"}], guide ${String(inv.guideLines ?? 0)} lines (${String(inv.guideBytes)} B), lib ${String(inv.libFiles)} files (${String(inv.libLines)} lines), tree ${String(inv.treeFiles)} files`,
+          `harness inventory: programs [${inv.programs.join(", ") || "none"}], docs [${inv.docs.join(", ") || "none"}], guide ${String(inv.guideLines ?? 0)} lines (${String(inv.guideBytes)} B), lib ${String(inv.libFiles)} files (${String(inv.libLines)} lines), tree ${String(inv.treeFiles)} files`,
         ]),
     `shared/resources.json: ${plural(resources.length, "resource")}${resources.length > 0 ? ` (${resources.map(({ name }) => name).join(", ")})` : ""}`,
     `kept/: ${kept.length === 0 ? "(empty)" : kept.join(", ")}`,
@@ -441,7 +441,7 @@ async function composeBuilder(input: {
       "--parent",
       "parent" in parsed ? textOf(parsed.parent, "latest") : "latest",
     ),
-    campMod.resolveCheckpoint(campaign, "--reference", campMod.PROMOTED),
+    campMod.resolveCheckpoint(campaign, "--reference", campMod.REFERENCE),
   ]);
   const budget = pendingSignals(events).filter(({ kind }) => kind === "budget");
   const opening = led === null ? null : termsMod.opened(log, led, "scripted", budget);
@@ -487,23 +487,20 @@ async function composeBuilder(input: {
     },
     ...(led !== null && opening !== null
       ? {
-          campaign: actionsMod.campaignTools(
-            {
-              log,
-              values: led,
-              opening,
-              seats: { seated: roundMod.solved },
-              held: roundMod.solved,
-              campaign,
-              setting,
-              paid: "scripted",
-              maxMoves: 1,
-              used: 0,
-              began: before,
-              failed: null,
-            },
-            "starts-nothing",
-          ),
+          campaign: actionsMod.campaignTools({
+            log,
+            values: led,
+            opening,
+            seats: { seated: roundMod.solved },
+            held: roundMod.solved,
+            campaign,
+            setting,
+            paid: "scripted",
+            maxMoves: 1,
+            used: 0,
+            began: before,
+            failed: null,
+          }),
         }
       : {}),
   };
@@ -565,8 +562,7 @@ export async function composePrompt(input: {
     ])) as [typeof import("#tools/eval/examine.ts"), typeof import("#src/examiner/write.ts")];
     await examineCommand([...flags, "--name", name], (request) => {
       const writer = writing(request, undefined, { home: scratchHome });
-      const tools = [...writer.tools, ...(request.messaging === undefined ? [] : [request.messaging])];
-      return show({ ...writer, tools }, withAdvice(request.resumeWith ?? writer.opening, request));
+      return show(writer, withAdvice(request.resumeWith ?? writer.opening, request));
     });
     return 0;
   } finally {

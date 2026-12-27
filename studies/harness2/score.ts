@@ -7,7 +7,7 @@ import { toolchainSearchDirs } from "#src/sandbox/isolation.ts";
 import { read } from "#src/kernel/log.ts";
 import { billedAll } from "#src/kernel/meter.ts";
 import { AGENT_DIR, GUIDE_FILE, TOOL_TREE_DIR } from "#src/meta/bundle-layout.ts";
-import { hashJsonValue, sha256, sha256OfFile, treeContent } from "#src/meta/digest.ts";
+import { carriedTreeDigest, sha256, sha256OfFile } from "#src/meta/digest.ts";
 import {
   appendFileSync,
   assertContainedNoSymlink,
@@ -45,6 +45,7 @@ import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 import { LIMITS, modelNamed } from "#tools/campaign/campaign.ts";
 import {
   type ConditionLock,
+  joinedConditionLock,
   readBlindRegistry,
   readConditionLock,
   validateArmName,
@@ -63,7 +64,6 @@ import {
   answerKeysOfSource,
   assertExactHarnessEntries,
   HARNESS_DIR,
-  harnessExportDigest,
   HERE,
   ownPython,
   placeHarness,
@@ -376,7 +376,7 @@ export function piDry(
 
 const MOVED = `Your tools and guide were moved here from another machine. Do all of them work properly?
 
-Test everything before real work depends on it. Call every native tool and every function, stage and option it offers, on small data you make in this folder. Repeat some calls through \`ana-tool\` in Bash and compare the results. Follow the steps of your guide once from start to finish. Include a path with a space, a missing value and a wrong input, and check at least one result of each tool against a value you work out another way. Leave the installed files as they are.
+Test everything before real work depends on it. You have most of an hour, so leave nothing out for lack of time. Call every native tool and every function, stage and option it offers, on small data you make in this folder and in every file format they read. Stay with each native tool until one call on sound input ends without an error: a refused input, a fault it was meant to find or a mistake in your own test script proves little. Repeat some calls in Bash, by the full path of the program with one JSON argument, and compare the results. Follow the steps of your guide once from start to finish. Include a path with a space, a missing value and a wrong input, and check at least one result of each tool against a value you work out another way. Leave the installed files as they are.
 
 Report back in \`report.md\` in this folder. Begin with the line \`Broken by the move: none\`, or name there every tool and function that fails because of this machine: a path, a missing program or library, another system or version. Then give one row for each tool and function: works or fails, the exact command and the exact error. List faults a tool would have on any machine apart from those, and name what you could not test. Then submit.`;
 
@@ -442,8 +442,8 @@ async function exportPiTree(
   if (hasTools) await foreignPrograms(toolTree, place);
   assertExactHarnessEntries(hDir);
   const portableHarness = (await openHarness(hDir)).digest;
-  const toolchainDigest = hasTools ? harnessExportDigest(toolTree) : null;
-  const exportDigest = harnessExportDigest(hDir);
+  const toolchainDigest = hasTools ? carriedTreeDigest(toolTree) : null;
+  const exportDigest = carriedTreeDigest(hDir);
   writeFileSync(
     join(part, "export.json"),
     `${capturedJsonStringify(
@@ -481,7 +481,7 @@ async function validateExportedTree(
     );
   const hDir = join(into, HARNESS_DIR);
   assertExactHarnessEntries(hDir);
-  const actualDigest = harnessExportDigest(hDir);
+  const actualDigest = carriedTreeDigest(hDir);
   const exportDigest = isString(record.exportDigest) ? record.exportDigest : undefined;
   if (exportDigest !== undefined && actualDigest !== exportDigest)
     throw new Error(
@@ -736,7 +736,7 @@ async function judgeTask(task: string, ctx: ScoreContext): Promise<string | null
     runtimeProcess.exitCode = 1;
     return ctx.blinded ? `ERROR: COULD NOT JUDGE (${task})` : `${task}: ${note}`;
   }
-  const outputHash = existsSync(output) ? hashJsonValue(treeContent(output)) : sha256("empty");
+  const outputHash = existsSync(output) ? carriedTreeDigest(output) : sha256("empty");
   const criteria = criteriaFromRubrics(got.details.rubrics);
   const judgeMeta = {
     rubricHash: rubric.hash,
@@ -1042,6 +1042,7 @@ export async function score(values: Values, control: ScoreControl = {}): Promise
       console.log(
         `  ${task}: ${arm.label(task)} under ${blinded ? "[blinded]" : (arm.tree ?? "stored output")}`,
       );
+    joinedConditionLock(out, arm.name, lock);
     if (values["dry-run"] === true) return;
     if (values.yes !== true)
       throw new Error("scoring starts paid sessions and judgements; --yes is the operator's word for it");

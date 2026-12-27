@@ -35,12 +35,11 @@ import {
 } from "../../../vendor/pi-claude-bridge/prompt-stream.ts";
 import { sameServedModel, TRACE_TEXT_BYTES } from "../../kernel/trace.ts";
 import { boundText } from "../../meta/text.ts";
-import { sha256 } from "../../meta/digest.ts";
 import { mkdirSync } from "../../meta/filesystem.ts";
 import { asRecord, isString, type JsonObject, keyIfDefined, keysIf } from "../../meta/json-shape.ts";
 import { dirname, join } from "../../meta/path.ts";
 import { errorMessage, runtimeProcess } from "../../meta/process.ts";
-import { raceTimed } from "../../meta/subprocess.ts";
+import { raceTimed, spawnWithSecretFd } from "../../meta/subprocess.ts";
 import { waitableProviderReason } from "../../kernel/solve.ts";
 import { type BackendSpend, claudeSpend } from "../../kernel/meter.ts";
 import {
@@ -65,6 +64,7 @@ const ACCOUNTS = new Map([
       name: "Claude Code (Agent SDK)",
       holds: "Claude Code OAuth token",
       variable: "CLAUDE_CODE_OAUTH_TOKEN",
+      fdVariable: "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
     },
   ],
   [
@@ -73,16 +73,17 @@ const ACCOUNTS = new Map([
       name: "Claude Code (Agent SDK), on an API key",
       holds: "Anthropic API key",
       variable: "ANTHROPIC_API_KEY",
+      fdVariable: "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR",
     },
   ],
 ]);
 const API = "claude-agent-sdk";
 
-const MAX_MCP_TOOL_NAME = 64 - TOOL_PREFIX.length;
 const CLI_TOOLS = ["WebSearch"];
 const INTERRUPT_MS = 1000;
 const USAGE_MS = 5000;
 const LOOK_AGAIN_MS = 50;
+const UNREAD_INPUT = "__unparsedToolInput";
 const INTERRUPTED = "the Claude Code request was interrupted";
 const UNFINISHED_NATIVE = "no result before the turn ended";
 type EffortMap = Readonly<Partial<Record<ThinkingLevel, EffortLevel>>>;
@@ -105,6 +106,7 @@ interface Session {
   readonly quiet: number;
   readonly provider: string;
   readonly wireNames: ReadonlyMap<string, string>;
+  readonly stderr: () => string;
   readonly persist?: ((message: SDKAssistantMessage, host: readonly string[]) => string | null) | undefined;
 }
 
@@ -318,6 +320,12 @@ async function runTurn(req: TurnRequest): Promise<TurnEnd> {
       for (const result of results) deliver(session, result);
     }
     return await readTurn(key, session, req);
+  } catch (cause) {
+    const detail = session.stderr();
+    const message = errorMessage(cause);
+    if (detail !== "" && !message.includes(detail))
+      throw new Error(`${message}. stderr: ${detail}`, { cause });
+    throw cause;
   } finally {
     session.reading = false;
   }
@@ -331,17 +339,8 @@ function open(
   const parked: Session["parked"] = new Map();
   const early: Session["early"] = new Map();
   const resolved = new Map<string, string>();
-  const wire = (name: string) =>
-    name.slice(0, MAX_MCP_TOOL_NAME) === name
-      ? name
-      : `${name.slice(0, MAX_MCP_TOOL_NAME - 9)}_${sha256(name).slice(0, 8)}`;
-  const given = getCurrentTools(context.messages);
-  const tools = given.map((tool) => {
-    const name = wire(tool.name);
-    resolved.set(`${TOOL_PREFIX}${name}`, tool.name);
-    resolved.set(tool.name, tool.name);
-    return { ...tool, name };
-  });
+  const tools = getCurrentTools(context.messages);
+  for (const { name } of tools) resolved.set(`${TOOL_PREFIX}${name}`, name).set(name, name);
   const answer = async ({ name }: Tool, { _meta: meta }: CallToolRequest["params"]) => {
     const id = meta?.[TOOL_USE_ID];
     if (!isString(id)) throw new Error(`${name}: Claude Code sent no ${TOOL_USE_ID} with its call`);
@@ -360,6 +359,8 @@ function open(
   const { persist, fork } = claude;
   const configDir = join(claude.home, "claude-config");
   const staged = fork === undefined ? undefined : stageFork(configDir, fork);
+  const { env, secret } = claudeEnv(claude, { provider: model.provider, token: options.apiKey });
+  let stderrTail = () => "";
   const live = query({
     prompt: prompt.stream,
     options: {
@@ -393,7 +394,7 @@ function open(
         mcpServers: {
           [TOOL_SERVER]: { type: "sdk", name: TOOL_SERVER, instance: toolServer(TOOL_SERVER, tools, answer) },
         },
-        toolAliases: Object.fromEntries(given.map(({ name }) => [name, `${TOOL_PREFIX}${wire(name)}`])),
+        toolAliases: Object.fromEntries(tools.map(({ name }) => [name, `${TOOL_PREFIX}${name}`])),
       })),
       verbatimPrompts: true,
       permissionMode: "bypassPermissions",
@@ -403,7 +404,17 @@ function open(
       persistSession: persist !== undefined || fork !== undefined,
       includePartialMessages: true,
       abortController: abort,
-      env: claudeEnv(claude, { provider: model.provider, token: options.apiKey }),
+      env,
+      spawnClaudeCodeProcess: ({ command, args, cwd, env: childEnv, signal }) => {
+        const child = spawnWithSecretFd(command, args, {
+          ...keyIfDefined("cwd", cwd),
+          env: childEnv,
+          signal,
+          secret,
+        });
+        stderrTail = child.stderrTail;
+        return child;
+      },
     },
   });
   const session: Session = {
@@ -417,6 +428,7 @@ function open(
     quiet: claude.quiet ?? QUIET_MS,
     provider: model.provider,
     wireNames: resolved,
+    stderr: () => stderrTail(),
     ...keyIfDefined(
       "persist",
       persist &&
@@ -426,6 +438,7 @@ function open(
             : saveTranscript(configDir, persist, message.session_id, message.uuid, host)),
     ),
   };
+  reads.delete(key);
   sessions.set(key, session);
   claude.shutdown?.addEventListener("abort", () => close(key, session), { signal: abort.signal });
   return session;
@@ -439,7 +452,7 @@ function claudeEffort(model: Model<Api>, level: ThinkingLevel): EffortLevel | un
 function claudeEnv(
   { cacheTtl, compaction, home }: ClaudeOptions,
   credential: { readonly provider: string; readonly token: string | undefined },
-): Record<string, string> {
+): { readonly env: Record<string, string>; readonly secret: string } {
   const account = ACCOUNTS.get(credential.provider);
   const { token } = credential;
   if (account === undefined || token === undefined) {
@@ -450,18 +463,21 @@ function claudeEnv(
   const config = join(home, "claude-config");
   mkdirSync(config, { recursive: true });
   return {
-    HOME: home,
-    ...keyIfDefined("PATH", Bun.env.PATH),
-    ...keyIfDefined("TMPDIR", Bun.env.TMPDIR),
-    CLAUDE_CONFIG_DIR: config,
-    CLAUDE_CODE_PROJECT_DIR_NAME: CLAUDE_PROJECT_DIR,
-    [account.variable]: token,
-    ENABLE_CLAUDEAI_MCP_SERVERS: "0",
-    CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
-    ...(compaction === "off"
-      ? { DISABLE_AUTO_COMPACT: "1" }
-      : { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(compaction.window) }),
-    ...keyIfDefined("CLAUDE_CODE_PROMPT_CACHE_TTL", cacheTtl),
+    secret: token,
+    env: {
+      HOME: home,
+      ...keyIfDefined("PATH", Bun.env.PATH),
+      ...keyIfDefined("TMPDIR", Bun.env.TMPDIR),
+      CLAUDE_CONFIG_DIR: config,
+      CLAUDE_CODE_PROJECT_DIR_NAME: CLAUDE_PROJECT_DIR,
+      [account.fdVariable]: "3",
+      ENABLE_CLAUDEAI_MCP_SERVERS: "0",
+      CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+      ...(compaction === "off"
+        ? { DISABLE_AUTO_COMPACT: "1" }
+        : { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(compaction.window) }),
+      ...keyIfDefined("CLAUDE_CODE_PROMPT_CACHE_TTL", cacheTtl),
+    },
   };
 }
 
@@ -542,12 +558,12 @@ async function readMessages(reader: TurnReader, resumeAt: number | null): Promis
       } else if (message.type === "stream_event" && message.event.type === "message_delta") {
         apiStop = message.event.delta.stop_reason;
         takeUsage(turn, message.event.usage, model);
-      } else if (
-        message.type === "stream_event" &&
-        message.event.type === "message_stop" &&
-        apiStop === "tool_use"
-      ) {
-        if (signal?.aborted !== true && turn.content.some((block) => block.type === "toolCall")) {
+      } else if (message.type === "stream_event" && message.event.type === "message_stop") {
+        if (
+          apiStop === "tool_use" &&
+          signal?.aborted !== true &&
+          turn.content.some((block) => block.type === "toolCall")
+        ) {
           return "toolUse";
         }
         spent.push(turn.usage);
@@ -649,7 +665,8 @@ function take(reader: TurnReader, message: SDKAssistantMessage): void {
       const { id, name } = block;
       const args = asRecord(block.input) ?? {};
       const registered = reader.session.wireNames.get(name);
-      if (registered === undefined) pending.set(id, { tool: name, args, at: performance.now() });
+      if (registered === undefined || UNREAD_INPUT in args)
+        pending.set(id, { tool: registered ?? name, args, at: performance.now() });
       else turn.content.push({ type: "toolCall", id, name: registered, arguments: args });
     }
   }
@@ -708,7 +725,7 @@ export async function claudeLedger(key: string): Promise<BackendSpend | null> {
 
 export async function claudeSpendNow(key: string): Promise<BackendSpend | null> {
   const session = sessions.get(key);
-  if (session === undefined) return null;
+  if (session === undefined) return (await reads.get(key)) ?? null;
   const read = session.query
     .usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true })
     .then(({ session: { total_cost_usd, model_usage } }) => {

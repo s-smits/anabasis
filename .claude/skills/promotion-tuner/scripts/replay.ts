@@ -33,7 +33,7 @@ import {
   treeMechanism,
   won,
 } from "./panel.ts";
-import { readsStarter, selfTerms } from "./record.ts";
+import { isDearer, readsStarter, selfTerms } from "./record.ts";
 
 const USAGE = `usage:
   bun --env-file=.env.runs .claude/skills/promotion-tuner/scripts/replay.ts [--tree <worktree>]
@@ -206,10 +206,11 @@ function readingsOf(tree: Tree, events: readonly LogEvent[], totals: Totals): Re
       : null;
     const scoredPairs = sets.flatMap((set) => set.pairs);
     const vetoed =
-      method === "sign" &&
-      start !== undefined &&
-      judgeIn(start) !== undefined &&
-      tree.hasMaterialRegression?.(scoredPairs) === true;
+      isDearer(report.data) ||
+      (method === "sign" &&
+        start !== undefined &&
+        judgeIn(start) !== undefined &&
+        tree.hasMaterialRegression?.(scoredPairs) === true);
     const step = !vetoed && tree.isSignificant(differences, unbilled, level, method);
     const pts = asRecord(points);
     const weighted = isNumber(pts?.validity) && isNumber(pts?.objective);
@@ -422,14 +423,14 @@ function pairLines(
   return lines;
 }
 
-export function campaignLines(tree: Tree, found: Found, totals: Totals): string[] {
+export function campaignLines(tree: Tree, found: Found, totals: Totals, named = false): string[] {
   let events: LogEvent[];
   try {
     events = tree.read(found.path);
   } catch (error) {
     return [`${found.name}: not read, ${errorMessage(error)}`];
   }
-  if (rehearsed(events)) return [];
+  if (!named && rehearsed(events)) return [];
   totals.campaigns += 1;
   const promotions = eventsOf(events, "harness.promoted").flatMap(
     ({ index, event: { data } }): Promotion[] =>
@@ -500,7 +501,7 @@ async function main(args: CommandArgs): Promise<number> {
   const logs = await campaignLogs(args.value("logs"), args.list("name"), since);
   const totals = emptyTotals();
   for (const found of logs) {
-    const lines = campaignLines(tree, found, totals);
+    const lines = campaignLines(tree, found, totals, args.list("name").length > 0);
     if (!args.flag("totals") && lines.length > 0) console.log(`${lines.join("\n")}\n`);
   }
   console.log(totalLines(tree, totals).join("\n"));

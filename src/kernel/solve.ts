@@ -75,9 +75,10 @@ const BARE_LIMIT =
 function delayOf(text: string, now: Date): Date | null {
   const seconds = /\b(?:resets_in_seconds|retry-after)"?\s*[:=]\s*(\d+)/iu.exec(text)?.[1];
   if (seconds !== undefined) return new Date(now.getTime() + Number(seconds) * 1000);
-  const phrase = /\btry again in\s+(?:~|about\s+)?((?:\d+(?:\.\d+)?\s*[a-z]+[\s,]*(?:and\s+)?)+)/iu.exec(
-    text,
-  )?.[1];
+  const phrase =
+    /\b(?:try again|retry) in\s+(?:~|about\s+)?((?:\d+(?:\.\d+)?\s*[a-z]+[\s,]*(?:and\s+)?)+)/iu.exec(
+      text,
+    )?.[1];
   if (phrase === undefined) return null;
   let ms = 0;
   for (const [, amount = "", unitWord = ""] of phrase.matchAll(/(\d+(?:\.\d+)?)\s*([a-z]+)/giu)) {
@@ -92,7 +93,7 @@ function delayOf(text: string, now: Date): Date | null {
 }
 
 export function resetOf(text: string, now: Date): Date | null {
-  if (!/(?:\b|_)limit(?:\b|_)/iu.test(text)) return null;
+  if (!/(?:\b|_)(?:limit|quota|resource_exhausted)(?:\b|_)/iu.test(text)) return null;
   const iso = /\b(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))\b/u.exec(text)?.[1];
   if (iso !== undefined) {
     const at = Date.parse(iso);

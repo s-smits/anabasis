@@ -1,6 +1,6 @@
 import { decidedLine, namesOf, type ScheduledAction, stopRule } from "#src/campaign/admission.ts";
 import { epochsOf } from "#src/campaign/climb.ts";
-import { fixedIn, type Report, reported } from "#src/campaign/comparison.ts";
+import { fixedIn, type Report, reported, validTotals } from "#src/campaign/comparison.ts";
 import { budgetLeft, openingOf, recordedSetting } from "#src/campaign/opening.ts";
 import { nextBound, openSteps } from "#src/campaign/summary.ts";
 import {
@@ -159,14 +159,10 @@ export const shareOf = (side: readonly boolean[]): Share => ({
   solves: side.length,
 });
 
-function validShare(counts: readonly number[]): Share {
-  let [valid, tasks] = [0, 0];
-  for (const [solves, many] of counts.entries()) {
-    valid += solves * many;
-    tasks += many;
-  }
-  return { valid, solves: tasks * Math.max(0, counts.length - 1) };
-}
+const validShare = (counts: readonly number[]): Share => {
+  const { passed: valid, total: solves } = validTotals(counts);
+  return { valid, solves };
+};
 
 export function steppedOf(
   tested: {
@@ -266,6 +262,7 @@ function reportFieldsOf(
   const { scored, noise, frontier, retained } = report;
   const tested = scored === null ? null : testedSet(scored, frontier);
   return {
+    ...keyIfDefined("vetoed", move.vetoed ? (true as const) : undefined),
     p: scored === null ? null : steppedOf(scored, methods.main).p,
     outcomes,
     leftOut,
@@ -286,11 +283,11 @@ function reportFieldsOf(
     carried: carriedIn(pairs),
     rulings: move.rulings,
     sets:
-      frontier == null || retained === null
+      frontier == null
         ? null
         : {
             frontier: steppedOf(frontier, methods.main),
-            retained: retained === "unmeasured" ? retained : steppedOf(retained, methods.main).tally,
+            retained: retained === null ? null : steppedOf(retained, methods.main).tally,
           },
   };
 }
@@ -337,6 +334,8 @@ export const barsIn = once((log): ComparisonBar[] => {
       level: move.level,
       tasks: move.tasks,
       tally: move.tally,
+      practised: move.practised,
+      dearer: move.dearer,
       reading: move.reading,
       ...reportFieldsOf(move, report, pairs.get(move.id) ?? [], { main: method, base: baseMethod }),
       load: records.get(`comparison ${move.id}`)?.load ?? null,
@@ -608,7 +607,7 @@ export function campaignReading(
   const open =
     decided?.move === "end"
       ? showsEndingWhy(decided.ending, tier)
-      : decided?.move !== "accept" || examTier(tier);
+      : (decided?.move !== "accept" && decided?.move !== "draft") || examTier(tier);
   const shown = decided === null || open ? decided : { ...decided, why: WITHHELD_WHY };
   return {
     tier,

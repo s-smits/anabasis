@@ -520,23 +520,21 @@ def convert_file_to_text(path: Path) -> str:
       cacheRead: index === 0 ? 0 : 500,
       cost: 0.01,
     }));
-    await score(
-      {
-        arm: "again:prev",
-        name: "haiku-rejudge",
-        out,
-        jb,
-        tasks: task,
-        "judge-model": "claude/claude-haiku-4-5",
-        "judge-effort": "low",
-        cap: "400000",
-        yes: true,
-      },
-      {
-        judgeModels: models,
-        extract: () => ({ fileContents: "=== FILE: report.md ===\n# Analysis\n", cut: [], imagePaths: [] }),
-      },
-    );
+    const rejudge = {
+      arm: "again:prev",
+      name: "haiku-rejudge",
+      out,
+      jb,
+      tasks: task,
+      "judge-model": "claude/claude-haiku-4-5",
+      "judge-effort": "low",
+      cap: "400000",
+      yes: true,
+    };
+    await score(rejudge, {
+      judgeModels: models,
+      extract: () => ({ fileContents: "=== FILE: report.md ===\n# Analysis\n", cut: [], imagePaths: [] }),
+    });
     const evalDir = join(out, "dataset", task, "eval_result", "eval_haiku-rejudge__alpha__task1");
     const detailsFile = join(evalDir, "claude-haiku-4-5_judge.json");
     expect(existsSync(detailsFile)).toBe(true);
@@ -565,6 +563,9 @@ def convert_file_to_text(path: Path) -> str:
         judgeHash: judgeHashOf(jb),
       }),
     ).toThrow(/condition lock mismatch/u);
+    const dry = (judgeEffort: string) => score({ ...rejudge, "judge-effort": judgeEffort, "dry-run": true });
+    await dry("low");
+    await expect(dry("high")).rejects.toThrow(/condition lock mismatch/u);
 
     const againRubrics = prepareAgain({
       out,

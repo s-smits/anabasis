@@ -1,6 +1,6 @@
 import type { Limits } from "../kernel/solves.ts";
-import { ANSWER_FILE, ANSWER_FORMAT_FILE, isReservedWorkspacePath } from "../kernel/answer-files.ts";
-import { INLINE_INPUT_BYTES, instructionOf, opened, seededPath, taskFiles } from "../kernel/task.ts";
+import { INLINE_INPUT_BYTES, instructionOf } from "../kernel/task.ts";
+import { opened, taskFiles } from "../kernel/answer-files.ts";
 import { boundText, plural } from "../meta/text.ts";
 import { GUIDE_FILE, INSTRUCTION_FILE } from "../meta/bundle-layout.ts";
 import { sha256 } from "../meta/digest.ts";
@@ -19,7 +19,6 @@ export interface PublicTask {
 }
 
 interface PromptEnvelope {
-  readonly home: string;
   readonly guide: string | null;
   readonly capabilities?: HarnessCapabilities | undefined;
   readonly addendum: string;
@@ -27,14 +26,10 @@ interface PromptEnvelope {
 }
 
 export interface SolvePromptContext {
-  readonly home: string;
   readonly guide: string | null;
   readonly wallSeconds: number;
   readonly limits: Pick<Limits, "shellDefaultSeconds" | "shellMaxSeconds" | "modelTurns">;
-  readonly resources: number;
-  readonly files: number;
   readonly capabilities?: HarnessCapabilities | undefined;
-  readonly workspace?: boolean | undefined;
   readonly network: NetworkReach;
 }
 
@@ -61,28 +56,15 @@ function workspaceInstruction(publicInput: JsonValue, resources: readonly Public
   return `${[...body, ...extras].join("\n\n")}\n`;
 }
 
-function duty({ wallSeconds, limits, resources, files, workspace }: SolvePromptContext): string {
+function duty({ wallSeconds, limits }: SolvePromptContext): string {
   const budget = `${String(Math.round(wallSeconds / 60))} minutes${
     limits.modelTurns === undefined ? "" : ` and ${plural(limits.modelTurns, "turn")}`
   }`;
   const given = `Limit: ${budget} (usage is appended to tool results; unsubmitted work is lost at the limit).`;
-  const rules = resources === 0 ? "" : ` and ${plural(resources, "file")} under public/resources/`;
-  const modeLines =
-    workspace === true
-      ? [
-          `Requirements are in ${INSTRUCTION_FILE}${files === 0 ? "" : ` with ${plural(files, "task file")} in your working directory`}.`,
-          "Write deliverables in your working directory and call submit (captures created or modified files).",
-        ]
-      : [
-          `Requirements are in public/task.json${rules}.`,
-          ...(files === 0
-            ? []
-            : [`Task files are in your working directory, ${plural(files, "file")}, at their paths.`]),
-          `Write your answer to ${ANSWER_FILE} matching ${ANSWER_FORMAT_FILE}; submit sends only that file.`,
-        ];
   return [
     "Complete the task with the available tools and submit one answer meeting every requirement; write complete working files, not fragments.",
-    ...modeLines,
+    `Requirements are in ${INSTRUCTION_FILE}.`,
+    "Write deliverables in your working directory and call submit (captures created or modified files).",
     given,
   ].join(" ");
 }
@@ -118,15 +100,15 @@ function harnessCapabilitiesBlock(capabilities: HarnessCapabilities | undefined)
           "You may edit tools under `$ANA_TOOLCHAIN` for this task. Calls use your edits immediately. Registered names and parameters stay fixed.",
         ]
       : []),
-    ...(capabilities.toolCli === true
-      ? [
-          "Call tools directly or from Bash with `ana-tool NAME --field value`. See `ana-tool --help` for tools or `ana-tool NAME --help` for flags. Reuse library functions in scripts when you need intermediate results.",
-        ]
-      : capabilities.programs.length > 0
-        ? [
-            `Harness executables on PATH: ${listedInline(capabilities.programs)}. You can also use them in scripts and pipelines.`,
-          ]
-        : []),
+    ...(capabilities.programs.length === 0
+      ? []
+      : [
+          `Harness executables on PATH: ${listedInline(capabilities.programs)}. You can also use them in scripts and pipelines.${
+            capabilities.registered === true
+              ? ` There a registered tool takes its parameters as one JSON argument, without the ones you leave unset: \`"$ANA_TOOLCHAIN/bin/NAME" '{"field": "value"}'\`.`
+              : ""
+          }`,
+        ]),
     ...(capabilities.libraries.length === 0 && !capabilities.envScript && !capabilities.hasBuild
       ? []
       : [
@@ -141,7 +123,7 @@ function harnessCapabilitiesBlock(capabilities: HarnessCapabilities | undefined)
             ...(capabilities.libraries.length === 0
               ? []
               : [
-                  "Reusable files under `$ANA_TOOLCHAIN` (inspect with `read` or `bash`):",
+                  "Reusable files under `$ANA_TOOLCHAIN` (inspect with `read` or `bash`; delivered scripts must run without `$ANA_TOOLCHAIN`: read the result files, do not import these modules):",
                   ...groupedLibraries(capabilities.libraries),
                 ]),
           ].join("\n"),
@@ -149,11 +131,6 @@ function harnessCapabilitiesBlock(capabilities: HarnessCapabilities | undefined)
     ...(capabilities.docs.length === 0
       ? []
       : [`## Reference docs (\`$ANA_HARNESS_DOCS\`)\nInstalled docs: ${listedInline(capabilities.docs)}.`]),
-    ...(capabilities.hook
-      ? [
-          "## Pre-submit verification hook\n`submit` runs `$ANA_TOOLCHAIN/hooks/before_submit` (up to 2 distinct warnings). Check the requested files yourself. A hook can miss a defect or flag unrelated work.",
-        ]
-      : []),
   ];
   return groups.length === 0
     ? null
@@ -192,7 +169,6 @@ export function sandboxEnvironment(args: SandboxEnvironmentArgs): string {
 }
 
 export const promptEnvelope = ({
-  home,
   guide,
   capabilities,
   addendum,
@@ -202,7 +178,7 @@ export const promptEnvelope = ({
   const guidance =
     guide === null && capBlock === null
       ? ""
-      : " Harness guidance is optional. Use tools where they save work or catch mistakes. Follow the task’s deliverables, tool permissions, limits and submission rules even if the guide differs. Check that consequential options took effect. Native and CLI calls run the same code.";
+      : " The harness below was built on other tasks of related kinds. Use what helps and leave the rest. Read for yourself the files your conclusion rests on, and if a tool contradicts your own check of them, trust your check. The task’s deliverables, tool permissions, limits and submission rules come before the guide.";
   return [
     "You are an expert coding assistant operating inside pi, a coding agent harness.",
     `<addendum>\n${addendum}${guidance}\n</addendum>`,
@@ -212,14 +188,12 @@ export const promptEnvelope = ({
           `<project_context>\n<project_instructions path="${GUIDE_FILE}">\n${guide}\n</project_instructions>\n</project_context>`,
         ]),
     ...(capBlock === null ? [] : [capBlock]),
-    `<cwd>\n${home.replaceAll("\\", "/")}\n</cwd>`,
     `<environment>\n${env}\n</environment>`,
   ].join("\n\n");
 };
 
 export const systemPrompt = (context: SolvePromptContext): string =>
   promptEnvelope({
-    home: context.home,
     guide: context.guide,
     capabilities: context.capabilities,
     addendum: duty(context),
@@ -235,68 +209,34 @@ export const publicView = ({ taskId, family, publicInput }: PublicTask): PublicT
 export { workspaceInstruction };
 
 export function firstTurn(
-  task: PublicTask,
+  { publicInput }: Pick<PublicTask, "publicInput">,
   resources: readonly PublicResource[] = [],
-  workspace = false,
 ): string {
-  const body = workspace
-    ? workspaceInstruction(task.publicInput, resources).trimEnd()
-    : jsonText(opened(task.publicInput));
+  const body = workspaceInstruction(publicInput, resources).trimEnd();
   const { text: preview, truncated, totalBytes } = boundText(body, INLINE_INPUT_BYTES);
-  if (workspace) {
-    return truncated
-      ? `${preview}\n...\n\n(Truncated from ${String(totalBytes)} bytes; read ${INSTRUCTION_FILE} for the full instructions.)`
-      : body;
-  }
   return truncated
-    ? `Task ${task.taskId} (family ${task.family}).\n\nPublic input (truncated from ${String(totalBytes)} bytes; read public/task.json for the full public input):\n${preview}\n...`
-    : `Task ${task.taskId} (family ${task.family}).\n\nPublic input:\n${body}`;
+    ? `${preview}\n...\n\n(Truncated from ${String(totalBytes)} bytes; read ${INSTRUCTION_FILE} for the full instructions.)`
+    : body;
 }
 
 export const seededDigests = (
   publicInput: JsonValue,
   resources: readonly PublicResource[],
-  workspace: boolean,
 ): Readonly<Record<string, string>> => ({
-  ...Object.fromEntries(
-    [...taskFiles(publicInput)]
-      .filter(([path]) => workspace || !isReservedWorkspacePath(path))
-      .map(([path, bytes]) => [seededPath(path), sha256(bytes)] as const),
-  ),
-  ...(workspace
-    ? { [INSTRUCTION_FILE]: sha256(Buffer.from(workspaceInstruction(publicInput, resources), "utf8")) }
-    : {}),
+  ...Object.fromEntries([...taskFiles(publicInput)].map(([path, bytes]) => [path, sha256(bytes)] as const)),
+  [INSTRUCTION_FILE]: sha256(Buffer.from(workspaceInstruction(publicInput, resources), "utf8")),
 });
 
 export function seedHome(
   home: string,
-  task: PublicTask,
+  { publicInput }: Pick<PublicTask, "publicInput">,
   resources: readonly PublicResource[],
-  answerFormat: JsonValue | undefined,
-): Pick<SolvePromptContext, "resources" | "files"> {
-  const files = taskFiles(task.publicInput);
+): void {
+  const files = taskFiles(publicInput);
   for (const [path, bytes] of files) {
-    const target = join(home, seededPath(path));
+    const target = join(home, path);
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, bytes);
   }
-  if (answerFormat === undefined) {
-    writeFileSync(join(home, INSTRUCTION_FILE), workspaceInstruction(task.publicInput, resources), "utf8");
-    return { resources: resources.length, files: files.size };
-  }
-  const writeJson = (path: string, value: JsonValue) => writeFileSync(path, `${jsonText(value)}\n`, "utf8");
-  const root = join(home, "public");
-  mkdirSync(join(root, "resources"), { recursive: true });
-  writeJson(join(root, "task.json"), { ...publicView(task) });
-  writeJson(join(home, ANSWER_FORMAT_FILE), answerFormat);
-  const used = new Set<string>();
-  for (const resource of resources) {
-    const base =
-      resource.name.replaceAll(/[^A-Za-z0-9._-]+/gu, "-").replaceAll(/^-+|-+$/gu, "") || "resource";
-    let name = base;
-    for (let n = 2; used.has(name); n++) name = `${base}-${String(n)}`;
-    used.add(name);
-    writeJson(join(root, "resources", `${name}.json`), { ...resource });
-  }
-  return { resources: resources.length, files: files.size };
+  writeFileSync(join(home, INSTRUCTION_FILE), workspaceInstruction(publicInput, resources), "utf8");
 }

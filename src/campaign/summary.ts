@@ -12,7 +12,15 @@ import {
   solvesIn,
 } from "../kernel/solves.ts";
 import { type EventKind, eventsOf, type LogEvent } from "../kernel/log.ts";
-import { INTERRUPTED, lastReports, latestBuilt, pairsReported, promoted } from "../kernel/reports.ts";
+import {
+  canonicalFamily,
+  INTERRUPTED,
+  lastReports,
+  latestBuilt,
+  opponentOf,
+  pairsReported,
+  releasedFamiliesOf,
+} from "../kernel/reports.ts";
 import { ownedBy, ownersOf, traceKind } from "../kernel/trace.ts";
 import { billedAll, billedParts } from "../kernel/meter.ts";
 import { admissionsOf, taskSets } from "../kernel/task.ts";
@@ -30,7 +38,7 @@ import {
 import { countBy, mean } from "../meta/text.ts";
 import { type Supply, supplyOf } from "./admission.ts";
 import type { Ruling } from "../audit/agreement.ts";
-import { executedTasks, fixedIn, overlapOf, reported, STARTED } from "./comparison.ts";
+import { executedTasks, type Report, reportIn, STARTED } from "./comparison.ts";
 
 export type PracticeFail = {
   readonly solve: string;
@@ -172,58 +180,74 @@ function sideMeanOf(solves: readonly Ran[], harness: string): SideMean | null {
 interface ComparedOutcome {
   readonly reading: string | null;
   readonly vetoed: boolean;
+  readonly dearer: boolean;
   readonly tally: Tally | null;
+  readonly practised: { readonly returning: Tally; readonly fresh: Tally } | null;
   readonly valid: { readonly old: readonly number[]; readonly fresh: readonly number[] } | null;
   readonly points: ReturnType<typeof pointsOf> | null;
-  readonly carried: NonNullable<ReturnType<typeof reported>>["carried"];
+  readonly carried: Report["carried"];
   readonly aside: number;
   readonly grain: { readonly largest: number; readonly of: number } | null;
 }
-const EMPTY_OUTCOME: ComparedOutcome = {
-  reading: null,
-  vetoed: false,
-  tally: null,
-  valid: null,
-  points: null,
-  carried: null,
-  aside: 0,
-  grain: null,
-};
 
-function reportOutcome(report: ReturnType<typeof reported>): ComparedOutcome {
-  if (report === null) return EMPTY_OUTCOME;
-  const raw = report.scored;
+function talliesByPractice(
+  families: NonNullable<Report["families"]>,
+  practised: ReadonlyMap<string, number>,
+) {
+  const tallies = { returning: { wins: 0, losses: 0, ties: 0 }, fresh: { wins: 0, losses: 0, ties: 0 } };
+  for (const [family, { frontier }] of Object.entries(families)) {
+    const side = practised.has(canonicalFamily(family)) ? tallies.returning : tallies.fresh;
+    side.wins += frontier.wins;
+    side.losses += frontier.losses;
+    side.ties += frontier.ties;
+  }
+  const { wins, losses, ties } = tallies.returning;
+  return wins + losses + ties === 0 ? null : tallies;
+}
+
+function reportOutcome(
+  report: Report | null,
+  practised: ReadonlyMap<string, number>,
+  level: number,
+): ComparedOutcome {
+  const raw = report?.scored ?? null;
   const scored = raw !== null && "unbilled" in raw ? testOf(scoresIn(raw)) : raw;
   const sizes =
-    report.families == null
+    report?.families == null
       ? null
       : Object.values(report.families).map(({ frontier: f }) => f.wins + f.losses + f.ties);
   return {
-    reading: report.reading,
-    vetoed: raw?.vetoed === true,
+    reading: report?.reading ?? null,
+    vetoed: raw?.vetoed === true && raw.dearer !== true,
+    dearer: raw?.dearer === true && raw.p <= level,
+    practised: report?.families == null ? null : talliesByPractice(report.families, practised),
     tally: scored === null ? null : { wins: scored.wins, losses: scored.losses, ties: scored.ties },
-    valid: report.valid == null ? null : { old: report.valid.old, fresh: report.valid.fresh },
-    points: report.points,
-    carried: report.carried,
-    aside: report.aside.length,
+    valid: report?.valid == null ? null : { old: report.valid.old, fresh: report.valid.fresh },
+    points: report?.points ?? null,
+    carried: report?.carried ?? null,
+    aside: report?.aside.length ?? 0,
     grain: sizes === null ? null : { largest: Math.max(0, ...sizes), of: sizes.reduce((a, b) => a + b, 0) },
   };
 }
 
 function compared(events: readonly LogEvent[], id: string, shared: Shared, began: number) {
-  const [report, last, fixed] = [reported(events, id), shared.reports.get(id), fixedIn(events, id)];
+  const last = shared.reports.get(id);
   const lastData = last?.data;
+  const report = lastData === undefined ? null : reportIn(lastData);
   const screened = lastData?.screened === true;
   const start = events[began]?.data ?? lastData ?? {};
   const solves = shared.solves.get(id) ?? [];
   const setting = shared.settings.findLast(({ at }) => at < began)?.data;
   const told = setting === undefined ? asRecord(solves[0]?.start.limits)?.modelTurns : setting.modelTurns;
   const pairs = last === undefined ? [] : pairsReported(events, last);
-  const repeat = fixed === null ? null : overlapOf(events, fixed);
   const [old, fresh, ran] = [textOf(start.old), textOf(start.fresh), ranUnder(events, solves)];
-  const [oldMean, freshMean] = [sideMeanOf(ran, old), sideMeanOf(ran, fresh)];
+  const scored = new Set(
+    pairs.flatMap((pair) => [...(pair.solves?.old ?? []), ...(pair.solves?.fresh ?? [])]),
+  );
+  const counted = scored.size === 0 ? ran : ran.filter((solve) => scored.has(solve.id));
+  const [oldMean, freshMean] = [sideMeanOf(counted, old), sideMeanOf(counted, fresh)];
   const ruled = countBy(solves, ({ id: s }) => shared.rulings.get(s) ?? "");
-  const outcome = reportOutcome(report);
+  const outcome = reportOutcome(report, releasedFamiliesOf(events, undefined, began), numberOf(start.level));
   return {
     step: "comparison" as const,
     id,
@@ -248,7 +272,6 @@ function compared(events: readonly LogEvent[], id: string, shared: Shared, began
     ),
     means: oldMean !== null && freshMean !== null ? { old: oldMean, fresh: freshMean } : null,
     validity: pairs.length === 0 ? null : pairs.filter((pair) => pointsOf(pair).validity !== 0).length,
-    repeat: repeat === null ? null : { with: repeat.with, tasks: repeat.tasks.length },
     rulings: {
       "solver-fail": ruled["solver-fail"] ?? 0,
       "check-defect": ruled["check-defect"] ?? 0,
@@ -327,7 +350,7 @@ export function campaignOf(events: readonly LogEvent[]): Campaign {
   });
   return {
     supply: supplyOf(events),
-    reference: promoted(events),
+    reference: opponentOf(events),
     latest: latestBuilt(events),
     steps,
     fails: shared.fails.map(({ started: _started, ...fail }) => fail),

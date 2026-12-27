@@ -369,11 +369,19 @@ function Readings({
     bar.valid === null
       ? "no report"
       : `${String(bar.valid[side].valid)} of ${plural(bar.valid[side].solves, "solve")}`;
+  const vetoReason =
+    bar.p === null || bar.p > bar.level
+      ? ""
+      : bar.dearer
+        ? " (vetoed: dearer per solve)"
+        : bar.vetoed === true
+          ? " (vetoed: material regression)"
+          : "";
   const facts = keepFacts([
     ["Tally", bar.tally === null ? "none" : tallyText(bar.tally)],
     [
       bar.test === "sign" ? "Sign test" : "Wilcoxon test",
-      bar.p === null ? "not run" : `${pText(bar.p)} at alpha = ${String(bar.level)}`,
+      bar.p === null ? "not run" : `${pText(bar.p)} at alpha = ${String(bar.level)}${vetoReason}`,
     ],
     bar.carried !== null && ["Won on", carriedText(bar.carried.won)],
     bar.carried !== null && ["Lost on", carriedText(bar.carried.lost)],
@@ -383,23 +391,18 @@ function Readings({
       "Active eval tasks",
       `${tallyText(bar.sets.frontier.tally)} · ${pText(bar.sets.frontier.p)}`,
     ],
-    bar.sets !== null && [
-      "Older regression tasks",
-      bar.sets.retained === "unmeasured"
-        ? "unmeasured (no older regression tasks were scored)"
-        : tallyText(bar.sets.retained),
-    ],
+    bar.sets?.retained != null && ["Older regression tasks", tallyText(bar.sets.retained)],
     ["Rulings", rulingsText(bar)],
     bar.noise !== null && [
       "Reference A/A control",
-      `${tallyText(bar.noise.tally)} · ${pText(bar.noise.p)}${bar.noise.judging === "omitted" ? " (code-only; judge omitted)" : ""}`,
+      `${tallyText(bar.noise.tally)} · ${pText(bar.noise.p)}${bar.noise.vetoed === true ? " (vetoed)" : ""}${bar.noise.judging === "omitted" ? " (code-only; judge omitted)" : ""}`,
     ],
   ]);
   const termFacts: FactRow[] = [
     ["Rollouts per arm", String(terms.solves)],
     ["Dollar cap", money(terms.cap)],
     ["Model turns", terms.modelTurns === null ? "unlimited" : String(terms.modelTurns)],
-    ["Objective", terms.objective === null ? "none" : `${terms.objective.direction} is better`],
+    ["Code objective", terms.objective === null ? "none" : `${terms.objective.direction} is better`],
     ["Starter Pack", harnessLabel(reading, terms.starter)],
     ["Host load", bar.load === null ? "not recorded" : bar.load.toFixed(1)],
     [WIDE, bar.named === null ? "not recorded" : `${bar.named.code} · ${bar.named.why}`],
@@ -416,7 +419,7 @@ function Readings({
 }
 
 function sensitivityFacts(seen: Sensitivity): FactRow[] {
-  const { frontier, informative, overlap, billed, noise, families } = seen;
+  const { frontier, informative, billed, noise, families } = seen;
   const detectable = (rate: number | null, lead: string) =>
     rate === null ? "none: too few untied tasks" : `${lead} ${percent(rate)}`;
   return keepFacts([
@@ -443,7 +446,6 @@ function sensitivityFacts(seen: Sensitivity): FactRow[] {
       "Net points (candidate)",
       `validity ${String(seen.points.validity)}, objective ${String(seen.points.objective)}`,
     ],
-    overlap !== null && [`Shared with ${overlap.with}`, `${plural(overlap.tasks, "task")} both scored`],
     billed !== null && [
       "Mean cost per solve",
       `${money(billed.old)} reference, ${money(billed.fresh)} candidate`,

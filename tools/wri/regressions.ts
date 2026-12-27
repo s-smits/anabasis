@@ -290,10 +290,7 @@ function cohortsFor(readiness: DomainReadiness): RuntimeCohort[] {
   );
   const grouped = Map.groupBy(sameRt, ({ runtime, baselineTier }) => `${runtime}\0${baselineTier}`);
   const isJobBench = readiness.inferredBench === "jobbench";
-  const targetKey =
-    readiness.pairedArm === null
-      ? null
-      : `${readiness.pairedArm.runtime}\0${readiness.pairedArm.baselineTier}`;
+  const targetKey = target === null ? null : `${target.runtime}\0${target.baselineTier}`;
   return [...grouped.keys()]
     .toSorted((a, b) => (a === targetKey ? -1 : b === targetKey ? 1 : a.localeCompare(b)))
     .map((key) => {
@@ -304,7 +301,7 @@ function cohortsFor(readiness: DomainReadiness): RuntimeCohort[] {
         runtime: g[0]?.runtime ?? "",
         baselineTier: g[0]?.baselineTier ?? "baseStarter",
         pairs: g,
-        targetArm: key === targetKey ? (readiness.pairedArm?.arm ?? null) : null,
+        targetArm: key === targetKey ? (target?.arm ?? null) : null,
         isJobBench,
       });
     });

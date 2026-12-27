@@ -1,7 +1,9 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import {
-  domainBreakers,
-  promptDriftWarnings,
+  forecastOf,
+  LAUNCH_TEXTS,
+  longRested,
+  promptDrift,
   stepOf,
 } from "#skills/run-improvement-campaign/scripts/wri2p2.ts";
 import { pulse } from "#tools/runs/pulse.ts";
@@ -120,98 +122,118 @@ describe("the trigger across promotions 0..5 and non-promotion bounds", () => {
 });
 
 describe("the step a run is due", () => {
-  const row = { name: "r1", live: true };
-  const none = { path: "p.md", open: [] };
+  const row = { name: "r1", live: true, compared: 1 };
+  const read = { path: "p.md", open: [], unread: [] };
+  const rested = { ...row, live: false };
 
-  it("asks for a decision on a live run at a trigger, until a pause of that run is armed", () => {
-    const decide =
-      "decide · r1 · 1 promotion · read it, then continue or pause (run-improvement-campaign §5)";
-    expect(stepOf(row, null, false, none)).toBeNull();
-    expect(stepOf(row, "1 promotion", false, none)).toBe(decide);
-    expect(stepOf(row, "1 promotion", true, none)).toBeNull();
+  it("names each comparison nobody wrote a reading for, on a live and on a rested run", () => {
+    const unread = { ...read, unread: ["g-1 8-3-9"] };
+    const line = 'read · r1 · g-1 8-3-9 · no "Read" line for it in predictions/p.md';
+    for (const each of [row, rested, { ...row, ablationPaused: true }])
+      expect(stepOf(each, "1 promotion", unread)).toBe(line);
+    expect(stepOf(row, null, unread)).toBe(line);
+    expect(stepOf(row, "1 promotion", read)).toBeNull();
   });
 
-  it("asks a rested run for its open forecasts, names a missing file, and is quiet once they are settled", () => {
-    const open = { path: "p.md", open: ["f1", "f3"] };
-    const settle = "settle · r1 · ablation pause · f1, f3 still open in p.md";
-    expect(stepOf({ ...row, live: false }, "ablation pause", false, open)).toBe(settle);
-    expect(stepOf({ ...row, ablationPaused: true }, "ablation pause", false, open)).toBe(settle);
-    expect(stepOf({ ...row, live: false }, "ablation pause", false, none)).toBeNull();
-    expect(stepOf({ ...row, live: false }, "closed (stop)", false, { path: "p.md", open: null })).toBe(
-      "read · r1 · closed (stop) · no forecast in p.md",
+  it("asks to look at a live run that is slow to its first comparison, and at no other", () => {
+    expect(stepOf({ ...row, compared: 0 }, "13.0 h since opening", read)).toBe(
+      "look · r1 · 13.0 h since opening, no comparison yet",
     );
-    expect(stepOf(row, "1 promotion", false, open)).toStartWith("decide");
+    expect(stepOf({ ...row, compared: 0 }, null, read)).toBeNull();
+    expect(stepOf(row, "13.0 h since opening", read)).toBeNull();
+  });
+
+  it("asks a rested run for its open forecasts, says when it can read none, and is quiet once they are settled", () => {
+    const open = { ...read, open: ["f1", "f3"] };
+    const settle = "settle · r1 · ablation pause · f1, f3 still open in predictions/p.md";
+    expect(stepOf(rested, "ablation pause", open)).toBe(settle);
+    expect(stepOf({ ...row, ablationPaused: true }, "ablation pause", open)).toBe(settle);
+    expect(stepOf(rested, "ablation pause", read)).toBeNull();
+    expect(stepOf(rested, "closed (stop)", { ...read, open: null })).toBe(
+      "settle · r1 · closed (stop) · no forecast this command can read in predictions/p.md",
+    );
+    expect(stepOf(row, "1 promotion", open)).toBeNull();
+    expect(stepOf(rested, null, open)).toBe("settle · r1 · closed · f1, f3 still open in predictions/p.md");
+  });
+
+  it("asks a run that closed without a comparison for the forecasts it has, and for no missing file", () => {
+    const early = { ...rested, compared: 0 };
+    expect(stepOf(early, null, { ...read, open: ["f1"] })).toBe(
+      "settle · r1 · closed · f1 still open in predictions/p.md",
+    );
+    expect(stepOf(early, null, { ...read, open: null })).toBeNull();
   });
 });
 
-describe("domain alerts", () => {
-  it("raises domain circuit breaker only on >= 2 consecutive newest finished/ablation-paused 0-promo runs with >= 6 comparisons", () => {
-    const mk = (
-      name: string,
-      opened: number,
-      promotions: number,
-      compared: number,
-      opts: { live?: boolean; ending?: string | null; ablationPaused?: boolean } = {},
-    ) => ({
-      row: {
-        name,
-        host: "here",
-        live: opts.live ?? false,
-        promotions,
-        compared,
-        allTied: false,
-        ending: opts.ending ?? "stop",
-        hours: 8,
-        ablationPaused: opts.ablationPaused ?? false,
-      },
-      opened,
-    });
-    expect(
-      domainBreakers([
-        mk("jobstat-fresh-opus-r1-x", 1000, 1, 3),
-        mk("jobstat-fresh-opus-r2-x", 2000, 0, 3),
-        mk("jobstat-fresh-opus-r3-x", 3000, 0, 3, { live: true, ablationPaused: true }),
-        mk("buffer-fresh-opus-b1-x", 3000, 1, 2),
-      ]),
-    ).toEqual([
-      "breaker · jobstat · 0 promotions across newest 2 finished runs (6 comparisons): halt launches until structural overhaul or §3 decision",
-    ]);
-    expect(
-      domainBreakers([
-        mk("jobstat-fresh-opus-r2-x", 2000, 0, 3),
-        mk("jobstat-fresh-opus-r3-x", 3000, 0, 3, { live: true }),
-      ]),
-    ).toEqual([]);
-    expect(
-      domainBreakers([
-        mk("jobstat-fresh-opus-r2-x", 2000, 0, 3, { ending: "environment" }),
-        mk("jobstat-fresh-opus-r3-x", 3000, 0, 3),
-      ]),
-    ).toEqual([]);
-    expect(
-      domainBreakers([mk("jobstat-fresh-opus-r2-x", 2000, 0, 3), mk("jobstat-fresh-opus-r3-x", 3000, 1, 3)]),
-    ).toEqual([]);
-    expect(
-      domainBreakers([mk("jobstat-fresh-opus-r2-x", 2000, 0, 2), mk("jobstat-fresh-opus-r3-x", 3000, 0, 3)]),
-    ).toEqual([]);
+describe("the forecast of a run", () => {
+  const events = [opening(), reported(1, 8, 3, 9), reported(2, 11, 4, 5)];
+  const claim = "**f1.** It holds.\n\nOutcome: pending\n";
 
-    expect(
-      promptDriftWarnings([
-        { name: "jobstat-fresh-opus-v12-x", opened: 1000, promotions: 2, promptHash: "a6d0e5a62d1111" },
-        { name: "jobstat-fresh-opus-r2-x", opened: 2000, promotions: 0, promptHash: "f0654d4a532222" },
-        { name: "buffer-fresh-opus-r1-x", opened: 1000, promotions: 2, promptHash: "0f37ae3f5c0000" },
-        { name: "buffer-fresh-opus-r2-x", opened: 2000, promotions: 0, promptHash: "0f37ae3f5c0000" },
-        { name: "truss-fresh-opus-r1-x", opened: 1000, promotions: 0, promptHash: "bdb05c1cb00000" },
-      ]),
-    ).toEqual([
-      "prompt-drift · jobstat · jobstat-fresh-opus-r2-x prompt f0654d4a53 differs from newest promoted run jobstat-fresh-opus-v12-x (a6d0e5a62d): verify intended change before launching",
+  it("is the file of its name, else the one whose Runs line names it, never one that only mentions it", () => {
+    const folder = scratch();
+    const own = join(folder, "r1.md");
+    expect(forecastOf(folder, "r1", events)).toEqual({
+      path: own,
+      open: null,
+      unread: ["g-1 8-3-9", "g-2 11-4-5"],
+    });
+    writeFileSync(join(folder, "earlier.md"), `Runs: \`r1-r2\`\nBetter than \`r1\`?\n${claim}`);
+    expect(forecastOf(folder, "r1", events).path).toBe(own);
+    const joint = join(folder, "joint.md");
+    writeFileSync(joint, `Runs: \`r0\`, \`r1\`\n${claim}`);
+    expect(forecastOf(folder, "r1", events)).toMatchObject({ path: joint, open: ["f1"] });
+    writeFileSync(own, "| Claim | Chance |\n| --- | --- |\n| It holds | 55% |\n");
+    expect(forecastOf(folder, "r1", events)).toMatchObject({ path: own, open: null });
+    expect(forecastOf(join(folder, "none"), "r1", []).open).toBeNull();
+  });
+
+  it("asks a run that rested for days only for the forecasts somebody wrote and left open", () => {
+    const folder = scratch();
+    expect(longRested(folder, "r1")).toEqual([]);
+    writeFileSync(join(folder, "joint.md"), `Runs: \`r0\`, \`r1\`\n${claim}`);
+    expect(longRested(folder, "r1")).toEqual([
+      "settle · r1 · closed · f1 still open in predictions/joint.md",
     ]);
-    expect(
-      promptDriftWarnings([
-        { name: "jobstat-fresh-opus-v12-x", opened: 1000, promotions: 2, promptHash: "a6d0e5a62d1111" },
-        { name: "jobstat-fresh-opus-v13-x", opened: 2000, promotions: 1, promptHash: "f0654d4a532222" },
-      ]),
-    ).toEqual([]);
+    writeFileSync(join(folder, "r1.md"), claim.replace("pending", "refuted, 2 of 9"));
+    expect(longRested(folder, "r1")).toEqual([]);
+  });
+
+  it("counts a comparison as read once a line names it and the run, not another run or comparison", () => {
+    const folder = scratch();
+    const unread = (text: string) => {
+      writeFileSync(join(folder, "r1.md"), text);
+      return forecastOf(folder, "r1", events).unread;
+    };
+    expect(unread("Read g-1 of `r1`: go on, because it has room.\n")).toEqual(["g-2 11-4-5"]);
+    expect(unread("Read g-1 of `r2`: go on.\nWe read g-2 of `r1`.\n")).toHaveLength(2);
+    expect(unread("Read g-10 of `r1`: go on.\n")).toHaveLength(2);
+    expect(unread("Read g-1 of `r1`: go on.\nRead g-2 of `r1`: it rests.\n")).toEqual([]);
+  });
+});
+
+describe("a domain's prompt", () => {
+  it("warns when the text to launch is not the one the newest run of its domain opened with", () => {
+    const folder = scratch();
+    const run = (name: string, hours: number, prompt: string, project?: string): Run => {
+      const path = join(folder, `${name}.jsonl`);
+      const data = { prompt, ...(project === undefined ? {} : { project }) };
+      writeFileSync(path, `${JSON.stringify(event(hours, "campaign.opened", data))}\n`);
+      return { name, tree: folder, path };
+    };
+    const runs = [
+      run("jobstat-fresh-opus-r2-x", 2, "new"),
+      run("jobstat-fresh-opus-r1-x", 1, "old"),
+      run("sim-jobstat-fresh-x", 3, "tried"),
+      run("jobstat-fresh-opus-r4-x", 5, "other work", "truss-fresh"),
+      run("buffer-fresh-opus-r1-x", 1, "same"),
+    ];
+    const drift = (...texts: [string, string][]) => promptDrift(runs, new Map(texts));
+    expect(drift(["jobstat", "new"], ["buffer", "same"], ["truss", "never ran"])).toEqual([]);
+    const lines = drift(["jobstat", "old"], ["buffer", "same"]);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toStartWith("prompt-drift · jobstat · the text to launch (");
+    expect(lines[0]).toContain("is not the one jobstat-fresh-opus-r2-x opened with (");
+    expect([...LAUNCH_TEXTS.keys()]).toContain("jobstat");
 
     const bigLog = join(scratch(), "big.jsonl");
     const bigPrompt = "x".repeat(70_000);
@@ -271,17 +293,24 @@ describe("prediction forms", () => {
     }
   });
 
+  it("reads a forecast whose title stands inside the bold mark", () => {
+    const text = "**t1. Stronger rivals.** A median of 0.80.\n\nOutcome: pending\n";
+    expect(openForecasts(text, 0)).toEqual(["t1"]);
+  });
+
   it("leaves a bold id without its own outcome as prose", () => {
     expect(idsOf("- **B7** (an earlier repair) is unread\n\n**f1.** No outcome follows.\n")).toEqual([]);
     expect(idsOf("**f1.** Claim.\n\n## Notes\nOutcome: pending\n")).toEqual([]);
   });
 });
 
+const UNTIL = join(import.meta.dir, "../.claude/skills/run-improvement-campaign/scripts/until.ts");
+
 describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
   it("surfaces every promotion 1..4 as a decision point and 5 as investigation due without re-firing", () => {
     const root = scratch();
     const log = join(root, "camp", "log.jsonl");
-    const run: Run = { name: "camp", path: log, tree: root, end: "comparison.reported" };
+    const run: Run = { name: "camp", path: log, tree: root };
     const life = { writing: true, kept: false };
 
     const e0 = [opening()];
@@ -316,18 +345,12 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
     const log = join(runDir, "log.jsonl");
     const digest = "abcdef0123456789";
     mkdirSync(join(runDir, "states", digest, ".toolchain", "bin"), { recursive: true });
-    mkdirSync(join(runDir, "states", digest, ".toolchain", "hooks"), { recursive: true });
     mkdirSync(join(runDir, "states", digest, ".toolchain", "docs"), { recursive: true });
     writeFileSync(join(runDir, "states", digest, ".toolchain", "bin", "calc"), "#!/bin/sh\necho ok\n", {
       mode: 0o755,
     });
-    writeFileSync(
-      join(runDir, "states", digest, ".toolchain", "hooks", "before_submit"),
-      "#!/bin/sh\nexit 0\n",
-      { mode: 0o755 },
-    );
     writeFileSync(join(runDir, "states", digest, ".toolchain", "docs", "guide.md"), "# guide\n");
-    const run: Run = { name: "camp-stage", path: log, tree: root, end: "comparison.reported" };
+    const run: Run = { name: "camp-stage", path: log, tree: root };
     const liveLife = { writing: true, kept: false };
 
     const draftEvents = [
@@ -512,7 +535,7 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
     expect(joined).toContain("⚠ Referee draft audit refused on d-1: missing evidence");
     expect(joined).toContain("⚠ Referee draft audit refused on d-2: timeout");
     expect(joined).toContain("⚠ harness reverted to starter (from abcdef01)");
-    expect(joined).toContain("◆ harness abcdef01 footprint: 1 program, before_submit, 1 doc");
+    expect(joined).toContain("◆ harness abcdef01 footprint: 1 program, 1 doc");
     expect(joined).not.toContain("deadbeef");
 
     const reportedWithTally = pulse(
@@ -532,6 +555,41 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
     expect(reportedWithTally.said.join("\n")).toContain("◆ reported step 8-1-11");
   });
 
+  it("until.ts --quiet wakes on a log without a new event, and leaves one that still moves to the hour limit", async () => {
+    const dir = join(scratch(), "silent-run");
+    mkdirSync(dir, { recursive: true });
+    const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+    const waited = async (file: string, lastMinutesAgo: number, ...more: JsonObject[]) => {
+      const log = join(dir, file);
+      const rows = [
+        { at: ago(120), kind: "campaign.opened", data: {} },
+        { at: ago(lastMinutesAgo), kind: "build.started", data: { session: "b-1" } },
+        ...more,
+      ];
+      writeFileSync(log, `${rows.map((each) => JSON.stringify(each)).join("\n")}\n`);
+      const flags = ["--at", "comparison.reported:1", "--quiet", "45", "--hours", "1"];
+      const ran = capturedSpawn([capturedExecPath, UNTIL, log, ...flags], { stdout: "pipe", stderr: "pipe" });
+      const out = await new Response(ran.stdout).text();
+      expect(await ran.exited).toBe(0);
+      return out;
+    };
+    const now = new Date().toISOString();
+    const limit = { for: "provider", ms: 180 * 60_000 };
+    const just = { for: "provider", ms: 68 * 60_000 };
+    const [silent, moving, paused, limited, freed] = await Promise.all([
+      waited("silent.jsonl", 50),
+      waited("moving.jsonl", 40),
+      waited("paused.jsonl", 50, { at: now, kind: "campaign.word", data: { word: "pause", why: "asked" } }),
+      waited("limited.jsonl", 80, { at: ago(70), kind: "campaign.waited", data: limit }),
+      waited("freed.jsonl", 80, { at: ago(70), kind: "campaign.waited", data: just }),
+    ]);
+    expect(silent).toContain("reached 45 minutes without a new event");
+    expect(paused).toContain("reached 45 minutes without a new event");
+    expect(moving).toContain("reached 1 raw hours with no bound reached");
+    expect(limited).toContain("reached 1 raw hours with no bound reached");
+    expect(freed).toContain("reached 1 raw hours with no bound reached");
+  });
+
   it("until.ts --at harness.promoted:next wakes immediately when count already exceeds start + 1 on explicit count and rejects invalid targets", async () => {
     const root = scratch();
     const dir = join(root, "demo-run");
@@ -543,16 +601,7 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
         .map((each) => JSON.stringify(each))
         .join("\n")}\n`,
     );
-    const script = join(
-      import.meta.dir,
-      "..",
-      ".claude",
-      "skills",
-      "run-improvement-campaign",
-      "scripts",
-      "until.ts",
-    );
-    const hit = capturedSpawn([capturedExecPath, script, log, "--at", "harness.promoted:2"], {
+    const hit = capturedSpawn([capturedExecPath, UNTIL, log, "--at", "harness.promoted:2"], {
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -572,7 +621,7 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
         .map((each) => JSON.stringify(each))
         .join("\n")}\n`,
     );
-    const nextHit = capturedSpawn([capturedExecPath, script, endedLog, "--at", "harness.promoted:next"], {
+    const nextHit = capturedSpawn([capturedExecPath, UNTIL, endedLog, "--at", "harness.promoted:next"], {
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -596,10 +645,10 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
         .map((each) => JSON.stringify(each))
         .join("\n")}\n`,
     );
-    const ablatedHit = capturedSpawn(
-      [capturedExecPath, script, ablatedLog, "--at", "harness.promoted:next"],
-      { stdout: "pipe", stderr: "pipe" },
-    );
+    const ablatedHit = capturedSpawn([capturedExecPath, UNTIL, ablatedLog, "--at", "harness.promoted:next"], {
+      stdout: "pipe",
+      stderr: "pipe",
+    });
     const ablatedOut = await new Response(ablatedHit.stdout).text();
     expect(await ablatedHit.exited).toBe(0);
     expect(ablatedOut).toContain("reached an ablation pause before any bound; 0 harness.promoted");
@@ -621,16 +670,16 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
         .map((each) => JSON.stringify(each))
         .join("\n")}\n`,
     );
-    const resumedHit = capturedSpawn(
-      [capturedExecPath, script, resumedLog, "--at", "harness.promoted:next"],
-      { stdout: "pipe", stderr: "pipe" },
-    );
+    const resumedHit = capturedSpawn([capturedExecPath, UNTIL, resumedLog, "--at", "harness.promoted:next"], {
+      stdout: "pipe",
+      stderr: "pipe",
+    });
     const resumedOut = await new Response(resumedHit.stdout).text();
     expect(await resumedHit.exited).toBe(0);
     expect(resumedOut).toContain("reached an ending before any bound; 0 harness.promoted");
     expect(resumedOut).not.toContain("ablation pause");
 
-    const bad = capturedSpawn([capturedExecPath, script, log, "--at", "harness.promoted:zero"], {
+    const bad = capturedSpawn([capturedExecPath, UNTIL, log, "--at", "harness.promoted:zero"], {
       stdout: "pipe",
       stderr: "pipe",
     });

@@ -89,7 +89,6 @@ describe("source policy", () => {
       breaches(["packages/ui/test/smoke.test.ts", "packages/ui/src/main.ts"], () => ["test/helpers/a.ts"]),
     ).toEqual([{ file: "packages/ui/src/main.ts", imported: "test/helpers/a.ts", root: "test/" }]);
     const graph = new Map<string, readonly string[]>([
-      ["src/kernel/check-child.ts", ["src/meta/path.ts", "src/kernel/contract.ts", "src/builder/tools.ts"]],
       ["src/meta/path.ts", ["src/meta/os.ts", "src/kernel/log.ts"]],
       ["src/kernel/log.ts", ["src/sandbox/policy.ts", "src/builder/tools.ts"]],
       ["src/sandbox/policy.ts", ["src/meta/os.ts", "src/campaign/scheduler.ts"]],
@@ -101,8 +100,6 @@ describe("source policy", () => {
       ["src/campaign/round.ts", ["src/builder/tools.ts"]],
     ]);
     expect(breaches([...graph.keys()], (file) => graph.get(file) ?? [])).toEqual([
-      { file: "src/kernel/check-child.ts", imported: "src/kernel/contract.ts", root: "offline-cell" },
-      { file: "src/kernel/check-child.ts", imported: "src/builder/tools.ts", root: "offline-cell" },
       { file: "src/meta/path.ts", imported: "src/kernel/log.ts", root: "src/meta/" },
       { file: "src/kernel/log.ts", imported: "src/builder/tools.ts", root: "src/builder/" },
       { file: "src/sandbox/policy.ts", imported: "src/campaign/scheduler.ts", root: "src/campaign/" },

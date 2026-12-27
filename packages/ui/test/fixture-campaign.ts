@@ -271,6 +271,7 @@ function opened(
   { attended = false, led = false }: { attended?: boolean; led?: boolean } = {},
 ): void {
   w.record("campaign.opened", {
+    freshIncumbent: true,
     project,
     ...keyIfDefined("attended", attended || undefined),
     ...keyIfDefined("led", led || undefined),

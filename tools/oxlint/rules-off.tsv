@@ -24,8 +24,7 @@ eslint/no-negated-condition	*	0	off	Guard-first conditions (`!ok`, `value !== nu
 eslint/no-nested-ternary	*	83	off	A nested conditional is the tree's form for a value chosen among three, laid out one branch a line by `bun fmt`.
 eslint/no-plusplus	*	31	off	Its sites are loop counters and tallies, where `+= 1` says nothing more.
 eslint/no-restricted-globals	*	0	off	It checks nothing without a list, and the routes through src/meta are `ana/require-meta-runtime-import`'s.
-eslint/no-restricted-imports	*	0	off	It checks nothing without a list, and the routes through src/meta are `ana/require-meta-runtime-import`'s.
-eslint/no-restricted-properties	*	0	off	It checks nothing without a list, and the tree has none to forbid.
+eslint/no-restricted-imports	packages/ui/src/mount.ts	1	off	The one owner of `useEffect`, behind `useMountEffect`.
 eslint/no-template-curly-in-string	*	14	off	Its sites hold a literal `${...}` on purpose: fixture sources in the plugin rules' examples, shell text and messages that quote a template.
 eslint/no-ternary	*	3787	off	A conditional expression is the tree's form for a value chosen between two.
 eslint/no-undefined	*	1748	off	`undefined` is the value of an absent optional property under `exactOptionalPropertyTypes`, so the tree has to name it.

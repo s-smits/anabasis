@@ -35,11 +35,12 @@ describe("what a campaign runs by", () => {
     });
     const set = (target: number) => event("campaign.setting", { target });
     expect(planOf([opened, set(12), set(16)], ASKED).wanted.target).toBe(16);
+    expect(planOf([opened], { ...ASKED, solves: 3 }).wanted.solves).toBe(3);
     expect(planOf([opened, billed(31.5), billed(8.5)], ASKED)).toEqual({
       patience: 6,
       unprepared: false,
       practice: null,
-      wanted: { target: 20, level: 0.1, solves: 2 },
+      wanted: { target: 20, level: 0.1, solves: 2, judged: false },
       left: { dollars: 360, reserve: 10 },
       prompted: false,
       admits: [],

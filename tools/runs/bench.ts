@@ -8,7 +8,7 @@ import { assertContainedNoSymlink, existsSync, mkdirSync, replaceFile } from "#s
 import { capturedJsonParse } from "#src/meta/json-runtime.ts";
 import { asRecord, asStrings, isString, type JsonObject } from "#src/meta/json-shape.ts";
 import { dirname, isSafePathSegment, join } from "#src/meta/path.ts";
-import { capturedExecPath, capturedSpawn, parseArgs, runtimeProcess } from "#src/meta/process.ts";
+import { capturedExecPath, capturedSpawn, runtimeProcess } from "#src/meta/process.ts";
 import { runTextOrThrow } from "#src/meta/subprocess.ts";
 import { validateArmName } from "./bench-contract.ts";
 import {
@@ -19,6 +19,7 @@ import {
   requiredBenchTasks,
 } from "./bench-store.ts";
 import {
+  argsOf,
   type Bench,
   benchesOf,
   type Host,
@@ -41,6 +42,7 @@ import {
   type Run,
   runs,
 } from "./registry.ts";
+import { outOfStep } from "./sync.ts";
 
 interface Step {
   readonly says: string;
@@ -173,6 +175,7 @@ export function stepsOf(plan: Plan): Step[] {
   const idle = `out=$(${sitting} status) && [ "$(printf '%s\\n' "$out" | head -n 1)" = idle ]`;
   const waitIdle = `while out=$(${sitting} status) || exit $?; [ "$(printf '%s\\n' "$out" | head -n 1)" != idle ]; do sleep 300; done`;
   const rolled = `${plan.store}/${quoted(`rolled-${label}.log`)}`;
+  const marked = `ls ${plan.store}/judged/${quoted(label)}/*.json > /dev/null 2>&1`;
   const clearStage = shellOn(holder, `rm -rf -- ${stage}`);
   const exported: Step[] = [
     {
@@ -219,7 +222,7 @@ export function stepsOf(plan: Plan): Step[] {
       ),
     on(
       `roll ${label}, then ${baselineLabel}, on login ${login}`,
-      `nohup sh -c ${quoted(`${reference} --yes && ${bare} --yes`)} >> ${rolled} 2>&1 < /dev/null & echo "rolling in process $!, which writes ${rolled}; the sitting's status names the arm"`,
+      `nohup sh -c ${quoted(`${reference} --yes; [ $? -le 1 ] && ${marked} && ${bare} --yes`)} >> ${rolled} 2>&1 < /dev/null & echo "rolling in process $!, which writes ${rolled}; the sitting's status names the arm"`,
     ),
   ];
 }
@@ -481,11 +484,6 @@ async function chooseBenchLogin(
   return login;
 }
 
-const completedForBaseline = (
-  pairs: readonly { readonly label: string; readonly baseline: string }[],
-  baseline: string,
-): Set<string> => new Set(pairs.filter((p) => p.baseline.startsWith(`${baseline}-`)).map((p) => p.label));
-
 async function planOf(
   run: string,
   values: {
@@ -552,7 +550,7 @@ async function planOf(
     as: values.as,
     modes: new Map(Object.entries(probe.modes)),
     programsOf: new Map(Object.entries(probe.programsOf)),
-    completed: completedForBaseline(probe.completedPairs, baseline),
+    completed: new Set(probe.completedPairs.map((pair) => pair.label)),
   });
   const shortHarness = shortOf(harness);
   if (again.length > 0) {
@@ -563,6 +561,15 @@ async function planOf(
     console.log(
       `${run}: ${shortHarness} was read before under legacy claude as ${legacy.join(", ")}; reading natively on pi-durable`,
     );
+  }
+  if ((env.ANA_PYTHON?.trim() ?? "") !== "" || (env.ANA_TOOLS?.trim() ?? "") !== "") {
+    const runnerName = settings.runner?.name ?? HERE;
+    const behind = await outOfStep(runnerName, settings.runner, "read");
+    if (behind.length > 0) {
+      throw new Error(
+        `${runnerName} is out of step where a seat would find it: ${behind.join("; ")}; run runs sync --yes first`,
+      );
+    }
   }
   const login = await chooseBenchLogin(nonClaudeSolver, values.login, env);
   const exporter =
@@ -593,23 +600,19 @@ async function planOf(
 export async function bench(args: readonly string[]): Promise<void> {
   const str = { type: "string" } as const;
   const flag = { type: "boolean", default: false } as const;
-  const { values, positionals } = parseArgs({
-    args: [...args],
-    allowPositionals: true,
-    options: {
-      as: str,
-      baseline: str,
-      bench: str,
-      host: str,
-      store: str,
-      harness: str,
-      "judge-model": str,
-      "judge-effort": str,
-      login: str,
-      "max-usd": str,
-      wait: flag,
-      yes: flag,
-    },
+  const { values, positionals } = argsOf(args, {
+    as: str,
+    baseline: str,
+    bench: str,
+    host: str,
+    store: str,
+    harness: str,
+    "judge-model": str,
+    "judge-effort": str,
+    login: str,
+    "max-usd": str,
+    wait: flag,
+    yes: flag,
   });
   const [run, ...rest] = positionals;
   if (run === undefined && values.host !== undefined) {

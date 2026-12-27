@@ -1,6 +1,6 @@
 import { testsBySession } from "#src/campaign/climb.ts";
 import { isAblationPaused, PAUSE, pausePointReached, reachedPausesSince } from "#src/campaign/opening.ts";
-import { beforeSubmitHook, installedDocs, installedPrograms } from "#src/harness/programs.ts";
+import { installedDocs, installedPrograms } from "#src/harness/programs.ts";
 import {
   type EventKind,
   eventsOf,
@@ -24,7 +24,7 @@ import { isNumber, isString, keyIfDefined, textOf } from "#src/meta/json-shape.t
 import { availableParallelism, loadavg } from "#src/meta/os.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { basename, dirname, isSafePathSegment, join, resolve } from "#src/meta/path.ts";
-import { hostsOf, Misused } from "./host-config.ts";
+import { argsOf, hostsOf, Misused } from "./host-config.ts";
 import {
   lastLaunch,
   launchOf,
@@ -44,7 +44,6 @@ import {
   everyRun,
   fileStat,
   HERE,
-  isCampaign,
   logEvents,
   openComparisons,
   processes,
@@ -94,7 +93,6 @@ interface Memory {
   readonly freeGiB: number | null;
   readonly logs: Record<string, Seen>;
   readonly acks?: Readonly<Record<string, string>>;
-  readonly down?: readonly string[];
 }
 
 const RECENT_MS = DAY_MS;
@@ -117,7 +115,11 @@ function standing(run: Run, log: readonly LogEvent[]) {
   const start = eventsOf(log, START_KINDS).at(-1)?.index ?? 0;
   const workStart = Math.max(start, eventsOf(log, "solve.started").at(-1)?.index ?? 0);
   const led = eventsOf(log, "campaign.opened").length > 0;
-  const end: EventKind = led ? ENDED : log[start]?.kind === "exam.started" ? "exam.finished" : run.end;
+  const end: EventKind = led
+    ? ENDED
+    : log[start]?.kind === "exam.started"
+      ? "exam.finished"
+      : "comparison.reported";
   const active = (list: readonly Solve[]) =>
     list.filter(({ finished, started }) => finished === null && started >= begun).length;
   const [running, runningCal] = [active(solves), active(calSolves)];
@@ -171,12 +173,7 @@ function stage(log: readonly LogEvent[], stand: Standing, state: RunState, open:
   return report !== undefined ? `reported ${word(report.data.reading)}` : running > 0 ? "solving" : "working";
 }
 
-export function armedPauseLabel(
-  log: readonly LogEvent[],
-  begun: number,
-  open: boolean,
-  now: number,
-): string | null {
+function armedPauseLabel(log: readonly LogEvent[], begun: number, open: boolean, now: number): string | null {
   if (isAblationPaused(log)) return "ablation paused";
   if (!open) return null;
   const windowMs = pauseDrainWindowMs(log);
@@ -326,13 +323,9 @@ function harnessFootprintLines(runPath: string, log: readonly LogEvent[], from: 
     const tree = join(statesDir, digest, TOOL_TREE_DIR);
     if (!existsSync(tree)) return [];
     try {
-      const [programs, hook, docs] = [
-        installedPrograms(tree),
-        beforeSubmitHook(tree) !== null,
-        installedDocs(tree),
-      ];
+      const [programs, docs] = [installedPrograms(tree), installedDocs(tree)];
       return [
-        `◆ harness ${digest.slice(0, 8)} footprint: ${plural(programs.length, "program")}${hook ? ", before_submit" : ""}${docs.length > 0 ? `, ${plural(docs.length, "doc")}` : ""}`,
+        `◆ harness ${digest.slice(0, 8)} footprint: ${plural(programs.length, "program")}${docs.length > 0 ? `, ${plural(docs.length, "doc")}` : ""}`,
       ];
     } catch {
       return [];
@@ -439,7 +432,7 @@ export function pulse(
         ]
       : []),
   ];
-  const read = isCampaign(run) && run.seed !== true;
+  const read = run.seed !== true;
   const due = read ? dueNotice(open || life.kept, log, before, now) : null;
   if (due?.line != null) lines.push(due.line);
   const waits = read && open && before?.heldOff !== true && eventsOf(log, BEGAN).length === 0;
@@ -511,42 +504,36 @@ function settle(state: string, ack: string): void {
 async function pollPeerHosts(
   away: readonly { name: string; ask: ReturnType<typeof asked> }[],
   started: number,
-  { acks = {}, down = [] }: Pick<Memory, "acks" | "down">,
-): Promise<{ acks: Record<string, string>; down: string[]; unanswered: boolean }> {
+  acks: Memory["acks"] = {},
+): Promise<{ acks: Record<string, string>; unanswered: boolean }> {
   const tokens = new Map(Object.entries(acks));
-  const silent: string[] = [];
   let unanswered = false;
   for (const { name, ask } of away) {
     const [answer] = (await withinDeadline(ask, PEERS_MS - (performance.now() - started))) ?? [];
     const elapsed = ((answer?.elapsedMs ?? performance.now() - started) / 1000).toFixed(1);
     const lines = answer?.lines ?? null;
     if (lines === null) {
-      unanswered = answer === undefined || unanswered;
-      silent.push(name);
-      if (!down.includes(name))
-        console.log(`⚠ ${name} is offline: no answer in ${elapsed} s, said again once it answers`);
+      if (answer === undefined) {
+        unanswered = true;
+        console.log(`── ${name} (${elapsed} s): no answer`);
+      }
       continue;
     }
-    if (down.includes(name)) console.log(`⚠ ${name} is online again`);
     const token = ACK_LINE.exec(lines.at(-1) ?? "")?.[1];
     const said = token === undefined ? lines : lines.slice(0, -1);
     if (token === undefined) tokens.delete(name);
     else tokens.set(name, token);
     if (said.some((l) => l.trim() !== "")) console.log(`── ${name} (${elapsed} s)\n${said.join("\n")}`);
   }
-  return { acks: Object.fromEntries(tokens), down: silent, unanswered };
+  return { acks: Object.fromEntries(tokens), unanswered };
 }
 
 export async function watch(args: readonly string[]): Promise<void> {
-  const { values, positionals: names } = parseArgs({
-    args: [...args],
-    allowPositionals: true,
-    options: {
-      every: { type: "string" },
-      state: { type: "string", default: ".ana/runs-pulse.json" },
-      here: { type: "boolean", default: false },
-      ack: { type: "string" },
-    },
+  const { values, positionals: names } = argsOf(args, {
+    every: { type: "string" },
+    state: { type: "string", default: ".ana/runs-pulse.json" },
+    here: { type: "boolean", default: false },
+    ack: { type: "string" },
   });
   const every = values.every === undefined ? null : Number(values.every);
   if (every !== null && !(every > 0)) {
@@ -589,7 +576,7 @@ export async function watch(args: readonly string[]): Promise<void> {
       }
       remember(state, capturedJsonStringify(here.memory));
     }
-    const { unanswered, ...peers } = await pollPeerHosts(away, started, memory);
+    const { unanswered, ...peers } = await pollPeerHosts(away, started, memory.acks);
     if (away.length > 0) remember(state, capturedJsonStringify({ ...here.memory, ...peers }));
     if (every === null && unanswered) runtimeProcess.exit(0);
     if (every === null) break;
@@ -598,14 +585,14 @@ export async function watch(args: readonly string[]): Promise<void> {
 }
 
 export const onStatus = (run: Run, writing: "open" | "closed", age: number): boolean =>
-  writing === "open" || (!unlaunchedSeed(run) && age <= RECENT_MS);
+  writing === "open" || (!run.name.startsWith("test-") && !unlaunchedSeed(run) && age <= RECENT_MS);
 
 export async function closedOnStatus(live: readonly { readonly name: string }[]): Promise<string[]> {
   const [running, now, names] = [processes(), Date.now(), new Set(live.map(({ name }) => name))];
   const closed = await Promise.all(
     everyRun()
       .map((run) => ({ run, age: now - (fileStat(run.path)?.mtimeMs ?? 0) }))
-      .filter(({ run, age }) => isCampaign(run) && !names.has(run.name) && onStatus(run, "closed", age))
+      .filter(({ run, age }) => !names.has(run.name) && onStatus(run, "closed", age))
       .toSorted((a, b) => a.age - b.age)
       .map(async ({ run, age }) => {
         const log = logEvents(run.path);
@@ -629,7 +616,7 @@ export async function runsStatus(args: readonly string[]): Promise<void> {
     if (at === undefined) continue;
     const age = now - at;
     if (!values.all && !onStatus(run, open ? "open" : "closed", age)) {
-      if (!unlaunchedSeed(run)) quiet += 1;
+      if (age > RECENT_MS && !unlaunchedSeed(run)) quiet += 1;
       continue;
     }
     const log = logEvents(run.path);

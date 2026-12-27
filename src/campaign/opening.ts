@@ -2,7 +2,7 @@ import type { Draft } from "../examiner/draft.ts";
 import { unadmitted } from "../kernel/acceptance.ts";
 import { SIZE } from "../kernel/compare.ts";
 import type { Limits } from "../kernel/solves.ts";
-import { codeObjective, hasJudge, type Objective } from "../kernel/contract.ts";
+import { hasJudge, type Objective } from "../kernel/contract.ts";
 import {
   CALL_KINDS,
   type EventKind,
@@ -13,7 +13,7 @@ import {
   readCompact,
 } from "../kernel/log.ts";
 import { billedAll } from "../kernel/meter.ts";
-import { type Cap, lastReports, maxStalledRoundsOf, referenceOf } from "../kernel/reports.ts";
+import { type Cap, freshIncumbent, lastReports, maxStalledRoundsOf, referenceOf } from "../kernel/reports.ts";
 import { existsSync } from "../meta/filesystem.ts";
 import { parseJsonAs } from "../meta/json-runtime.ts";
 import {
@@ -166,6 +166,16 @@ export async function flying<T>(log: string, run: () => Promise<T>): Promise<T> 
   }
 }
 
+export const comparedReusedTasks = (events: readonly LogEvent[]): boolean =>
+  eventsOf(events, "campaign.opened").length > 0 && !freshIncumbent(events);
+
+export function assertContinuable(events: readonly LogEvent[]): void {
+  if (comparedReusedTasks(events))
+    throw new Error("this campaign compared harnesses on reused tasks: it can be read, and a new one opened");
+  if (eventsOf(events, "checker.admitted").length > 0)
+    throw new Error("this campaign used later-admitted checkers: it can be read, and a new one opened");
+}
+
 export function openingOf(events: readonly LogEvent[], upTo = events.length): Opening | null {
   const data = eventsOf(events, "campaign.opened", upTo).at(-1)?.event.data;
   if (data === undefined) return null;
@@ -199,15 +209,13 @@ export function openingOf(events: readonly LogEvent[], upTo = events.length): Op
   };
 }
 
-export const judgedModeOf = (objective: Objective | undefined): true | "tie-break" | undefined =>
-  !hasJudge(objective) ? undefined : codeObjective(objective) === undefined ? true : "tie-break";
-
 export function planOf(
   events: readonly LogEvent[],
   beside: {
     readonly unprepared: boolean;
     readonly level: number;
     readonly target?: number | undefined;
+    readonly solves?: number | undefined;
     readonly admits?: readonly string[] | undefined;
     readonly practice?: number | undefined;
     readonly currentInstrument?: string | undefined;
@@ -223,8 +231,8 @@ export function planOf(
     wanted: {
       target: isNumber(recorded.target) ? recorded.target : (beside.target ?? SIZE.tasks),
       level: beside.level,
-      solves: isNumber(recorded.solves) ? recorded.solves : SIZE.solves,
-      ...keyIfDefined("judged", judgedModeOf(draftObjectiveOf(events))),
+      solves: isNumber(recorded.solves) ? recorded.solves : (beside.solves ?? SIZE.solves),
+      judged: hasJudge(draftObjectiveOf(events)),
     },
     left: budgetLeft(events, opening),
     prompted: opening?.prompt != null,
@@ -263,21 +271,21 @@ export const pauseCountOf = (
     );
   }).length;
 
-export function stepAwaitsPromotion(events: readonly LogEvent[], upTo = events.length): boolean {
+export function awaitingPromotion(events: readonly LogEvent[], upTo = events.length): string[] {
   const [reference, starter] = [referenceOf(events, upTo), starterIn(events, upTo)];
+  if (reference === null) return [];
   const epoch = epochSlices(events, lastReports(events, "current", upTo), upTo).at(-1);
-  return (
-    reference !== null &&
-    epoch?.reports.some(
-      ({ data }) =>
-        data.old === reference &&
-        isString(data.fresh) &&
-        data.fresh !== reference &&
-        data.fresh !== starter &&
-        data.reading === "step",
-    ) === true
+  return (epoch?.reports ?? []).flatMap(({ data: { old, fresh, reading } }) =>
+    reading === "step" && old === reference && isString(fresh) && fresh !== reference && fresh !== starter
+      ? [fresh]
+      : [],
   );
 }
+
+export const awaitsReport = (after: string): boolean => after.split("|").includes("reported");
+
+export const promotesSoon = (events: readonly LogEvent[], upTo = events.length): boolean =>
+  openingOf(events, upTo)?.attended !== true && awaitingPromotion(events, upTo).length > 0;
 
 export const pausePointReached = (
   events: readonly LogEvent[],
@@ -286,13 +294,13 @@ export const pausePointReached = (
   upTo = events.length,
 ): boolean =>
   pauseCountOf(events, pauseKindsOf(after), upTo) > base &&
-  (after !== "reported" || !stepAwaitsPromotion(events, upTo));
+  !(awaitsReport(after) && promotesSoon(events, upTo));
 
 const asksAblation = ({ event: { kind, data } }: ReturnType<typeof eventsOf>[number]) =>
   kind === "campaign.word" && data.word === PAUSE && data.after === ABLATION_AFTER;
 
 export function ablationPause(events: readonly LogEvent[]): string | null {
-  if (eventsOf(events, "campaign.word").some(asksAblation) || stepAwaitsPromotion(events)) return null;
+  if (eventsOf(events, "campaign.word").some(asksAblation) || promotesSoon(events)) return null;
   const reports = lastReports(events);
   const starter = starterIn(events);
   const candidates = reports.filter(
@@ -333,8 +341,9 @@ function pauseReachedAt(
     return { ...baseHit, bounded: true };
   }
   if (!pausePointReached(events, after, base, upTo)) return null;
-  const affectKinds: readonly EventKind[] =
-    after === "reported" ? [...kinds, "harness.promoted", "harness.reverted"] : kinds;
+  const affectKinds: readonly EventKind[] = awaitsReport(after)
+    ? [...kinds, "harness.promoted", "harness.reverted"]
+    : kinds;
   const step = eventsOf(events, affectKinds, upTo).findLast(
     ({ index: at }) => at > index && !pausePointReached(events, after, base, at - 1),
   );

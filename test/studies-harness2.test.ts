@@ -12,10 +12,17 @@ import {
 import { foreignTreeFiles, placeOf } from "../src/harness/setup.ts";
 import { foreignPrograms } from "../studies/shared/foreign-python.ts";
 import { keyless, RESULT_FILE, TRACE_FILE } from "../studies/shared/pi-solve.ts";
-import { REFUSED, rollout, type RolloutAgent, type RunnerConfig } from "../studies/harness2/runner.ts";
+import {
+  parseRolloutLog,
+  REFUSED,
+  rollout,
+  type RolloutAgent,
+  type RunnerConfig,
+} from "../studies/harness2/runner.ts";
 import { exercise, piAgent, provisionTree } from "../studies/harness2/score.ts";
 import { append } from "../src/kernel/log.ts";
 import {
+  chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -36,8 +43,9 @@ import { basename, join } from "../src/meta/path.ts";
 import { BUILT_COMMAND_SCRATCH_ROOT } from "../src/sandbox/policy.ts";
 import { decodeOutput, runSync } from "../src/meta/subprocess.ts";
 import { openHarness } from "../src/harness/programs.ts";
-import { EXAMPLE, writeBare, writeStarter } from "../src/harness/starter.ts";
+import { EXAMPLE, writeStarter } from "../src/harness/starter.ts";
 import { TOOL_HOST_DIR, TOOL_TREE_DIR } from "../src/meta/bundle-layout.ts";
+import { carriedTreeDigest } from "../src/meta/digest.ts";
 import { shellQuote, toolTreeSearchDirs } from "../src/sandbox/isolation.ts";
 import { writeHarness } from "./helpers/write-harness.ts";
 import { lay } from "./helpers/lay.ts";
@@ -163,7 +171,7 @@ describe("an arm's harness, taken from a campaign", () => {
     });
     expect(await openHarness(staged)).toMatchObject({
       presets: ["read", "bash", "edit", "write"],
-      tools: [{ name: "mark" }],
+      tools: [{ name: "mark", description: "Installed program mark." }],
       guide: null,
     });
     expect((await openHarness(staged)).digest).not.toBe(withPrograms.child);
@@ -605,6 +613,20 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
     expect(shortBudget.attempts).toBe(0);
     expect(existsSync(shortBudget.delivered)).toBe(false);
     expect(shortBudget.log).toContain("stopping before truncated attempt");
+    const cutOff = await rolled("cut-off", "true", ["wall-ended"], { maxTaskBudgetUsd: 5.1 });
+    expect([cutOff.attempts, parseRolloutLog(store, task, "cut-off").ran]).toEqual([1, false]);
+  });
+
+  it("counts a carried tree alike whatever mode a system gives its links", () => {
+    const digests = ["000", "022"].map((umask) => {
+      const dir = join(root, `links-${umask}`);
+      lay(dir, { "bin/tool": "run" });
+      expect(runSync(["/bin/sh", "-c", `umask ${umask}; ln -s tool '${dir}/bin/alias'`]).exitCode).toBe(0);
+      return carriedTreeDigest(dir);
+    });
+    expect(new Set(digests).size).toBe(1);
+    chmodSync(join(root, "links-000", "bin", "tool"), 0o700);
+    expect(carriedTreeDigest(join(root, "links-000"))).not.toBe(digests[0]);
   });
 
   it("verifies provisionTree exportDigest and rejects tampered trees", async () => {
@@ -795,7 +817,7 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       "# Operating Guide\n\nRead public/task.json first.\n",
     );
     const bareTree = join(root, "pi-bare-tree");
-    writeBare(join(bareTree, "harness"));
+    writeStarter(join(bareTree, "harness"));
     const prevWrap = runtimeProcess.env.ANA_SOLVER_WRAP;
     runtimeProcess.env.ANA_SOLVER_WRAP = "/usr/bin/env";
     try {
@@ -807,13 +829,13 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       expect(result.ending).toBe("dry-run");
       expect(result.sandboxed).toBe(true);
       expect(result.network).toBe(true);
+      expect(result.prompt).toMatch(/Commands have (?:no )?network access/u);
       expect(result.tools).toStrictEqual(["bash", "submit"]);
       for (const piece of [
         "<addendum>",
         "<project_context>",
         "Keep general method.",
-        "Harness guidance is optional.",
-        "<cwd>",
+        "built on other tasks of related kinds",
         "<environment>",
         "cd does not persist between commands",
         "a path under /tmp is not",
@@ -849,7 +871,6 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
         "harness/.toolchain/bin/portable-tool": ["#!/bin/sh\necho ok\n", 0o755],
         "harness/.toolchain/bin/audit": ["#!/bin/sh\necho portable-audit\n", 0o755],
         "harness/.toolchain/docs/methods.md": "# Domain methods\nDetails.\n",
-        "harness/.toolchain/hooks/before_submit": ['#!/bin/sh\npython3 -c "import campaign_helper"\n', 0o755],
         "harness/agent/tools-spec.json": JSON.stringify({
           presets: ["read"],
           tools: [{ name: "audit", description: "Inspect the draft.", parameters: {} }],
@@ -862,7 +883,7 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       expect(instructionDry.tools).toEqual(["read", "audit", "submit"]);
       expect(instructionDry.prompt).not.toContain("portable-tool");
       expect(instructionDry.prompt).not.toContain("## CLI programs");
-      expect(instructionDry.prompt).not.toContain("ana-tool");
+      expect(instructionDry.prompt).not.toContain("one JSON argument");
       expect(instructionDry.prompt).toContain("portable_stats.py");
       expect(existsSync(join(stagedInstruction, TOOL_TREE_DIR, "lib", "portable_stats.py"))).toBe(true);
       expect(instructionDry.prompt).toContain("Installed docs: `methods.md`.");
@@ -870,13 +891,8 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       expect(instructionDry.prompt).not.toContain("wrap-campaign");
       expect(instructionDry.prompt).not.toContain("link-campaign");
       expect(instructionDry.prompt).not.toContain("campaign_helper");
-      expect(instructionDry.prompt).not.toContain("## Pre-submit verification hook");
-      for (const stripped of [
-        "bin/wrap-campaign",
-        "bin/link-campaign",
-        "lib/campaign_helper.py",
-        "hooks/before_submit",
-      ]) {
+      expect(instructionDry.prompt).not.toContain("## What runs by itself");
+      for (const stripped of ["bin/wrap-campaign", "bin/link-campaign", "lib/campaign_helper.py"]) {
         expect(existsSync(join(stagedInstruction, TOOL_TREE_DIR, stripped))).toBe(false);
       }
       expect(existsSync(join(stagedInstruction, TOOL_TREE_DIR, "bin", "portable-tool"))).toBe(true);
@@ -900,7 +916,7 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       expect(bare.prompt).not.toContain("<tools>");
       expect(bare.prompt).not.toContain("<project_context>");
       expect(bare.prompt).not.toContain("<harness_capabilities>");
-      expect(bare.prompt).not.toContain("Harness guidance is optional.");
+      expect(bare.prompt).not.toContain("built on other tasks of related kinds");
       expect(bare.prompt).not.toContain("This task has no input.json, public/ folder, or answer.json");
       const codexDefault = dryRun(
         "codex-default-off",
@@ -985,12 +1001,6 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       '#!/usr/bin/env python3\nimport argparse\n# parse csv helper\nparser = argparse.ArgumentParser(description="parse csv")\nprint(parser.parse_args([]))\n',
       { mode: 0o755 },
     );
-    mkdirSync(join(linkedDir, TOOL_TREE_DIR, "hooks"), { recursive: true });
-    writeFileSync(
-      join(linkedDir, TOOL_TREE_DIR, "hooks", "before_submit"),
-      '#!/bin/sh\npython3 -c "import parse"\n',
-      { mode: 0o755 },
-    );
     writeFileSync(
       join(linkedDir, TOOL_TREE_DIR, "python", "coupled_release.py"),
       'import json\ndef run(): return json.loads(open("x").read())["study_payload"]\n',
@@ -1028,7 +1038,6 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       "bin/pkg-shim",
       "bin/release-shim",
       "bin/wrap",
-      "hooks/before_submit",
       "host/run-host",
       "lib/check_lib.sh",
       "lib/parse.py",

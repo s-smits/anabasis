@@ -6,12 +6,7 @@ Use this protocol for behavioural rewrites, acceptance/verifier/prompt overhauls
 
 ## Who runs it
 
-Keep architectural synthesis, final decisions, and edits in the primary session on the strongest model. When subagent delegation is authorised by the operator or session config, launch **one persistent, strictly read-only triage subagent**:
-
-| Host runtime | Subagent setup |
-| --- | --- |
-| Claude Code | Read-only `Agent` on `claude-opus-5-5`, `medium` effort |
-| Antigravity / Gemini | Read-only `research` subagent on `gemini-4-neon`, `medium` effort (or `Model: "inherit"` when the harness exposes no separate effort parameter) |
+Keep architectural synthesis, final decisions, and edits in the primary session on the strongest model. When subagent delegation is authorised by the operator or session config, launch **one persistent, strictly read-only triage subagent** on the operator's reviewer.
 
 When subagent delegation is disabled, execute the same three rounds inline in the primary session before locking the design.
 

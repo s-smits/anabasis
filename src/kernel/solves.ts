@@ -1,8 +1,10 @@
 import {
+  asArray,
   asNumber,
   asRecord,
   asString,
   asStrings,
+  isNumber,
   isString,
   type JsonObject,
   type JsonValue,
@@ -73,20 +75,24 @@ export function acceptedAnswers(
   events: readonly LogEvent[],
   version: string | undefined,
   log?: string,
+  allowSolve?: (solve: string) => boolean,
 ): { readonly answer: JsonValue; readonly files: FileManifest[] }[] {
   const taskId = proposalsOf(events).findLast((proposal) => proposal.version === version)?.taskId ?? null;
   const wrong = new Set<unknown>([...wrongPassesIn(events), ...calibrationsOf(events).map(({ id }) => id)]);
-  const rows = eventsOf(events, ["task.feasible", "verdict"]).flatMap(({ index, event }) => {
-    const { kind, data } = event;
-    const matched =
-      (kind === "task.feasible" && data.version === version) ||
-      (kind === "verdict" &&
-        taskId !== null &&
-        data.task === taskId &&
-        data.kind === "pass" &&
-        !wrong.has(data.solve));
-    return matched ? [{ logIndex: logIndexOf(event, index), data }] : [];
-  });
+  const rows = eventsOf(events, ["task.feasible", "verdict"])
+    .flatMap(({ index, event }) => {
+      const { kind, data } = event;
+      const matched =
+        (kind === "task.feasible" && data.version === version) ||
+        (kind === "verdict" &&
+          taskId !== null &&
+          data.task === taskId &&
+          data.kind === "pass" &&
+          !wrong.has(data.solve) &&
+          (allowSolve === undefined || (isString(data.solve) && allowSolve(data.solve))));
+      return matched ? [{ kind, logIndex: logIndexOf(event, index), data }] : [];
+    })
+    .toSorted((a, b) => Number(a.kind !== "task.feasible") - Number(b.kind !== "task.feasible"));
   const missing = new Set(
     rows.flatMap(({ logIndex, data }) => (data.answer === undefined ? [logIndex] : [])),
   );
@@ -204,10 +210,10 @@ function computeSolves(events: readonly LogEvent[], upTo: number, comparison?: s
 
 const allSolves = memoByArray((events: readonly LogEvent[]) => computeSolves(events, events.length));
 
-export function solvesIn(events: readonly LogEvent[], upTo?: number, comparison?: string): Solve[] {
-  return upTo === undefined && comparison === undefined
+export function solvesIn(events: readonly LogEvent[], upTo = events.length, comparison?: string): Solve[] {
+  return upTo === events.length && comparison === undefined
     ? allSolves(events).slice()
-    : computeSolves(events, upTo ?? events.length, comparison);
+    : computeSolves(events, upTo, comparison);
 }
 
 export function examinerSessions(
@@ -245,9 +251,6 @@ export function practiceRan(events: readonly LogEvent[], upTo?: number): Ran[] {
   const uncompared = countedSolves(events, upTo).filter(({ start }) => start.comparison === undefined);
   return ranUnder(events, uncompared, upTo).filter(({ under }) => under.side === "test");
 }
-
-export const solverLast = (events: readonly LogEvent[]): Condition | null =>
-  ranUnder(events, solvesIn(events)).findLast(({ under }) => under.side === "test")?.under ?? null;
 
 export function ended<Each extends Solve>(solves: readonly Each[]): (Each & Ended)[] {
   return solves
@@ -319,6 +322,23 @@ export function isExcludedRejection(
 ): boolean {
   return rejected(solve.ending) && (rulings ?? effectiveRulings(events)).get(solve.id) !== "solver-fail";
 }
+
+export interface MarkedAnswer {
+  readonly share: number;
+  readonly marks: readonly { readonly point: number; readonly met: boolean; readonly place: string }[];
+}
+
+export const marksOf = (events: readonly LogEvent[], upTo = events.length): Map<string, MarkedAnswer> =>
+  new Map(
+    eventsOf(events, "referee.marks", upTo).flatMap(({ event: { data } }) => {
+      if (!isString(data.solve) || !isNumber(data.share)) return [];
+      const marks = asArray(data.marks).flatMap((each) => {
+        const { point, met, place } = asRecord(each) ?? {};
+        return isNumber(point) ? [{ point, met: met === true, place: textOf(place) }] : [];
+      });
+      return [[data.solve, { share: data.share, marks }] as const];
+    }),
+  );
 
 export function verdictsOf(events: readonly LogEvent[], upTo = events.length): Map<string, Judged> {
   const found = new Map<string, Judged>();
@@ -415,34 +435,24 @@ function conditionId(condition: Condition): string {
   return hashJsonValue(condition);
 }
 
+const SETTING_FIELDS = [
+  "contract",
+  "model",
+  "effort",
+  "prices",
+  "runtime",
+  "compaction",
+  "verifierTools",
+  "sandbox",
+  "limits",
+  "host",
+  "side",
+] as const satisfies readonly (keyof Setting)[];
+
 export function settingId(setting: Setting): string {
-  const {
-    contract,
-    model,
-    effort,
-    prices,
-    runtime,
-    compaction,
-    verifierTools,
-    sandbox,
-    limits,
-    host,
-    side,
-    externalWebSearch,
-  } = setting;
   return hashJsonValue({
-    contract,
-    model,
-    effort,
-    prices,
-    runtime,
-    compaction,
-    verifierTools,
-    sandbox,
-    limits,
-    host,
-    side,
-    ...keyIfDefined("externalWebSearch", externalWebSearch),
+    ...Object.fromEntries(SETTING_FIELDS.map((field) => [field, setting[field]])),
+    ...keyIfDefined("externalWebSearch", setting.externalWebSearch),
   });
 }
 

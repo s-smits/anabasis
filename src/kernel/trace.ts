@@ -10,6 +10,7 @@ import {
   textOf,
 } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
+import { callPrograms, summarizeSolvePrograms } from "./call-programs.ts";
 import { calibrationsOf, proposalsOf } from "./solves.ts";
 import { type EventKind, eventsOf, type LogEvent } from "./log.ts";
 import { admissionsOf } from "./task.ts";
@@ -76,32 +77,33 @@ interface Compaction extends Mark {
 export type Traced = Turn | Call | Compaction;
 
 const ARGUMENT_HEAD = 100;
-const BUILD_FINISHED = "build.finished";
 const SOLVE_STARTED = "solve.started";
 const REFEREE_FINDING = "referee.finding";
 const OWNER_KINDS: readonly EventKind[] = [
   "build.started",
-  BUILD_FINISHED,
   SOLVE_STARTED,
   REFEREE_FINDING,
   "referee.brief",
   "referee.pair",
+  "referee.marks",
 ];
-const SESSION_ID_FIELD = {
-  build: "session",
-  exam: "session",
-  draft: "session",
-  referee: "reader",
-  solve: "solve",
-} as const satisfies Record<TraceRole, string>;
-const ROLE_ENDS: Readonly<Record<TraceRole, readonly EventKind[]>> = {
+export const ROLE_ENDS: Readonly<Record<TraceRole, readonly EventKind[]>> = {
   build: ["build.finished"],
   exam: ["exam.finished"],
   draft: ["draft.finished"],
-  referee: [REFEREE_FINDING, "referee.draft", "referee.practice", "referee.brief", "referee.pair"],
+  referee: [
+    REFEREE_FINDING,
+    "referee.draft",
+    "referee.practice",
+    "referee.brief",
+    "referee.pair",
+    "referee.marks",
+    "referee.batch",
+  ],
   solve: ["solve.finished"],
 };
-export const sessionIdField = (role: TraceRole): "session" | "solve" | "reader" => SESSION_ID_FIELD[role];
+export const sessionIdField = (role: TraceRole): "session" | "solve" | "reader" =>
+  role === "solve" ? "solve" : role === "referee" ? "reader" : "session";
 export const traceKind = (role: TraceRole, part: Traced["part"]) => `${role}.${part}` as const;
 
 const TRACE_KINDS = new Map<EventKind, readonly [TraceRole, Traced["part"], string]>(
@@ -316,6 +318,46 @@ export function traceOf(
 export const closingOf = (turns: readonly Turn[]) =>
   turns.map(({ text }) => text).findLast((reply) => reply !== "");
 
+const clipPreview = (value: string, max: number): string =>
+  value.length > max ? `${value.slice(0, max - 1)}…` : value;
+
+export function firstProgramPreviews(calls: readonly Call[], programs: readonly string[]): string[] {
+  const used = summarizeSolvePrograms(calls, programs)
+    .filter(({ substantiveCalls, helpCalls }) => substantiveCalls + helpCalls > 0)
+    .map(({ name }) => name);
+  return used.flatMap((name) => {
+    const first = calls.find((each) => {
+      const parsed = callPrograms(each);
+      return parsed.programs.includes(name) && !parsed.unshipped.includes(name);
+    });
+    if (first === undefined) return [];
+    const cmd =
+      first.tool === "bash"
+        ? (asString(asRecord(first.args)?.command) ?? "")
+        : `${name} ${capturedJsonStringify(first.args)}`;
+    const lines = cmd.split("\n");
+    const head = (
+      (first.tool === "bash"
+        ? lines.find((line) => {
+            const parsed = callPrograms({ tool: "bash", args: { command: line } });
+            return parsed.programs.includes(name) && !parsed.unshipped.includes(name);
+          })
+        : undefined) ??
+      lines.find((line) => line.includes(name)) ??
+      lines[0] ??
+      ""
+    ).trim();
+    const firstLine = first.text
+      .split("\n")
+      .map((line) => line.trim())
+      .find((line) => line !== "");
+    if (head === "" && firstLine === undefined) return [];
+    return [
+      `  first ${name} call: ${clipPreview(head, 100)}${firstLine === undefined ? "" : ` -> ${clipPreview(firstLine, 120)}`}`,
+    ];
+  });
+}
+
 export function failedCallPreviews(calls: readonly Call[]): string[] {
   const failed = calls
     .flatMap((call, at) =>
@@ -360,7 +402,7 @@ export function callText(calls: readonly Call[], number: number): string {
 export function unfinished(events: readonly LogEvent[], upTo = events.length, minStart = 0): Unfinished[] {
   let from = upTo;
   const active = TRACE_ROLES.flatMap((of) => {
-    const id = SESSION_ID_FIELD[of];
+    const id = sessionIdField(of);
     const ended = new Set<JsonValue | undefined>(
       eventsOf(events, ROLE_ENDS[of], upTo).flatMap(({ event }) =>
         of === "referee" ? [event.data[id], ...readerIds(event.data)] : [event.data[id]],
@@ -411,11 +453,12 @@ export function cutSessions(events: readonly LogEvent[]) {
       const solves = eventsOf(events, SOLVE_STARTED).filter(({ event }) => event.data.comparison === id);
       const isTrial = ({ event }: (typeof solves)[number]) => trial.has(textOf(event.data.solve));
       const measuring = solves.some((solve) => solve.index > after && !isTrial(solve));
-      const tried = solves.findLast(isTrial)?.index ?? Number.POSITIVE_INFINITY;
       const read = own.filter(({ event: { data } }) => data.isError !== true);
-      return [
-        { ...base, tries: read.length + Number(measuring) - Number(read.some(({ index }) => index > tried)) },
-      ];
+      const trialReplies = read.filter(({ index }) => {
+        const prev = own.findLast((call) => call.index < index)?.index ?? -1;
+        return solves.some((solve) => isTrial(solve) && solve.index > prev && solve.index < index);
+      }).length;
+      return [{ ...base, tries: read.length + Number(measuring) - trialReplies }];
     }
     if (of === "exam") {
       const proposed = proposalsOf(events).flatMap(({ session, version }) =>
@@ -442,7 +485,6 @@ export function ownersOf(events: readonly LogEvent[]): Map<string, Owner> {
     event: { kind, data },
   } of eventsOf(events, OWNER_KINDS)) {
     if (kind === "build.started" && isString(data.session)) open = data.session;
-    else if (kind === BUILD_FINISHED && data.session === open) open = undefined;
     else if (kind === SOLVE_STARTED && isString(data.solve))
       owners.set(data.solve, {
         by: isString(data.comparison) ? data.comparison : open,
@@ -451,7 +493,7 @@ export function ownersOf(events: readonly LogEvent[]): Map<string, Owner> {
     else if (kind === REFEREE_FINDING && isString(data.reader) && isString(data.solve)) {
       const owner = owners.get(data.solve);
       if (owner !== undefined) owners.set(data.reader, owner);
-    } else if ((kind === "referee.brief" || kind === "referee.pair") && isString(data.comparison)) {
+    } else if (kind.startsWith("referee.") && isString(data.comparison)) {
       for (const one of readerIds(data)) owners.set(one, { by: data.comparison, asked: true });
     }
   }

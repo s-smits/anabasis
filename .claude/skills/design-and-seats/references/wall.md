@@ -6,26 +6,28 @@ required by any diff.
 
 ### Two sides and one wall
 
-Practice families are permanently excluded from held-out evaluation. Their kind of work may return
-in a new family with other data, sources and another decision. The Builder sees released
-practice tasks, their outcomes and traces. The host gives it a coarse band against the author
-and a paired sign or tally against the reference. Exact scores could allow reconstruction of
-hidden values. Held-out feedback stays aggregate, so the host never names which tasks a candidate won.
+A released task never counts again. Its family may return in a task written after the release, with
+other files and results of its own (`computePool`, `src/kernel/reports.ts`). The Builder sees released
+practice tasks, their outcomes and traces. The host gives it a paired sign or tally against the
+reference, and a coarse band against the author only where code alone scores. Where a marker reads the
+work, that band would teach one author's taste. Exact scores could allow reconstruction of
+hidden values. Held-out feedback stays one tally, never which tasks a candidate won. The split
+into practised and new kinds is for the operator, because it changes with the task that was won.
 
-The task-writing Examiner can send a free-form hint to the active Builder through `send_message`.
-The host forwards only the explicit hint as a labelled steering input. The Builder has no reply
-tool. Other Examiner messages, tool results and notes stay private. The Examiner sees private
-evidence, so even general advice may influence later evaluations. This exception is deliberate.
-Inspect the recorded hints when interpreting gains.
+The Examiner has no channel to the Builder. Older versions offered one, and the five campaigns read
+for this on 24 December 2026 never used it. The Practice Auditor has `send_message` across two
+isolated persistent conversations: `auditor/work` and `auditor/exam`. The work part writes to the
+Builder alone. It opens both harnesses, the listed solves on released tasks with their delivered
+files, and `read_trace` (with compared solve outcomes withheld), never the scorer, points or hidden
+values. The comparison’s tally stays out as well: beside the delivered files it would show what the
+Judge prefers.
 
-The host registers the same tool for the Practice Auditor, with one recipient per critic. Its
-`read_trace` opens the listed solves on released tasks and leaves out the outcome of a compared
-one. The comparison’s tally stays out as well: beside the delivered files it would show what the
-Judge prefers. The Examiner’s critic sees the starter’s solves only, because a warning written with
-the candidate in view could steer the tasks that measure it. It also gets the scorer, and for those
-solves the delivered files, points and hidden values, which the Examiner already owns. The Builder’s
-critic gets none of these. Neither reads Examiner deliberations, private rulings or unreleased tasks. Treat a message as advice, never as a
-ruling.
+The exam part writes to the Examiner alone and has its own conversation history under `auditor/exam`,
+never inheriting the work part’s transcript or messages. It sees the reference’s delivered work and
+scores (`plain-answers/`), the scorer, points and hidden values of released tasks (which the Examiner
+already owns), and no harnesses, `solveLines` or `read_trace`. Neither part reads Examiner
+deliberations, private rulings or unreleased tasks, and `practiceAdvice` rejects cross-part senders.
+Treat a message as advice, never as a ruling.
 
 Hold message text and budget fixed in Rule 3 tests. Varying a hidden value, check, Judge criterion
 or held-out winner must leave every Builder and Solver message byte-identical. The Solver receives

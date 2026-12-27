@@ -1,19 +1,16 @@
-import { practiceAdvice } from "#src/audit/draft-audit.ts";
+import { practiceAdvice } from "#src/audit/practice-audit.ts";
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import { layPractice, publishShared } from "#src/builder/session.ts";
-import { type AgentConfig, openingOf } from "#src/campaign/opening.ts";
+import { type AgentConfig, assertContinuable, openingOf } from "#src/campaign/opening.ts";
 import { examine, type Session } from "#src/examiner/session.ts";
-import { scanTaskLeaks } from "#src/harness/files.ts";
-import { eventsOf, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
+import { CALL_KINDS, eventsOf, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { EXAMINE_BATCH } from "#src/kernel/compare.ts";
-import { canonicalFamily } from "#src/kernel/reports.ts";
 import { taskSets, taskStates } from "#src/kernel/task.ts";
 import { mkdtempSync, rmSync } from "#src/meta/filesystem.ts";
 import { keyIfDefined } from "#src/meta/json-shape.ts";
 import { tmpdir } from "#src/meta/os.ts";
 import { dirname, join } from "#src/meta/path.ts";
 import { parseArgs } from "#src/meta/process.ts";
-import { sendMessage } from "#src/tools/answer.ts";
 import {
   type AskedSetting,
   campaignLog,
@@ -32,13 +29,14 @@ import {
 } from "../campaign/campaign.ts";
 import { type Campaign, packaged, releasedPractice } from "../campaign/round.ts";
 
+const PROPOSALS = 36;
 const EXAMINE_OPTIONS = {
   ...PACK_OPTIONS,
   session: { type: "string" },
   examiner: { type: "string" },
   "examiner-effort": { type: "string", default: "high" },
   tasks: { type: "string", default: String(EXAMINE_BATCH) },
-  proposals: { type: "string", default: "36" },
+  proposals: { type: "string" },
   minutes: { type: "string", default: "240" },
   turns: { type: "string", default: "400" },
   ...SETTING_OPTIONS,
@@ -46,47 +44,13 @@ const EXAMINE_OPTIONS = {
   target: { type: "string" },
 } as const;
 
-export function unreleasedHintLeak(campaign: Campaign, message: string): string | null {
-  const { held, released } = taskSets(readCompact(campaign.log, TRACE_KINDS));
-  const packageOf = packaged(campaign);
-  const releasedFamilies = new Set(released.map((v) => canonicalFamily(packageOf(v).family)));
-  const unreleased = held.map((version) => ({ version, ...packageOf(version) }));
-  const criteria = (campaign.contract.objective?.items ?? []).flatMap((item) =>
-    item.kind === "judge" ? [item.criterion] : [],
-  );
-  const hit = scanTaskLeaks(
-    [{ digest: "hint", entries: [["message", message]] }],
-    [...unreleased, { version: "judge", taskId: null, family: null, publicInput: criteria }],
-    false,
-  ).scanned[0]?.hits.find(
-    ({ kind, text: m }) =>
-      kind === "id" || kind === "phrase" || (kind === "family" && !releasedFamilies.has(canonicalFamily(m))),
-  );
-  return hit === undefined ? null : `${hit.kind} "${hit.text}"`;
-}
-
-export const builderHints = (campaign: Campaign, deliver: (message: string) => void) =>
-  sendMessage({
-    recipients: ["builder"],
-    description:
-      "Send the Builder one transferable observation grounded solely in the public contract or released practice; omit unreleased task IDs, families, traps, thresholds, answers, scores, private checks, and judge criteria. One-way only.",
-    deliver: (_, message) => {
-      const leak = unreleasedHintLeak(campaign, message);
-      if (leak !== null)
-        throw new Error(
-          `Message names unreleased held-out ${leak}; ground it in public rules or released practice.`,
-        );
-      deliver(message);
-    },
-  });
-
 export async function runExamine(input: {
   readonly campaign: Campaign;
   readonly setting: AskedSetting;
   readonly id: string;
   readonly examiner: AgentConfig;
   readonly tasks?: number | undefined;
-  readonly proposals?: number;
+  readonly proposals?: number | undefined;
   readonly minutes?: number;
   readonly turns?: number;
   readonly fork?: Parameters<typeof seatFork>[3] | undefined;
@@ -96,7 +60,7 @@ export async function runExamine(input: {
 }): Promise<void> {
   const { campaign, setting, id, examiner, session = examine, kill } = input;
   const tasks = input.tasks ?? Number(EXAMINE_OPTIONS.tasks.default);
-  const proposals = input.proposals ?? Number(EXAMINE_OPTIONS.proposals.default);
+  const proposals = input.proposals ?? Math.max(PROPOSALS, Math.ceil((tasks * PROPOSALS) / EXAMINE_BATCH));
   const minutes = input.minutes ?? Number(EXAMINE_OPTIONS.minutes.default);
   const turns = input.turns ?? Number(EXAMINE_OPTIONS.turns.default);
   const requireWitness = input.requireWitness ?? input.session === undefined;
@@ -117,7 +81,7 @@ export async function runExamine(input: {
     {
       id,
       mode: "write",
-      practiceAdvice: () => practiceAdvice(read(campaign.log), "examiner"),
+      practiceAdvice: () => practiceAdvice(readCompact(campaign.log, CALL_KINDS), "examiner"),
       verify: campaign.verify,
       requireWitness,
       budget: {
@@ -126,11 +90,7 @@ export async function runExamine(input: {
         solves: setting.solves,
       },
       contract: campaign.contract,
-      checks: campaign.brief.truthChecks.map((check) => ({
-        id: check.id,
-        assertion: check.assertion ?? "",
-        families: check.execution.families,
-      })),
+      checks: campaign.brief.truthChecks.map((check) => ({ id: check.id, assertion: check.assertion ?? "" })),
       tasks: [...campaign.packages()].flatMap(([v, t]) => (before.get(v) === "refused" ? [] : [t])),
       pack: campaign.pack,
       model,
@@ -141,7 +101,6 @@ export async function runExamine(input: {
       models: forked === null ? campaign.seat : hostSession({ cacheTtl: "1h", ...forked.seat }),
       log: campaign.log,
       ...keyIfDefined("externalWebSearch", opening?.externalWebSearch),
-      messaging: builderHints(campaign, () => undefined),
       ...keyIfDefined("resumeWith", forked?.resumeWith),
       ...keyIfDefined("kill", kill),
     },
@@ -180,14 +139,16 @@ export async function examineCommand(
   if (id === undefined || examiner === undefined) throw new Error("name --session and --examiner");
   if (kill?.aborted === true) throw new Error(`session ${id} was stopped before it began`);
   const pack = packNamed(values, ", --session and --examiner");
-  const setting = settingAsked(values, recordedSetting(readCompact(campaignLog(pack.name), TRACE_KINDS)));
+  const events = readCompact(campaignLog(pack.name), TRACE_KINDS);
+  assertContinuable(events);
+  const setting = settingAsked(values, recordedSetting(events));
   await runExamine({
     campaign: await openCampaign({ ...pack, ...setting.named }),
     setting,
     id,
     examiner: { model: examiner, effort: values["examiner-effort"] },
     tasks: Number(values.tasks),
-    proposals: Number(values.proposals),
+    proposals: values.proposals === undefined ? undefined : Number(values.proposals),
     minutes: Number(values.minutes),
     turns: Number(values.turns),
     fork: values,

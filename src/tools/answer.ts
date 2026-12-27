@@ -10,28 +10,20 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { type TSchema, Type } from "typebox";
 import { usesExternalWebSearch } from "../agent/backends/antigravity-auth.ts";
 import { type AgentTool, textsOf } from "../agent/session.ts";
-import {
-  ANSWER_FILE,
-  ANSWER_FORMAT_FILE,
-  type AnswerFile,
-  BEFORE_SUBMIT_NUDGE_PREFIX,
-  capturedBuffers,
-  DELIVERABLES,
-  isReservedWorkspacePath,
-} from "../kernel/answer-files.ts";
-import { answerFormatFault, type Contract, isWorkspaceContract } from "../kernel/contract.ts";
+import { type AnswerFile, capturedBuffers, DELIVERABLES } from "../kernel/answer-files.ts";
 import { boundText, hasText, plural } from "../meta/text.ts";
 import { compareCodeUnits, hashJsonValue, sha256 } from "../meta/digest.ts";
-import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
+import { capturedJsonParse, capturedJsonStringify, decodedJsonText } from "../meta/json-runtime.ts";
 import {
   asRecord,
+  isRecord,
   isString,
   type JsonObject,
   type JsonValue,
   keyIfDefined,
   textOf,
 } from "../meta/json-shape.ts";
-import { isSafePathSegment, join } from "../meta/path.ts";
+import { isSafePathSegment } from "../meta/path.ts";
 import { asError, errorMessage, runtimeProcess } from "../meta/process.ts";
 import type { Api, ImageContent, Model } from "@earendil-works/pi-ai";
 import {
@@ -45,9 +37,7 @@ import {
 } from "@earendil-works/pi-durable/tools";
 import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
 import { CODING_TOOLS } from "../meta/bundle-layout.ts";
-import { mkdirSync, replaceFile, writeFileSync } from "../meta/filesystem.ts";
-import CLI from "./ana-tool.py" with { type: "text" };
-import { shellQuote, toolCliDir } from "../sandbox/isolation.ts";
+import { shellQuote } from "../sandbox/isolation.ts";
 import { type CommandSandbox, heldSeconds } from "./command.ts";
 
 export interface PublicResource {
@@ -62,11 +52,10 @@ export interface Desk {
   flagged: string | undefined;
 }
 
-const ANSWER_MAX_BYTES = 1024 * 1024;
 const RESULT = { bytes: 50 * 1024 - 512, lines: 2000 - 2 };
 const KEPT = RESULT.lines - 2;
 const SKIP_DIRS = new Set(
-  "node_modules __pycache__ venv .git .venv .cache .npm .bun .local .config .pi .codex .claude .tmp .pytest_cache .mypy_cache .ruff_cache".split(
+  "node_modules __pycache__ venv .git .venv .cache .npm .bun .local .config .pi .agents .codex .claude .tmp .pytest_cache .mypy_cache .ruff_cache".split(
     " ",
   ),
 );
@@ -75,16 +64,14 @@ const HOST_DOTFILES = new Set(
     " ",
   ),
 );
-const submitParameters = (workspace: boolean) =>
-  Type.Object({
-    malformed: Type.Optional(
-      Type.String({
-        description: `Only for a malformed task: why no answer could meet it as posed. ${
-          workspace ? "Workspace files are then not submitted." : `${ANSWER_FILE} is then not read.`
-        }`,
-      }),
-    ),
-  });
+const SUBMIT_PARAMETERS = Type.Object({
+  malformed: Type.Optional(
+    Type.String({
+      description:
+        "Only for a malformed task: why no answer could meet it as posed. Workspace files are then not submitted.",
+    }),
+  ),
+});
 
 export const ENVIRONMENT_NOTES = Type.Optional(
   Type.Array(Type.String({ minLength: 1 }), {
@@ -99,19 +86,6 @@ export const publicResource = (name: string, content: JsonValue): PublicResource
   content,
   digest: hashJsonValue({ schema: "public-resource/v1", name, content }),
 });
-
-function answerIn(bytes: Uint8Array, contract: Contract): { answer: JsonValue } | { fault: string } {
-  if (bytes.length > ANSWER_MAX_BYTES)
-    return { fault: `is larger than the ${String(ANSWER_MAX_BYTES)} bytes an answer may hold` };
-  let answer: JsonValue;
-  try {
-    answer = capturedJsonParse(Buffer.from(bytes).toString("utf8"));
-  } catch (error) {
-    return { fault: `is not JSON: ${errorMessage(error)}` };
-  }
-  const fault = answerFormatFault(contract.answerFormat, answer);
-  return fault === null ? { answer } : { fault: `does not follow the answer format: ${fault}` };
-}
 
 async function readStart(
   env: ExecutionEnv,
@@ -132,8 +106,6 @@ async function readStart(
 interface WalkState {
   readonly env: ExecutionEnv;
   readonly context: Context;
-  readonly rootMode: boolean;
-  readonly workspace: boolean;
   readonly seeded: Readonly<Record<string, string>>;
   readonly files: { readonly path: string; readonly bytes: Uint8Array }[];
   remaining: number;
@@ -142,17 +114,11 @@ interface WalkState {
 async function walkDir(state: WalkState, fsDir: string, prefix: string): Promise<string | null> {
   const listed = await state.env.listDir(fsDir, state.context);
   if (!listed.ok) {
-    return state.rootMode && listed.error.code === "permission_denied" ? null : listed.error.message;
+    return listed.error.code === "permission_denied" ? null : listed.error.message;
   }
   const entries = listed.value.toSorted((a, b) => compareCodeUnits(a.name, b.name));
   for (const { name, kind, size } of entries) {
-    if (
-      state.rootMode &&
-      (SKIP_DIRS.has(name) ||
-        (prefix === "" && (HOST_DOTFILES.has(name) || (!state.workspace && isReservedWorkspacePath(name)))))
-    ) {
-      continue;
-    }
+    if (SKIP_DIRS.has(name) || (prefix === "" && HOST_DOTFILES.has(name))) continue;
     if (name.includes("\\")) return `${name} holds a backslash, which no deliverable path may`;
     const rel = prefix === "" ? name : `${prefix}/${name}`;
     const fsPath = `${fsDir}/${name}`;
@@ -160,7 +126,7 @@ async function walkDir(state: WalkState, fsDir: string, prefix: string): Promise
       const fault = await walkDir(state, fsPath, rel);
       if (fault !== null) return fault;
     } else if (kind === "file") {
-      const given = state.rootMode ? state.seeded[rel] : undefined;
+      const given = state.seeded[rel];
       const tooBig = `${fsPath} is larger than the ${String(state.remaining)} bytes allowed`;
       if (size > (given === undefined ? state.remaining : DELIVERABLES.bytes)) return tooBig;
       const read = await readStart(
@@ -171,7 +137,7 @@ async function walkDir(state: WalkState, fsDir: string, prefix: string): Promise
         state.context,
       );
       if (!read.ok) {
-        if (state.rootMode && read.error.code === "permission_denied") continue;
+        if (read.error.code === "permission_denied") continue;
         return read.error.message;
       }
       const bytes = read.value;
@@ -181,96 +147,10 @@ async function walkDir(state: WalkState, fsDir: string, prefix: string): Promise
         return `the folder holds more than ${String(DELIVERABLES.count)} files`;
       state.remaining -= bytes.length;
       state.files.push({ path: rel, bytes });
-    } else if (!state.rootMode) {
-      return `${rel} is a symlink or is not a regular file or directory`;
     }
   }
   return null;
 }
-
-async function captureDeliverables(
-  env: ExecutionEnv,
-  seeded: Readonly<Record<string, string>>,
-  workspace: boolean,
-  context: Context,
-): Promise<{ readonly files: readonly AnswerFile[] } | { readonly fault: string }> {
-  let useFolder = false;
-  if (!workspace) {
-    const folder = await env.fileInfo(DELIVERABLES.folder, context);
-    if (folder.ok) {
-      if (folder.value.kind !== "directory") {
-        return { fault: `${DELIVERABLES.folder} is a symlink or is not a directory` };
-      }
-      const entries = await env.listDir(DELIVERABLES.folder, context);
-      if (!entries.ok) return { fault: entries.error.message };
-      useFolder = entries.value.length > 0;
-    } else if (folder.error.code !== "not_found") {
-      return { fault: folder.error.message };
-    }
-  }
-  const state: WalkState = {
-    env,
-    context,
-    rootMode: !useFolder,
-    workspace,
-    seeded,
-    files: [],
-    remaining: DELIVERABLES.bytes,
-  };
-  const fault = await walkDir(state, useFolder ? DELIVERABLES.folder : ".", "");
-  return fault === null ? { files: capturedBuffers(state.files) } : { fault };
-}
-
-const MAX_HOOK_NUDGES = 2;
-const BEFORE_SUBMIT_SECONDS = 30;
-
-export const BEFORE_SUBMIT = {
-  seconds: BEFORE_SUBMIT_SECONDS,
-  bytes: 4096,
-  held: 8192,
-  nudgePrefix: BEFORE_SUBMIT_NUDGE_PREFIX,
-  format: (exitCode: number | null, output: string): string | null => {
-    if (exitCode === 0) return null;
-    const { shown } = boundText(output.trim(), BEFORE_SUBMIT.bytes);
-    return shown === "" ? `hook exited with status ${String(exitCode ?? "unknown")}` : shown;
-  },
-  run: async (
-    env: Pick<ExecutionEnv, "exec">,
-    command: string,
-    context: Context,
-    timeout = BEFORE_SUBMIT_SECONDS,
-  ): Promise<string | null> => {
-    let out = "";
-    const onOutput = (chunk: string) => {
-      out = (out + chunk).slice(0, BEFORE_SUBMIT.held);
-    };
-    const ran = await env.exec(command, { timeout, onOutput }, context).catch(() => null);
-    return ran?.ok === true ? BEFORE_SUBMIT.format(ran.value.exitCode, out) : null;
-  },
-  gate: (
-    beforeSubmit: ((context: Context) => Promise<string | null>) | undefined,
-    remainingTurns?: () => number | undefined,
-    remainingWallSeconds?: () => number | undefined,
-  ) => {
-    const warnings = new Set<string>();
-    return async (context: Context): Promise<ToolExecutionResult | null> => {
-      if (
-        beforeSubmit === undefined ||
-        warnings.size >= MAX_HOOK_NUDGES ||
-        (remainingTurns?.() ?? Number.POSITIVE_INFINITY) <= 1 ||
-        (remainingWallSeconds?.() ?? Number.POSITIVE_INFINITY) <= BEFORE_SUBMIT.seconds
-      )
-        return null;
-      const notice = await beforeSubmit(context);
-      if (context.abortSignal?.aborted === true) throw new Error("The solve was cancelled.");
-      if (notice === null || warnings.has(notice)) return null;
-      warnings.add(notice);
-      return text(
-        `${BEFORE_SUBMIT.nudgePrefix} (check ${String(warnings.size)} of ${String(MAX_HOOK_NUDGES)}):\n${notice}\nAddress any real issue and call submit again.`,
-      );
-    };
-  },
-} as const;
 
 async function deletedSeeded(
   env: ExecutionEnv,
@@ -287,56 +167,27 @@ async function deletedSeeded(
 
 async function readSubmittedAnswer(
   env: ExecutionEnv,
-  contract: Contract,
   seeded: Readonly<Record<string, string>>,
   context: Context,
 ): Promise<
-  { readonly answer: JsonValue; readonly files: readonly AnswerFile[] } | { readonly blocked: string }
+  { readonly answer: JsonObject; readonly files: readonly AnswerFile[] } | { readonly blocked: string }
 > {
-  const workspace = isWorkspaceContract(contract);
-  const captured = await captureDeliverables(env, seeded, workspace, context);
-  if ("fault" in captured) {
-    return { blocked: `Submit blocked: submission could not be read: ${captured.fault}` };
-  }
-  if (workspace) {
-    const deleted = await deletedSeeded(env, seeded, context);
-    const answer: JsonObject = {
-      files: captured.files.map(({ path }) => path),
+  const state: WalkState = { env, context, seeded, files: [], remaining: DELIVERABLES.bytes };
+  const fault = await walkDir(state, ".", "");
+  if (fault !== null) return { blocked: `Submit blocked: submission could not be read: ${fault}` };
+  const files = capturedBuffers(state.files);
+  const deleted = await deletedSeeded(env, seeded, context);
+  return {
+    answer: {
+      files: files.map(({ path }) => path),
       ...keyIfDefined("deleted", deleted.length > 0 ? deleted : undefined),
-    };
-    return { answer, files: captured.files };
-  }
-  const raw = await readStart(env, ANSWER_FILE, ANSWER_MAX_BYTES + 1, undefined, context);
-  if (!raw.ok) {
-    return {
-      blocked:
-        raw.error.code === "not_found"
-          ? `Submit blocked: there is no ${ANSWER_FILE} in your working directory. Write your answer there as JSON, in the format ${ANSWER_FORMAT_FILE} gives, then submit again.`
-          : `Submit blocked: submission could not be read: ${raw.error.message}`,
-    };
-  }
-  const read = answerIn(raw.value, contract);
-  return "fault" in read
-    ? { blocked: `Submit blocked: ${ANSWER_FILE} ${read.fault}` }
-    : { answer: read.answer, files: captured.files };
+    },
+    files,
+  };
 }
 
-export function submitTool(
-  desk: Desk,
-  contract: Contract,
-  seeded: Readonly<Record<string, string>> = {},
-  beforeSubmit?: (context: Context) => Promise<string | null>,
-  budget?: {
-    readonly remainingTurns?: () => number | undefined;
-    readonly remainingWallSeconds?: () => number | undefined;
-  },
-): AgentTool {
-  const workspace = isWorkspaceContract(contract);
-  const pause = BEFORE_SUBMIT.gate(beforeSubmit, budget?.remainingTurns, budget?.remainingWallSeconds);
+export function submitTool(desk: Desk, seeded: Readonly<Record<string, string>> = {}): AgentTool {
   let pending: Promise<unknown> = Promise.resolve();
-  const tail = `at most ${String(DELIVERABLES.count)} files and ${String(DELIVERABLES.bytes)} bytes in total, refusing ${
-    workspace ? "" : `symlinks in ${DELIVERABLES.folder}/, `
-  }special files and excess files or bytes with a reason. An accepted submit ends the task and returns no verdict. If you judge the task malformed, so that no answer could meet it as posed, give malformed instead, saying why: that ends the task with no answer read.`;
   const runSubmit = async (
     { malformed }: { readonly malformed?: string | undefined },
     api: ToolExecutionApi,
@@ -349,9 +200,7 @@ export function submitTool(
     if (desk.flagged !== undefined) return ending(text("Flagged."));
     const { env } = api;
     if (env === undefined) throw new Error("submit requires an execution environment");
-    const paused = await pause(context);
-    if (paused !== null) return paused;
-    const prepared = await readSubmittedAnswer(env, contract, seeded, context);
+    const prepared = await readSubmittedAnswer(env, seeded, context);
     if ("blocked" in prepared) return text(prepared.blocked);
     if (prepared.files.length > 0) desk.files = prepared.files;
     desk.submitted = prepared.answer;
@@ -359,10 +208,8 @@ export function submitTool(
   };
   return tool({
     name: "submit",
-    description: workspace
-      ? `Submit your completed workspace files. Submit captures regular files you created or modified in your working directory, ${tail}`
-      : `Send ${ANSWER_FILE} from your working directory as your answer. It holds the answer as JSON, in the format ${ANSWER_FORMAT_FILE} gives. A file that does not is refused with the reason, and you may submit again. Submit also captures regular deliverable files you wrote or modified in your working directory (or under ${DELIVERABLES.folder}/ when that folder is used), ${tail}`,
-    parameters: submitParameters(workspace),
+    description: `Submit your completed workspace files. Submit captures regular files you created or modified in your working directory, at most ${String(DELIVERABLES.count)} files and ${String(DELIVERABLES.bytes)} bytes in total, refusing special files and excess files or bytes with a reason. An accepted submit ends the task and returns no verdict. If you judge the task malformed, so that no answer could meet it as posed, give malformed instead, saying why: that ends the task with no answer read.`,
+    parameters: SUBMIT_PARAMETERS,
     execute: (args, api, context) => {
       const next = pending.then(() => runSubmit(args, api, context));
       pending = next.catch(() => undefined);
@@ -371,9 +218,29 @@ export function submitTool(
   });
 }
 
+function readLists(parameters: TSchema, args: JsonObject): JsonObject {
+  const fields = asRecord(asRecord(parameters)?.properties) ?? {};
+  return Object.fromEntries(
+    Object.entries(args).map(([name, value]) => {
+      const type = asRecord(fields[name])?.type;
+      const read = type === "array" || type === "object" ? decodedJsonText(value) : value;
+      return [name, isRecord(read) || Array.isArray(read) ? read : value];
+    }),
+  );
+}
+
 export function tool<Parameters extends TSchema>(definition: ToolRegistration<Parameters>): AgentTool {
   return defineTool({
     ...definition,
+    prepareArguments: (given) => {
+      const record = asRecord(given);
+      const args = record === null ? given : readLists(definition.parameters, record);
+      // SAFETY: the caller checks these arguments against the tool's schema before it runs the tool.
+      return (
+        definition.prepareArguments?.(args) ??
+        (args as ReturnType<NonNullable<typeof definition.prepareArguments>>)
+      );
+    },
     execute: async (args, api, context) => {
       const result = await definition.execute(args, api, context);
       if (result.kind !== undefined) return result;
@@ -422,6 +289,15 @@ export function ending<Result extends ToolExecutionResult>(result: Result): Resu
   return { ...result, control: { terminate: true } };
 }
 
+type Executed = Awaited<ReturnType<AgentTool["execute"]>>;
+
+export function withLine(result: Executed, api: ToolExecutionApi, line: string): Executed {
+  if (result.output !== undefined)
+    return { ...result, output: [...result.output, { type: "text", text: line }] };
+  api.output(`\n${line}`);
+  return result;
+}
+
 export function endingWith(each: AgentTool, line: (id: string) => string | Promise<string>): AgentTool {
   return {
     ...each,
@@ -443,30 +319,23 @@ export function endingWith(each: AgentTool, line: (id: string) => string | Promi
   };
 }
 
-export function sendMessage<const Target extends string>(options: {
-  readonly recipients: readonly [Target, ...Target[]];
-  readonly description: string;
-  readonly deliver: (to: Target, message: string) => void | Promise<void>;
-}): AgentTool {
-  const { recipients, deliver } = options;
-  return tool({
+export const sendMessage = <To extends string>(
+  recipients: readonly [To, ...To[]],
+  description: string,
+  deliver: (message: string, to: To) => void,
+): AgentTool =>
+  tool({
     name: "send_message",
-    description: options.description,
+    description,
     parameters: Type.Object({
-      to: Type.Optional(
-        Type.Union(
-          recipients.map((name) => Type.Literal(name)),
-          { default: recipients[0] },
-        ),
-      ),
+      to: Type.Union(recipients.map((each) => Type.Literal(each))),
       message: Type.String({ pattern: "\\S" }),
     }),
-    execute: async ({ to = recipients[0], message }) => {
-      await deliver(to, message.trim());
+    execute: async ({ to, message }) => {
+      deliver(message.trim(), to);
       return text("Message submitted.");
     },
   });
-}
 
 const TAVILY_URL = "https://api.tavily.com/search";
 const SEARCH_TIMEOUT_MS = 20_000;
@@ -617,60 +486,11 @@ function assembleCodingTools(
   ];
 }
 
-const optionOf = (property: string) =>
-  property
-    .replaceAll(/([A-Z])([A-Z][a-z])/gu, "$1-$2")
-    .replaceAll(/([a-z0-9])([A-Z])/gu, "$1-$2")
-    .toLowerCase()
-    .replaceAll(/[_-]+/gu, "-")
-    .replaceAll(/^-|-$/gu, "");
-
-function extractOptions({ name, description, parameters }: ProgramTool) {
-  const schema = asRecord(parameters) ?? {};
-  const fields = Object.entries(asRecord(schema.properties) ?? {});
-  const required = new Set(Array.isArray(schema.required) ? schema.required : []);
-  const claimed = new Set(fields.map(([property]) => optionOf(property)));
-  const used = new Set(["help"]);
-  const options = fields.map(([property, field]) => {
-    const base = optionOf(property);
-    let cliName = base;
-    let suffix = 2;
-    while (used.has(cliName) || (cliName !== base && claimed.has(cliName))) {
-      cliName = `${base}-${String(suffix++)}`;
-    }
-    used.add(cliName);
-    const { type, description: help, enum: choices } = asRecord(field) ?? {};
-    return { property, cliName, required: required.has(property), type, description: help, choices };
-  });
-  return { name, description, options };
-}
-
-export function submitHookCommand(
-  staged: string,
-  hook: string,
-  inputs: Readonly<Record<string, string>> | undefined,
-): string {
-  if (inputs === undefined) return shellQuote(hook);
-  mkdirSync(staged, { recursive: true });
-  const manifest = join(staged, "inputs.json");
-  replaceFile(manifest, capturedJsonStringify(inputs));
-  return `ANA_INPUTS=${shellQuote(manifest)} ${shellQuote(hook)}`;
-}
-
-export function installToolCli(staged: string, tools: readonly ProgramTool[]): string {
-  const bin = toolCliDir(staged);
-  mkdirSync(bin, { recursive: true });
-  writeFileSync(join(bin, "ana-tool"), CLI, { mode: 0o755 });
-  replaceFile(join(bin, "tools.json"), capturedJsonStringify(tools.map(extractOptions)));
-  return bin;
-}
-
 export function codingTools(
   sandbox: CommandSandbox,
   selected: readonly CodingTool[],
   programs: readonly ProgramTool[] = [],
 ): AgentTool[] {
-  if (programs.length > 0 && selected.includes("bash")) installToolCli(sandbox.dirs.staged, programs);
   return assembleCodingTools(bashTool(sandbox), selected, programs);
 }
 

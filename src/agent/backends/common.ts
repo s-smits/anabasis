@@ -90,6 +90,7 @@ export function toolServer<T extends Pick<Tool, "name" | "description" | "parame
     name: tool,
     description,
     inputSchema: { type: "object" as const, ...asRecord(parameters) },
+    _meta: { "anthropic/maxResultSizeChars": 500_000 },
   }));
   server.server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: listed }));
   server.server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {

@@ -3,11 +3,16 @@ import { asRecord, isBoolean, isString } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
 import { decodeOutput, runCaptured, runSync } from "#src/meta/subprocess.ts";
-import { pinnedPythonDir, TOOLCHAIN_HOME_ROOTS, toolchainBins } from "#src/sandbox/toolchain.ts";
+import {
+  pinnedPythonDir,
+  PYTHON_PROBE,
+  TOOLCHAIN_HOME_ROOTS,
+  toolchainBins,
+} from "#src/sandbox/toolchain.ts";
 import { scanText } from "../secrets/scan.ts";
 import { type Host, hostsOf, isLocalOnly, ownName, quoted, shellOn } from "./host-config.ts";
 import { type Env, liveEverywhere } from "./logins.ts";
-import { type HostPython, PYTHON_PROBE, pythonIn } from "./receipt.ts";
+import { type HostPython, pythonIn } from "./receipt.ts";
 import { HERE } from "./registry.ts";
 import { carriedTo } from "./snapshots.ts";
 

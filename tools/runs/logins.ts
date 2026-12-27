@@ -20,9 +20,9 @@ import {
 import { join } from "#src/meta/path.ts";
 import { errorMessage, parseArgs, runtimeProcess, warn } from "#src/meta/process.ts";
 import { runSync, zeroExitText } from "#src/meta/subprocess.ts";
-import { type Bench, benchesOf, type Host, shellOn, shellPath } from "./host-config.ts";
+import { argsOf, type Bench, benchesOf, type Host, shellOn, shellPath } from "./host-config.ts";
 import { ANTIGRAVITY, CODEX, countedAgainst, type Live, liveHere, liveOf, seatFlagsOf } from "./receipt.ts";
-import { archived, HERE, isCampaign, remember } from "./registry.ts";
+import { archived, flagOf, HERE, remember } from "./registry.ts";
 import { asked } from "./snapshots.ts";
 
 interface Window {
@@ -145,8 +145,11 @@ export const allowedLogins = (env: Env): string[] => {
   );
 };
 
-export const keepsItself = (env: Env, login: string | undefined): boolean =>
-  env.ANA_KEEP !== "off" && login !== undefined && allowedLogins(env).some((other) => other !== login);
+export const keepsItself = (env: Env, login: string | undefined, flags: readonly string[]): boolean =>
+  env.ANA_KEEP !== "off" &&
+  flagOf(flags, "--moves") === undefined &&
+  login !== undefined &&
+  allowedLogins(env).some((other) => other !== login);
 
 export const plainOnly = (env: Env): boolean => allowedLogins(env).length === 0 && hasText(env[TOKEN]);
 
@@ -224,7 +227,8 @@ export function startRefusal(
   name: string,
 ): string | null {
   if (payer === undefined) return null;
-  if (counted.unasked.length > 0) return uncounted(counted.unasked);
+  const unasked = HOST_PAYERS.has(payer) ? counted.unasked.filter((each) => each === host) : counted.unasked;
+  if (unasked.length > 0) return uncounted(unasked);
   const others = countedAgainst(counted.live, name);
   return atCap(env, [payer], others).size > 0
     ? `login ${payer} is at its live-run cap across the fleet (ANA_LOGIN_RUNS, ANA_LOGIN_SUBS)`
@@ -449,10 +453,7 @@ export function asGathered(
   { live, unasked }: { live: Live[]; unasked: string[] },
   copies = archived(),
 ): { live: Live[]; unasked: string[] } {
-  const gathered = unasked.map((host) => ({
-    host,
-    own: copies.filter((run) => run.archived === host && isCampaign(run)),
-  }));
+  const gathered = unasked.map((host) => ({ host, own: copies.filter((run) => run.archived === host) }));
   return {
     live: [...live, ...gathered.flatMap(({ host, own }) => liveHere(host, [], own))],
     unasked: gathered.flatMap(({ host, own }) => (own.length === 0 ? [host] : [])),
@@ -546,11 +547,7 @@ function formatReading(
 }
 
 export async function logins(args: readonly string[], readUsage = readLogins): Promise<void> {
-  const { values, positionals } = parseArgs({
-    args: [...args],
-    allowPositionals: true,
-    options: { json: FLAG, open: FLAG, closed: FLAG, all: FLAG },
-  });
+  const { values, positionals } = argsOf(args, { json: FLAG, open: FLAG, closed: FLAG, all: FLAG });
   const { env } = runtimeProcess;
   const table = loginTable(env);
   const numbered = loginsIn(env);

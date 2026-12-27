@@ -12,12 +12,16 @@ import {
 import { affords, type AgentConfig, draftOf, flying, openingOf } from "#src/campaign/opening.ts";
 import { DEFECTS_AFTER_FREEZE, INSTRUMENT_MISMATCH, unaudited } from "#src/campaign/scheduler.ts";
 import { type Draft, draftContentDigest, type DraftReading } from "#src/examiner/draft.ts";
+import { markAnswer } from "#src/audit/judge.ts";
+import { hasJudge } from "#src/kernel/contract.ts";
 import { referenceTrial } from "#src/examiner/record.ts";
 import { examine, type Examined, type Session } from "#src/examiner/session.ts";
 import { checkerDigest, frozenChecker } from "#src/kernel/acceptance.ts";
 import { eventsOf, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { nonRetryableProvider } from "#src/kernel/solve.ts";
-import { isString, keyIfDefined } from "#src/meta/json-shape.ts";
+import { calibrationsOf } from "#src/kernel/solves.ts";
+import type { Task } from "#src/kernel/verify.ts";
+import { isString, keyIfDefined, textOf } from "#src/meta/json-shape.ts";
 import { basename, dirname, join } from "#src/meta/path.ts";
 import { errorMessage, parseArgs } from "#src/meta/process.ts";
 import { pooled } from "#src/meta/subprocess.ts";
@@ -56,7 +60,8 @@ interface DraftReview {
   readonly lane: ReturnType<typeof rubricLaneOf>;
 }
 
-const MAX_AUDITS = 3;
+const MAX_AUDITS = 5;
+const MAX_TRIALS = 2;
 const OPTIONS = {
   name: { type: "string" },
   session: { type: "string" },
@@ -80,14 +85,25 @@ const isRetryableAuditError = (error: string | null): error is string =>
 const seenInstrument = (seen: DraftSeen): string =>
   draftInstrumentDigest(seen.contract, { checks: seen.checks, tools: join(seen.bundle, ".toolchain") });
 
+const sandboxOf = ({ checks, bundle }: Pick<DraftSeen, "checks" | "bundle">) => ({
+  repoRoot: REPO,
+  otherTrees: worktreesOf(REPO),
+  engines: { checks, tools: join(bundle, ".toolchain") },
+});
+
 function referenceTrialOf(
   log: string,
   session: string,
   setting: AskedSetting,
-  scripted?: Scripted["solver"],
+  scripted: Scripted["solver"] | undefined,
+  marker: AuditorConfig | null,
 ) {
   const name = basename(dirname(log));
-  return async (seen: Omit<DraftSeen, "controls" | "reading">, signal?: AbortSignal): Promise<void> => {
+  return async (
+    seen: Omit<DraftSeen, "controls" | "reading">,
+    signal?: AbortSignal,
+    subset: readonly Task[] = seen.tasks,
+  ): Promise<void> => {
     const events = readCompact(log, TRACE_KINDS);
     const { solver, limits } = setting.named;
     const by = { ...testSolverOf({ name, solver }, events), ...scripted, side: "calibrate" } as const;
@@ -103,13 +119,20 @@ function referenceTrialOf(
       externalWebSearch: openingOf(events)?.externalWebSearch,
       verifierTools: seen.checker.tools,
     });
-    await pooled(seen.tasks, limits.concurrency, async (task) => {
+    await pooled(subset, limits.concurrency, async (task) => {
       if (signal?.aborted === true || !affords(log, 1)) return;
-      await flying(log, () => solveOnce(packageOf(seen.checks, task), harness, by, signal, session)).catch(
-        (error: unknown) => {
-          console.error(`the reference trial of ${task.taskId} stopped: ${errorMessage(error)}`);
-        },
-      );
+      const { checks, contract, bundle } = seen;
+      const packed = packageOf(checks, task);
+      await flying(log, async () => {
+        const { solve, ending } = await solveOnce(packed, harness, by, signal, session);
+        if (marker === null || ending.outcome === "non-result" || !hasJudge(contract.objective)) return;
+        await markAnswer(
+          { ...marker, ...keyIfDefined("kill", signal) },
+          { log, task: packed, contract, comparison: session, solve, sandbox: sandboxOf({ checks, bundle }) },
+        );
+      }).catch((error: unknown) => {
+        console.error(`the reference trial of ${task.taskId} stopped: ${errorMessage(error)}`);
+      });
     });
   };
 }
@@ -157,11 +180,7 @@ function draftAuditGate(
         earlier,
         ...keyIfDefined("previous", previous),
         log: given.log,
-        sandbox: {
-          repoRoot: REPO,
-          otherTrees: worktreesOf(REPO),
-          engines: { checks, tools: join(seen.bundle, ".toolchain") },
-        },
+        sandbox: sandboxOf(seen),
       },
     );
     if (review.verdict === "skipped" && review.error !== undefined) return clear;
@@ -225,7 +244,9 @@ async function recoverStandingDraft(
   const currentInstrument = checkerDigest(seen.checker);
   const needed = unaudited(events, currentInstrument);
   if (!isRetryableAuditError(needed) && needed !== INSTRUMENT_MISMATCH) return null;
-  const { faults: auditFaults } = await draftAuditGate({ ...given, session: priorSession })(seen);
+  const plain = plainAnswers(log);
+  plain.keep(seen, 0);
+  const { faults: auditFaults } = await draftAuditGate({ ...given, session: priorSession, plain })(seen);
   const afterError = unaudited(readCompact(log, TRACE_KINDS), currentInstrument);
   if (isRetryableAuditError(afterError)) throw auditFailure(afterError);
   const emit = (ended: Examined["ended"]): Examined => {
@@ -237,6 +258,36 @@ async function recoverStandingDraft(
   if (afterError !== null || auditFaults.length > 0) return emit("crashed");
   finishDraft(log, priorSession, seen, auditor !== null && reader !== null);
   return emit("stands");
+}
+
+function priorTrialLines(log: string, id: string): string[] {
+  const compact = readCompact(log, TRACE_KINDS);
+  const latestSession = new Map(
+    calibrationsOf(compact).map(({ start }) => [textOf(start.task), start.comparison] as const),
+  );
+  return [...referenceTrial(compact).lines.entries()].map(([task, line]) =>
+    latestSession.get(task) === id ? line : `${line} (from an earlier draft session)`,
+  );
+}
+
+function draftTrialGate(
+  log: string,
+  plain: ReturnType<typeof plainAnswers>,
+  trial: ReturnType<typeof referenceTrialOf> | null,
+) {
+  let trials = 0;
+  return async (seen: DraftSeen, home: string | undefined, signal: AbortSignal | undefined) => {
+    const halted = () => signal?.aborted === true;
+    if (trial === null || halted() || trials >= MAX_TRIALS) return null;
+    const changed = seen.tasks.filter((task) => !plain.hasTried(task));
+    if (changed.every((task) => plain.hasAttempted(task)) || !affords(log, changed.length)) return null;
+    trials += 1;
+    const from = read(log, TRACE_KINDS).length;
+    await trial(seen, signal, changed);
+    if (halted()) return null;
+    const told = plain.keep(seen, from, home);
+    return told.length === 0 ? null : told;
+  };
 }
 
 export async function runDraft(input: {
@@ -275,7 +326,7 @@ export async function runDraft(input: {
           model: modelNamed(reviewerModel),
           // SAFETY: `effort` is a pi thinking level validated by the backend on call.
           effort: (input.reviewer?.effort ?? recordedReviewer?.effort ?? "high") as ThinkingLevel,
-          models: hostSession({ webSearch: false, cacheTtl: "1h" }),
+          models: hostSession({ webSearch: false, cacheTtl: "5m" }),
         };
   const setting = input.setting ?? settingAsked({}, recordedSetting(events));
   const { wallSeconds, modelTurns } = setting.named.limits;
@@ -284,33 +335,23 @@ export async function runDraft(input: {
   const recovered = await recoverStandingDraft({ ...review, events, jobs });
   if (recovered !== null) return recovered;
   const solves = session === examine && (setting.named.solver ?? opening?.solver ?? null) !== null;
-  const trial = solves ? referenceTrialOf(log, id, setting, input.scripted?.solver) : null;
-  const tried = () => [...referenceTrial(readCompact(log, TRACE_KINDS)).lines.values()];
-  let offered = false;
-  let last: DraftSeen | undefined;
+  const marker = auditor === reviewDraft ? auditReader : null;
   const plain = plainAnswers(log);
+  const runTrial = draftTrialGate(
+    log,
+    plain,
+    solves ? referenceTrialOf(log, id, setting, input.scripted?.solver, marker) : null,
+  );
+  let last: DraftSeen | undefined;
   const auditClean = draftAuditGate({ ...review, session: id, plain });
   const reading = async (draft: Draft, home?: string, signal?: AbortSignal): Promise<DraftReading> => {
     const { faults, read: seen } = await draftReading(dirname(log), draft, jobs, home);
     last = seen;
     if (faults.length > 0 || seen === undefined) return { faults, notes: seen?.reading.notes ?? [] };
     const { notes } = seen.reading;
-    const halted = () => signal?.aborted === true;
-    const told = await plain.remark(seen, signal);
-    if (
-      trial !== null &&
-      !halted() &&
-      !offered &&
-      !referenceTrial(readCompact(log, TRACE_KINDS)).whole &&
-      affords(log, seen.tasks.length)
-    ) {
-      offered = true;
-      const from = read(log, TRACE_KINDS).length;
-      await trial(seen, signal);
-      told.push(...plain.keep(seen, from, home));
-    }
-    if (halted()) return { faults: ["draft session was aborted"], notes };
-    if (told.length > 0) return { faults, notes, trial: told };
+    const told = await runTrial(seen, home, signal);
+    if (told !== null) return { faults, notes, trial: told };
+    if (signal?.aborted === true) return { faults: ["draft session was aborted"], notes };
     return auditClean(seen, signal);
   };
   const model = modelNamed(examiner.model);
@@ -323,7 +364,7 @@ export async function runDraft(input: {
       prompt,
       previousFindings: () =>
         persistedDraftDefects(readCompact(log, TRACE_KINDS)).latest.map((f) => formatDraftFinding(f)),
-      trial: tried,
+      trial: () => priorTrialLines(log, id),
       lane: review.lane,
       budget: { modelTurns: modelTurns ?? null, minutes: wallSeconds / 60, solves: setting.solves },
       reading,

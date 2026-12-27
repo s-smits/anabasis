@@ -24,20 +24,13 @@ import {
 } from "#src/meta/json-shape.ts";
 import { basename, dirname, join, resolve } from "#src/meta/path.ts";
 import { compareCodeUnits } from "#src/meta/digest.ts";
-import {
-  campaignOriginKey,
-  CAMPAIGNS,
-  everyRun,
-  isCampaign,
-  type Run,
-  SEED_FILE,
-} from "#tools/runs/registry.ts";
+import { campaignOriginKey, CAMPAIGNS, everyRun, type Run, SEED_FILE } from "#tools/runs/registry.ts";
 import { logAcross, readableAcross } from "#tools/runs/snapshots.ts";
 
 export type Found = Pick<Run, "name" | "path" | "archived">;
 
 const [TAIL, NEWLINE, AT_OPEN, QUOTE] = [4096, 0x0a, Buffer.from(`{"at":"`, "utf8"), 0x22];
-const LEFT_OUT = ["sim-", "rh-", "test-"] as const;
+const isRehearsal = (name: string): boolean => /^(?:sim|rh|test)-/u.test(name);
 const TAIL_BUF = Buffer.allocUnsafe(TAIL);
 const BUILD_STARTED: EventKind = "build.started";
 const SAMPLE_MS = 15 * MINUTE_MS;
@@ -295,7 +288,7 @@ export function rawLocalLogs(home: string | null, repo?: string): (Found & { rea
         ];
   const found: (Found & { readonly seed?: boolean })[] =
     dirs === null || canonHome === null
-      ? everyRun(repo).filter(isCampaign)
+      ? everyRun(repo)
       : dirs.flatMap((dir) => [
           ...containedCampaignsIn(dir, canonHome),
           ...containedCampaignsIn(join(dir, CAMPAIGNS), canonHome),
@@ -339,7 +332,7 @@ export async function campaignLogs(
   if (home !== null || opts.localOnly === true) {
     const largest = new Map<string, Found & { readonly size: number }>();
     for (const { name, path, seed, archived } of rawLocalLogs(home, opts.repo)) {
-      if ((seed === true && !names.includes(name)) || LEFT_OUT.some((p) => name.startsWith(p))) continue;
+      if ((seed === true || isRehearsal(name)) && !names.includes(name)) continue;
       if (match !== null && !match(name)) continue;
       const { size } = statSync(path);
       const key = `${name}\0${headOriginKey(path) ?? path}`;
@@ -354,11 +347,12 @@ export async function campaignLogs(
   } else {
     all = (await readableAcross(names)).filter(
       (run) =>
-        (run.seed !== true || names.includes(run.name)) &&
-        !LEFT_OUT.some((p) => run.name.startsWith(p)) &&
+        ((run.seed !== true && !isRehearsal(run.name)) || names.includes(run.name)) &&
         (match === null || match(run.name)),
     );
   }
+  const unknown = match === null ? names.filter((name) => !all.some((found) => found.name === name)) : [];
+  if (unknown.length > 0) throw new Error(`no campaign is named ${unknown.join(", ")}: give the whole name`);
   return all.filter(({ name, path }) => {
     if (names.includes(name)) return true;
     if (match === null && names.length > 0) return false;

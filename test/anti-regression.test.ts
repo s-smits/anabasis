@@ -2,6 +2,7 @@ import { hashJsonValue } from "../src/meta/digest.ts";
 import { type Condition, settingId } from "../src/kernel/solves.ts";
 import { afterAll, describe, expect, it } from "bun:test";
 import {
+  aaBound,
   bufferCanaryStatus,
   jobBenchOverview,
   matchedActiveComparison,
@@ -9,11 +10,9 @@ import {
   recentSyntheses,
   resolveLocalLog,
   wilsonPct,
-  zeroAaBound,
 } from "#skills/anti-regression/scripts/checks.ts";
 import { canonicalPath, rawLocalLogs } from "#skills/main/logs.ts";
 import { loadRuns, runFromEvents } from "#skills/main/runs.ts";
-import { domainAlerts } from "#skills/run-improvement-campaign/scripts/wri2p2.ts";
 import { BARE_HARNESS_DIGEST } from "#tools/runs/bench-store.ts";
 import { compared, fixedIn, NO_LABELS, UNSETTLED } from "#src/campaign/comparison.ts";
 import { ablationPause } from "#src/campaign/opening.ts";
@@ -98,7 +97,6 @@ interface FixtureOpts {
   readonly nullSettingSolver?: boolean;
   readonly zeroPromo?: boolean;
   readonly extraZeroComps?: number;
-  readonly reverted?: boolean;
   readonly saturatedCount?: number;
   readonly withShortProviderWaitAndLatePromo?: boolean;
   readonly withCallGapMinutes?: boolean;
@@ -295,7 +293,6 @@ function makeCampaignLog(dir: string, opts: FixtureOpts): string {
   }
   if (opts.zeroPromo !== true && opts.ablationPaused !== true) {
     emit(100, "harness.promoted", { harness: h1, from: STARTER, rests: [{ comparison: "g-1" }] });
-    if (opts.reverted === true) emit(105, "harness.reverted", { harness: STARTER });
   }
   if (opts.withShortProviderWaitAndLatePromo === true) {
     emit(115, "campaign.waited", { for: "provider", ms: 15 * 60_000 });
@@ -428,7 +425,7 @@ describe("last-5 WRI syntheses wrapper", () => {
 });
 
 describe("resolution, active exposure, symlink containment, provenance, and population isolation", () => {
-  it("enforces receipt/log symlink containment, equal active exposure, provenance transfer filtering, same-origin dedup, and offline breakers", async () => {
+  it("enforces receipt/log symlink containment, equal active exposure, provenance transfer filtering, and same-origin dedup", async () => {
     const runsDir = join(root, "active-runs");
     lay(runsDir, { "README.txt": "ordinary file must not cause ENOTDIR\n" });
     const log = (name: string, opts: FixtureOpts) => makeCampaignLog(join(runsDir, name), opts);
@@ -440,7 +437,6 @@ describe("resolution, active exposure, symlink containment, provenance, and popu
       saturatedCount: 0,
       withShortProviderWaitAndLatePromo: true,
     });
-    log("buffer-reverted", { commit: HEAD_SHA, reverted: true });
     const codexLog = log("buffer-codex", { commit: HEAD_SHA, family: "openai-codex", zeroPromo: true });
     const callGapLog = log("buffer-callgap", { commit: HEAD_SHA, withCallGapMinutes: true });
     const seededLog = log("buffer-seeded-pinned", { commit: HEAD_SHA, seed: true });
@@ -589,86 +585,12 @@ describe("resolution, active exposure, symlink containment, provenance, and popu
     ]) {
       expect(secCPlain).toContain(want);
     }
-    expect([wilsonPct(8, 10), zeroAaBound(700), zeroAaBound(4000)]).toEqual([
+    expect([wilsonPct(8, 10), aaBound(0, 0), aaBound(0, 700), aaBound(1, 9)]).toEqual([
       "80.0% [49–94%]",
+      "0/0",
       "0/700 (<= 0.5%)",
-      "0/4000 (< 0.1%)",
+      "1/9 (<= 43.0%)",
     ]);
-
-    const liveDir = join(root, "offline-unfinished");
-    const lv = (name: string, o: Partial<FixtureOpts>) => ({
-      name,
-      tree: liveDir,
-      path: makeCampaignLog(join(liveDir, name), {
-        commit: HEAD_SHA,
-        project: "jobstat-fresh",
-        zeroPromo: true,
-        ...o,
-      }),
-      end: "comparison.reported" as const,
-    });
-    const doneOne = lv("jobstat-done-1", { extraZeroComps: 3 });
-    writeFileSync(doneOne.path, readFileSync(doneOne.path, "utf8").replace('"project":"jobstat-fresh",', ""));
-    const doneCopy = putFile(
-      join(liveDir, "jobstat-done-copy", "log.jsonl"),
-      readFileSync(doneOne.path, "utf8"),
-    );
-    const promoted = lv("jobstat-z-promoted", { zeroPromo: false, baseIso: "2026-12-09T00:00:00.000Z" });
-    const stalePre = putFile(
-      join(liveDir, "jobstat-a-stale", "log.jsonl"),
-      `${readFileSync(promoted.path, "utf8").split("\n").slice(0, 8).join("\n")}\n`,
-    );
-    const drifted = lv("jobstat-z-drifted", { baseIso: "2026-12-10T12:00:00.000Z" });
-    writeFileSync(
-      drifted.path,
-      readFileSync(drifted.path, "utf8").replace("buffer test prompt", "drifted prompt"),
-    );
-    const revertedDone = lv("jobstat-rev-done", { zeroPromo: false, reverted: true, extraZeroComps: 3 });
-    const preRevLines = readFileSync(revertedDone.path, "utf8").trim().split("\n");
-    const preRevCopy = putFile(
-      join(liveDir, "jobstat-a-prerev", "log.jsonl"),
-      `${preRevLines.slice(0, -2).join("\n")}\n`,
-    );
-    const revBreaker = domainAlerts(
-      [
-        doneOne,
-        revertedDone,
-        { name: "jobstat-a-prerev", tree: liveDir, path: preRevCopy, end: "comparison.reported" },
-      ],
-      new Set(["jobstat"]),
-      Date.parse("2026-12-11T00:00:00.000Z"),
-      null,
-      true,
-    );
-    expect(revBreaker.some((a) => a.startsWith("breaker · jobstat"))).toBe(true);
-    const breakerRows = [
-      lv("jobstat-live-1", { extraZeroComps: 2, unsettled: true, stoppedObservation: true }),
-      lv("jobstat-live-2", { extraZeroComps: 2, unsettled: true, stoppedObservation: true }),
-      doneOne,
-      { name: "jobstat-done-copy", tree: liveDir, path: doneCopy, end: "comparison.reported" as const },
-      lv("jobstat-conflict", { project: "truss-fresh", extraZeroComps: 3 }),
-    ];
-    expect(
-      domainAlerts(
-        breakerRows,
-        new Set(["jobstat", "truss"]),
-        Date.parse("2026-12-11T00:00:00.000Z"),
-        null,
-        true,
-      ).filter((a) => a.startsWith("breaker ·")),
-    ).toEqual([]);
-    const driftAlerts = domainAlerts(
-      [
-        promoted,
-        { name: "jobstat-a-stale", tree: liveDir, path: stalePre, end: "comparison.reported" },
-        drifted,
-      ],
-      new Set(["jobstat"]),
-      Date.parse("2026-12-11T00:00:00.000Z"),
-      null,
-      true,
-    );
-    expect(driftAlerts.some((a) => a.startsWith("prompt-drift · jobstat"))).toBe(true);
   });
 });
 
@@ -889,8 +811,6 @@ describe("per-family Buffer canary, local-only CLI, and fail-closed validation",
       c("buffer-spoof", { commit: HEAD_SHA, project: "truss-fresh" }),
       c("buffer-unsettled", { commit: HEAD_SHA, unsettled: true }),
       c("buffer-no-aa", { commit: HEAD_SHA, noPoweredAA: true }),
-      c("buffer-aa-bad", { commit: HEAD_SHA, aaFalseStep: true }),
-      c("buffer-reverted", { commit: HEAD_SHA, reverted: true }),
       badReceipt,
       missingCommit,
       corruptProof,
@@ -904,6 +824,11 @@ describe("per-family Buffer canary, local-only CLI, and fail-closed validation",
       bufferCanaryStatus(HEAD_SHA, list).lines.find((l) => l.family === "claude")?.ok;
     for (const bad of invalids) expect(claudeOk([bad]), bad.name).toBe(false);
     expect(claudeOk([withPublicSeedDir])).toBe(true);
+    const stepped = bufferCanaryStatus(HEAD_SHA, [
+      c("buffer-aa-step", { commit: HEAD_SHA, aaFalseStep: true }),
+    ]).lines.find((l) => l.family === "claude");
+    expect(stepped?.ok).toBe(true);
+    expect(stepped?.line).toContain("A/A 1/1");
 
     const claudeOnly = bufferCanaryStatus(
       HEAD_SHA,

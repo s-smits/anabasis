@@ -1,4 +1,4 @@
-import { compareCodeUnits, hashJsonValue, sha256, treeContent } from "#src/meta/digest.ts";
+import { carriedTreeDigest, compareCodeUnits, sha256 } from "#src/meta/digest.ts";
 import {
   assertContainedNoSymlink,
   hasEscapingSymlinkInTree,
@@ -235,35 +235,37 @@ export function readConditionLock(store: string, arm: string): LockState {
   };
 }
 
+export function joinedConditionLock(store: string, arm: string, next: ConditionLock): ConditionLock {
+  const existing = readConditionLock(store, arm);
+  if (existing.status === "corrupt") {
+    throw new Error(`${arm}: corrupt ${CONDITION_LOCK_FILE}; refusing to mix conditions`);
+  }
+  if (existing.status !== "ok") return next;
+  const prev = existing.lock;
+  const mismatch = LOCK_EQUALITY_FIELDS.find((k) => prev[k] !== next[k]);
+  if (mismatch !== undefined) {
+    throw new Error(
+      `${arm}: condition lock mismatch on '${mismatch}' (locked ${capturedJsonStringify(prev[mismatch]) ?? "undefined"} vs ${capturedJsonStringify(next[mismatch]) ?? "undefined"})`,
+    );
+  }
+  const mergedRubrics = { ...prev.rubrics, ...next.rubrics };
+  for (const [t, h] of Object.entries(next.rubrics ?? {})) {
+    if (prev.rubrics?.[t] !== undefined && prev.rubrics[t] !== h) {
+      throw new Error(`${arm}: rubric hash mismatch for ${t} against locked condition`);
+    }
+  }
+  return {
+    ...prev,
+    ...(next.maxUsd === undefined ? {} : { maxUsd: prev.maxUsd ?? next.maxUsd }),
+    ...(next.peer === undefined ? {} : { peer: prev.peer ?? next.peer }),
+    ...(Object.keys(mergedRubrics).length === 0 ? {} : { rubrics: mergedRubrics }),
+  };
+}
+
 export function writeConditionLock(store: string, arm: string, next: ConditionLock): ConditionLock {
   const dir = assertContainedNoSymlink(store, join(store, "judged", arm));
   return withFileLock(join(dir, ".condition.lock"), () => {
-    const existing = readConditionLock(store, arm);
-    if (existing.status === "corrupt") {
-      throw new Error(`${arm}: corrupt ${CONDITION_LOCK_FILE}; refusing to mix conditions`);
-    }
-    let written = next;
-    if (existing.status === "ok") {
-      const prev = existing.lock;
-      const mismatch = LOCK_EQUALITY_FIELDS.find((k) => prev[k] !== next[k]);
-      if (mismatch !== undefined) {
-        throw new Error(
-          `${arm}: condition lock mismatch on '${mismatch}' (locked ${capturedJsonStringify(prev[mismatch]) ?? "undefined"} vs ${capturedJsonStringify(next[mismatch]) ?? "undefined"})`,
-        );
-      }
-      const mergedRubrics = { ...prev.rubrics, ...next.rubrics };
-      for (const [t, h] of Object.entries(next.rubrics ?? {})) {
-        if (prev.rubrics?.[t] !== undefined && prev.rubrics[t] !== h) {
-          throw new Error(`${arm}: rubric hash mismatch for ${t} against locked condition`);
-        }
-      }
-      written = {
-        ...prev,
-        ...(next.maxUsd === undefined ? {} : { maxUsd: prev.maxUsd ?? next.maxUsd }),
-        ...(next.peer === undefined ? {} : { peer: prev.peer ?? next.peer }),
-        ...(Object.keys(mergedRubrics).length === 0 ? {} : { rubrics: mergedRubrics }),
-      };
-    }
+    const written = joinedConditionLock(store, arm, next);
     replaceFile(join(dir, CONDITION_LOCK_FILE), `${capturedJsonStringify(written, null, 2)}\n`);
     return written;
   });
@@ -310,7 +312,7 @@ export function verifyLocalExport(
     !isContainedRealDir(treeDir, join(harnessDir, "agent"));
   if (wantDigest !== undefined && !isSyncedPartial) {
     if (!isContainedRealDir(treeDir, harnessDir)) return "missing harness/ for exportDigest";
-    const actual = hashJsonValue(treeContent(harnessDir));
+    const actual = carriedTreeDigest(harnessDir);
     if (actual !== wantDigest) return `exportDigest mismatch (${actual.slice(0, 8)})`;
   }
   return null;

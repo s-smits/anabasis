@@ -808,10 +808,42 @@ describe("where each task and harness stands", () => {
     };
     for (const kind of Object.keys(told))
       appendFileSync(join(dir, "log.jsonl"), `${capturedJsonStringify({ ...said, kind })}\n`);
+    appendFileSync(
+      join(dir, "log.jsonl"),
+      `${capturedJsonStringify({
+        at: "2026-12-19T22:00:02.000Z",
+        kind: "referee.practice",
+        data: { reader: "practice-g-1-before-2-work", turns: 3, cut: true },
+      })}\n${capturedJsonStringify({
+        at: "2026-12-19T22:00:03.000Z",
+        kind: "referee.batch",
+        data: { reviewed: [], repaired: 0, returned: 0, error: "check-quartz failed" },
+      })}\n${capturedJsonStringify({
+        at: "2026-12-19T22:00:04.000Z",
+        kind: "referee.batch",
+        data: { reviewed: ["v1"], repaired: 1, returned: 0, walled: true, error: "session-wall" },
+      })}\n${capturedJsonStringify({
+        at: "2026-12-19T22:00:05.000Z",
+        kind: "campaign.move",
+        data: { move: "draft", why: "re-auditing the frozen draft: PLANTED-DRAFT-ERROR" },
+      })}\n`,
+    );
     const key = `${root.split("/").at(-1) ?? ""}/${fixture.name}`;
     const timeline = await ask("log", { key }, "default", root);
     expect(timeline.status).toBe(200);
-    expect(timeline.answer.rows.slice(-4).map(({ what }) => what)).toEqual(Object.values(told));
+    expect(timeline.answer.rows.slice(-8).map(({ what }) => what)).toEqual([
+      ...Object.values(told),
+      "Practice audit · work · before · recheck · 3 turns · cut",
+      "New tasks attacked · failed",
+      "New tasks attacked · 1 stand · 1 repaired · 0 returned · failed",
+      "Move: draft",
+    ]);
+    const examTimeline = await ask("log", { key }, "exam", root);
+    expect(examTimeline.answer.rows.slice(-3).map(({ what }) => what)).toEqual([
+      "New tasks attacked · check-quartz failed",
+      "New tasks attacked · 1 stand · 1 repaired · 0 returned · session-wall",
+      "Move: draft · re-auditing the frozen draft: PLANTED-DRAFT-ERROR",
+    ]);
     const row = timeline.answer.rows.find(({ what }) => what === "Task checker admitted");
     expect(row).toBeDefined();
     expect(timeline.text.includes(secretSource)).toBe(false);
@@ -820,6 +852,45 @@ describe("where each task and harness stands", () => {
     const allowed = await ask("event", { key, index: String(row?.index ?? 0) }, "exam", root);
     expect(allowed.status).toBe(200);
     expect(allowed.answer.kind).toBe("checker.admitted");
+  });
+
+  test("withholds draft nextMove rationale on default tier while exposing it on exam tier", async () => {
+    const root = join(scratch, `draft-wall-${String(++copies)}`);
+    const name = "draft-wall-run";
+    const dir = join(root, ".ana", "d2", name);
+    mkdirSync(dir, { recursive: true });
+    const leak = "PLANTED-DRAFT-ERROR";
+    const opened = logged.find((event) => event.kind === "campaign.opened");
+    const drafted = logged.find((event) => event.kind === "exam.drafted");
+    expect(opened).toBeDefined();
+    expect(drafted).toBeDefined();
+    writeFileSync(
+      join(dir, "log.jsonl"),
+      [
+        opened,
+        drafted,
+        {
+          at: "2026-12-19T22:00:02.000Z",
+          kind: "referee.draft",
+          data: { session: textOf(drafted?.data.session, "d-1"), verdict: "error", error: leak },
+        },
+      ]
+        .map((event) => capturedJsonStringify(event))
+        .join("\n")
+        .concat("\n"),
+    );
+    const key = `${root.split("/").at(-1) ?? ""}/${name}`;
+    const hidden = await ask("campaign", { key }, "default", root);
+    expect(hidden.status).toBe(200);
+    expect(hidden.answer.nextMove?.move).toBe("draft");
+    expect(hidden.answer.nextMove?.why).not.toContain(leak);
+    expect(hidden.answer.nextMove?.line).not.toContain(leak);
+    expect(hidden.text).not.toContain(leak);
+    const shown = await ask("campaign", { key }, "exam", root);
+    expect(shown.status).toBe(200);
+    expect(shown.answer.nextMove?.move).toBe("draft");
+    expect(shown.answer.nextMove?.why).toContain(leak);
+    expect(shown.answer.nextMove?.line).toContain(leak);
   });
 
   test("never caches a torn tail snapshot across a same-size commit", async () => {

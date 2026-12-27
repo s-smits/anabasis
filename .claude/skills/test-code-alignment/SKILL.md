@@ -1,101 +1,75 @@
 ---
 name: test-code-alignment
-description: "Verify deterministic test-to-code alignment on demand via function reachability (`reach.ts`, `answered-reach.tsv`) and mutation testing (`mutate.ts`, `nightly.ts`, `commit-r` step 5): ensure tests enter every live function of the core and every file of the tools, delete or simplify cold code and dense survivor clusters via `commit-r` before adding tests, keep test growth net-flat or falling, and keep exemptions lean and verified."
+description: "Check that the tests notice what the code decides: which functions a test enters (`reach.ts`) and which small planted faults a test catches (`mutate.ts sweep`, `mutate.ts status`). Use when auditing a PR, a compartment or the whole tree, in `commit-r` step 5, after replacing tests, and before a release. Every open fault ends caught, gone or no longer planted, by deleting and simplifying before adding a test."
 ---
 
-# Test-to-Code Alignment
+# Test-to-code alignment
 
-Two questions, asked when auditing a PR, a compartment or the whole tree (`AGENTS.md` §8 rules 12–13, §12). Neither is a coverage gate.
+Plant one small fault. Does any test notice? If none does, the code does nothing, a fixture stops short, or a decision has no test. Ask in that order (`AGENTS.md` §8 rules 12–13, §12).
 
-- **Reach (`reach.ts`):** does any test enter this function? Takes one run of the tests. In `src/` every function counts. Elsewhere a file counts, and functions no test enters are only listed with their component.
-- **Mutation (`mutate.ts`):** plant one small fault. Does any test notice? Takes minutes to hours.
+```sh
+S=.claude/skills/test-code-alignment/scripts
+bun $S/mutate.ts sweep <tree> [path]... [--diff <base>] [--exclude <host>]... [--until <time>]
+bun $S/mutate.ts status <tree> [path]... [--diff <base>]
+bun $S/reach.ts <tree> [path]... [--diff <base>]
+```
 
-A fault nobody notices is a lead. It means one of three things, and the order matters: the right test was not tried, the code does nothing, or a decision has no test. Several misses first put down as harmless were guards that could simply go.
+`sweep` asks what is still open and `status` reads the answers without running a test. Both exit `1` while a fault is open. There is one notebook per repository, shared by all its worktrees, so nothing is asked twice and any run may stop at any moment. Give the same command again to go on.
 
 ## The loop
 
-1. **Reach first.** Clear functions no test enters before planting faults in them.
-   ```sh
-   (cd <tree> && bun run ui:deps)
-   bun .claude/skills/test-code-alignment/scripts/reach.ts <tree> --diff <base> --save-entered <scratch>/entered.json
-   ```
-2. **Plant the faults** in the changed lines, or in whole files. The list from step 1 lets a fault meet only the tests that enter its function.
-   ```sh
-   M=.claude/skills/test-code-alignment/scripts/mutate.ts
-   bun $M run <tree> <files...> --diff <base> --out <scratch>/kills.jsonl --suites quick --entered <scratch>/entered.json --fleet --stop-at-kill --timeout 120
-   ```
-3. **Read the clusters**, never single faults, for the file and its neighbours together. Run `report` from inside `<tree>`: it reads the code and the answers of the folder it runs in.
-   ```sh
-   bun $M report <scratch>/kills.jsonl --clusters
-   ```
-4. **Doubt the miss.** `quick` tries the eight likeliest tests. One known to take over five seconds joins only if it has caught something in that function. What they let pass is mostly unread. Give it every test before you judge it (`--suites auto --stop-at-kill`, same `--out`). A miss from an incomplete selection proves nothing.
-5. **Delete.** Start with the list "no test notices these going". Remove the guard, the second condition or the fallback, or rewrite the function ([simplify](../simplify/SKILL.md), [commit-r](../commit-r/SKILL.md)). Prove it on real input: run the old and the new version on recorded data plus a few hundred thousand made-up cases, and compare every result.
-6. **Repair a fixture that stops short** of the branch it was written for.
-7. **Only then extend a test**, at an existing entry point. One table with many rows, or one walk through a whole command, beats an example per fault.
-8. **Try the new test alone**, then everything on what it leaves. Both commands write to the same file, so the second runs only what the first missed.
-   ```sh
-   bun $M report <scratch>/kills.jsonl --survivors > <scratch>/ids.txt
-   bun $M run <tree> <files...> --only <scratch>/ids.txt --out <scratch>/again.jsonl --suites test/<one>.test.ts --stop-at-kill --timeout 120
-   bun $M run <tree> <files...> --only <scratch>/ids.txt --out <scratch>/again.jsonl --suites auto --fleet --stop-at-kill --timeout 120
-   ```
-9. **Finish.** Lines you changed carry new names, so plant faults in them again (step 2) and run `reach.ts --diff <base>` once more. Then zero unread, `bun run gate`, and `git complexity <base> HEAD`. Report faults read and caught, lines of production and test code, defects fixed and rows answered.
+1. **Sweep** the changed lines (`--diff <base>`) or whole files, in the background. Edit freely meanwhile: a sweep works on the code as it stood when it began.
+2. **Read** `status`. It groups what is open by function and says where to simplify first.
+3. **Doubt the miss** before you act on it. Say why no test can see this fault. Then try the ways out in this order.
+4. **Delete** the guard, the second condition or the fallback, or rewrite the function ([simplify](../simplify/SKILL.md), [commit-r](../commit-r/SKILL.md)). First ask what happens when the assumption behind the guard fails, and look in recorded runs whether it ever did. Compare the old and the new version on recorded input.
+5. **Repair the fixture** that stops short of the branch it was written for.
+6. **Extend a test** at an existing entry point: a row in a table, or one more step in a walk through a whole command.
+7. **Fix all of it in one batch**, then sweep again. Only what your edits touch is asked again.
 
-## Limits
+Shapes for steps 4 to 6 are in [references/patterns.md](references/patterns.md).
 
-| When | Then |
-| --- | --- |
-| `>= 5` misses in one function, or in one file `>= 10`, or two covering `>= 20%` of its faults | Rewrite the owner through `commit-r` before touching a test |
-| More than ~25 test lines for one owner, or tests growing faster than code shrinks | Go back to step 5. Aim for `prod + tests <= 0` lines |
-| Answered misses above 10% of what the pass found | `report --before <pass.jsonl>` fails. Fix more, answer fewer |
-| Unread rows | They are no verdict. Rerun them. They cannot be answered and do not raise the 10% |
-| Killing it needs exact wording, a hash, a cursor or row order | Leave it. Never pin those for a fault (`AGENTS.md` §12) |
-| Catching it needs a mocked module or an export only tests use | Leave it. Never bypass `no-module-mocking` or `tree/no-test-only-export` |
-| Clear logic would become less clear | Leave it. No rewriting `!(a && b)` to dodge an operator |
+## What `status` says
 
-An answer goes into `answered-survivors.tsv` (`path`, `label`, `source`, `kind`, `reason`) and must match exactly one fault. `equivalent` needs a proof over every input that can occur. `presentation` and `unit-only` come after showing that deletion is worse. Prune a row once its line changes.
+| State | Meaning | Next |
+| --- | --- | --- |
+| `caught` | A test that passes on sound code fails on the fault, or the type checker refuses it | Nothing |
+| `answered` | A row in `answered-survivors.tsv` proves that it changes nothing | Nothing |
+| `missed` | Every test that can reach it passed | Steps 3 to 6 |
+| `lost` | An earlier version of a test noticed it, and no present one does | Look at the edit of that test first |
+| `waiting` | Tests are left to run, or none could give a verdict; the reason stands beside it | Sweep, or repair the reason |
+
+**`waiting` with a reason is a fault of the system.** A test fails here without any fault, hangs, or no host may run it. Repair that. Never answer it and never leave it.
 
 ## When it is done
 
-Every fault in the files you chose ends in one of three ways. None is left open.
+Every fault ends in one of three ways, and `status` exits `0`.
 
-1. **Caught** by a test that passes on the healthy code, or by the type checker.
-2. **Gone**, because the code became simpler and the place no longer exists.
-3. **Not planted any more**, because its kind says nothing. Change `faults.ts`, with a count of what that kind caught and missed over all of `src/`. A kind goes only when its misses stand far above the rest: in `src/` 5% of the faults were missed, and a third of those in numbers from 1000 up. A comparison with the running clock keeps its edge too: no test lands on the exact millisecond, and none of the nine in `src/` was caught.
+1. **Caught** by a test or by the type checker.
+2. **Gone**, because the code became simpler.
+3. **No longer planted**, because its kind says nothing. Change `faults.ts` after counting what that kind caught and missed over all of `src/`. A kind goes only when its misses stand far above the rest.
 
-An answer in the ledger is the exception, for a single fault that is proved to change nothing.
+An answer in the ledger is the exception. It is for one fault that is proved to change nothing on any input that can occur. The row (`path`, `label`, `source`, `kind`, `reason`) must match exactly one present fault, or the tools and the tests refuse it. `presentation` and `unit-only` need the proof that deleting is worse. Before writing one, try naming the value: a named setting at the top of a file is not planted.
 
-- **Unread is no end state.** Find out why there is no verdict: a test that was left out, a time limit, or a test that fails here without the fault. Repair that, then run it again.
-- **A slow test holds up every pass.** When a few tests take most of the hours, make those faster before running on.
-- **Count test lines on every commit.** When tests have grown by more than the code shrank, the next step is a deletion.
+## Limits
 
-## Reading a result
+- **Lines.** Code and tests together stay level or fall, counted on every commit. More than about 25 new test lines for one owner means going back to step 4.
+- **Never pin** wording, a hash, a cursor or row order for a fault, mock a module, or export something only tests use (`AGENTS.md` §12).
+- **Never make clear logic less clear** to avoid an operator.
+- **Leave out** pure wording and layout. Reports and readers are simplified, not tested further.
 
-- **killed:** a test that passes on the healthy code failed, or `bun check` refuses the fault.
-- **survived:** every test tried still passed.
-- **unread:** no verdict, from a broken connection or a test that also fails without the fault. A test that hangs twice on a fault and passes without it has caught it.
+## Replacing tests
 
-A fault is named by its function, its text, its line and its operator (`<file>:<name>:<label>`). Identical faults in one function also carry their place and number (`-1of2`), so all of them get new names when one is added or removed. Swapping two of them, or replacing one by another, keeps the names and so moves their results: run those again. The name survives edits elsewhere in the file, so an older list still works with `--only` and an older result can still be reported. Such a verdict is about the code as it was then: rerun it when the function or its helpers changed. A miss whose name matches nothing is reported as stale.
+Sweep the owner before you touch its tests, replace them, and sweep again. `lost` then lists what only the old tests noticed. Each needs a check in the new test or a reason why it does not matter ([commit-r](../commit-r/SKILL.md), Suite Consolidation).
 
-Pass the results of one revision to `report` in retry order. The last row of a fault counts. Keep different revisions in separate files. Two selections share a file only as in step 8, where the second goes on with what the first missed.
+## Before a release
+
+Once per stack, after consolidation and `land -- <top> --sanitize` and before the proof runs, which are tied to the top commit: `reach.ts` and `mutate.ts sweep`, both with `--diff origin/main`. Skip it for documentation or a small repair.
 
 ## References
 
 | Read | For |
 | --- | --- |
-| [references/reach.md](references/reach.md) | How `reach.ts` classifies functions, `answered-reach.tsv`, lists from two systems, finding tests that test nothing |
-| [references/runs.md](references/runs.md) | Where faults run, the box, what a run does with hosts and tests, the nightly pass, the pass before a release |
-| [references/patterns.md](references/patterns.md) | Shapes worth fixing and shapes to leave, with the route for each |
-
-Compare two test suites while consolidating them with `--suites <suites.json>` (`old`, `new` and `kept`, with the old tests put back), without `--stop-at-kill`, and `report --old old`: `> 15%` unexplained `O-` or any `unread` stops the work ([commit-r](../commit-r/SKILL.md), Suite Consolidation). Skip mutation for pure wording and layout.
-
-## When to combine or hand off
-
-| Scenario | Skill |
-| --- | --- |
-| A dense cluster, or the same shape in neighbouring files | [commit-r](../commit-r/SKILL.md) |
-| A single guard, fallback or hand-made helper | [simplify](../simplify/SKILL.md) (`H1`, `H3`, `H6`, `H7`) |
-| `swap rows` in a decision table | [promotion-tuner](../promotion-tuner/SKILL.md): pin the order only if it decides |
-| Proving a change in behaviour before live spend | [try-before-launch](../try-before-launch/SKILL.md) |
-| Gate, policy and preflight after closing misses | [repository-practice](../repository-practice/SKILL.md) |
-
-What the tool should learn next is in `docs/backlog/mutation-testing.md`.
+| [references/runs.md](references/runs.md) | What is planted, how a verdict comes about and stays valid, where faults run, a sweep that is slow or stuck |
+| [references/reach.md](references/reach.md) | Functions no test enters, tests that test nothing, `answered-reach.tsv` |
+| [references/patterns.md](references/patterns.md) | Shapes worth fixing, and shapes to leave |
+| `docs/backlog/mutation-testing.md` | What was counted, tried and rejected, and what to build next |

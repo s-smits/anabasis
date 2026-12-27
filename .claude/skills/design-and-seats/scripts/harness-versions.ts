@@ -390,6 +390,8 @@ async function main(args: CommandArgs): Promise<number> {
     const whole =
       digest ??
       (() => {
+        const lettered = [...namesOf(read(log))].filter(([, letter]) => letter === harness);
+        if (lettered.length === 1) return lettered[0]?.[0] ?? harness;
         if (!PREFIX.test(harness)) return harness;
         const begun = versions.filter(({ digest: d }) => d.startsWith(harness)).map(({ digest: d }) => d);
         if (begun.length > 1) {

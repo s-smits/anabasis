@@ -1,21 +1,14 @@
 import { settingId } from "../src/kernel/solves.ts";
-import { ANSWER_FILE } from "../src/kernel/answer-files.ts";
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { drawLines } from "#skills/comparison-reading/scripts/size.ts";
 import { campaignState, type Plan, stopRule } from "../src/campaign/admission.ts";
-import {
-  climbReportData,
-  type Epoch,
-  epochsOf,
-  postPromotionOutcome,
-  tasksByEpoch,
-} from "../src/campaign/climb.ts";
+import { climbReportData, type Epoch, epochsOf, postPromotionOutcome } from "../src/campaign/climb.ts";
 import { planOf } from "../src/campaign/opening.ts";
 import { scoredSet } from "../src/campaign/round.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
-import { taskHistory } from "../src/examiner/record.ts";
 import { examine } from "../src/examiner/session.ts";
 import { type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
+import { referenceOf } from "../src/kernel/reports.ts";
 import { GUIDE_FILE } from "../src/meta/bundle-layout.ts";
 import {
   existsSync,
@@ -33,8 +26,8 @@ import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
 import type { Seats } from "../tools/campaign/campaign-terms.ts";
 import { barLines, epochLine, promotionCosts, riskLines, validityOf } from "../tools/campaign/close.ts";
 import { harnessBuilder } from "../tools/campaign/harness-builder.ts";
-import { condition } from "./helpers/examiner-seat.ts";
-import { fixtureTasks, layOutPack, OPENED_FROM, scriptedModel } from "./helpers/fixture-pack.ts";
+import { condition, HANDED, handed } from "./helpers/examiner-seat.ts";
+import { fixtureTasks, INSTRUCTION, layOutPack, OPENED_FROM, scriptedModel } from "./helpers/fixture-pack.ts";
 import { present } from "./helpers/matchers.ts";
 import { objectiveLog } from "./helpers/starter-chain.ts";
 
@@ -122,12 +115,13 @@ describe("the climb", () => {
             tried.set(key, nth + 1);
             const strength = strengthOf(harness.dir);
             const passes = isNumber(base) && (base <= strength || (base === strength + 1 && nth % 2 === 0));
-            const answer = JSON.stringify({ answer: String(Number(base) * 6) });
             const by = scriptedModel(
-              [
-                ...(passes ? [["bash", { command: `printf %s '${answer}' > ${ANSWER_FILE}` }] as const] : []),
-                ["submit", {}],
-              ],
+              passes
+                ? [
+                    ["bash", { command: `printf ${String(base * 6)} > ${HANDED}` }],
+                    ["submit", {}],
+                  ]
+                : [],
               campaign.limits.turns + 1,
             );
             return campaign.solveOnce(task, harness, { ...campaign.test, ...by }, kill, comparison);
@@ -139,9 +133,10 @@ describe("the climb", () => {
           const strength = strengthOf(reference);
           written += 1;
           const tasks = ABOVE.map((above, index) => ({
-            family: "fixture",
-            public_input: { base: strength + above, n: written * 100 + index },
+            family: `written-${String(written)}`,
+            public_input: { instruction: INSTRUCTION, base: strength + above, n: written * 100 + index },
             hidden: null,
+            ...handed(String((strength + above) * 6)),
           }));
           return examine({
             ...request,
@@ -745,7 +740,7 @@ describe("a campaign against its bars", () => {
       patience: 2,
       unprepared: false,
       practice: 0,
-      wanted: { target: 6, level: 0.1, solves: 2 },
+      wanted: { target: 6, level: 0.1, solves: 2, judged: false },
       prompted: false,
       admits: [],
       left: null,
@@ -803,13 +798,11 @@ describe("a campaign against its bars", () => {
     expect(barLines(reverted)[0]).toContain("2 promotions (1 revert), 1 confirmed");
     expect(reverted.filter(({ kind }) => kind === "harness.promoted")).toHaveLength(2);
     expect(reverted.filter(({ kind }) => kind === "harness.reverted")).toHaveLength(1);
-    expect(taskHistory(reverted, []).promoted).toContain("reverted to an earlier harness");
-    expect(
-      tasksByEpoch([
-        event("task.gate", { version: "kept", outcome: "passed" }),
-        event("task.gate", { version: "dropped", outcome: "rejected" }),
-      ]),
-    ).toEqual([["kept"]]);
+    const gates = [
+      event("task.gate", { version: "kept", outcome: "passed" }),
+      event("task.gate", { version: "dropped", outcome: "rejected" }),
+    ];
+    expect(epochsOf(gates).map(({ tasks }) => tasks)).toEqual([["kept"]]);
     expect(
       climbReportData([
         event(REPORTED, {
@@ -905,11 +898,11 @@ describe("a campaign against its bars", () => {
       event("solve.started", { solve: "s-1", task: "pre-0", harness: "S", condition: "cond-1" }),
       event("solve.finished", { solve: "s-1", ending: { outcome: "pass" }, billed: 1 }),
     ];
-    const planAt = (dollars: number): Plan => ({
+    const planAt = (dollars: number, judged = false): Plan => ({
       patience: 2,
       unprepared: false,
       practice: null,
-      wanted: { target: 20, level: 0.02, solves: 2 },
+      wanted: { target: 20, level: 0.02, solves: 2, judged },
       prompted: false,
       admits: [],
       left: { dollars, reserve: 1 },
@@ -919,7 +912,7 @@ describe("a campaign against its bars", () => {
     expect(campaignState(unjudgedLog, planAt(80)).refused.has("cap-short")).toBe(false);
     expect(campaignState(unjudgedLog, planAt(79)).refused.has("cap-short")).toBe(true);
     const rebuilt = event("build.checkpoint", { session: "b-9", harness: "h9" });
-    const reference = campaignState(unjudgedLog, planAt(80)).reference;
+    const reference = referenceOf(unjudgedLog);
     const against = (old: string | null, challenger: string) => {
       const sides = { session: ["g", old, challenger].join("-"), old, fresh: challenger };
       return [
@@ -933,7 +926,7 @@ describe("a campaign against its bars", () => {
     expect(readOf(against(reference, "h9"), against(reference, "h8"))).toBe("h9");
     const drawUnjudged = drawLines(
       [
-        event("campaign.opened", { patience: 2, budget: { dollars: 81, reserve: 1 } }),
+        event("campaign.opened", { freshIncumbent: true, patience: 2, budget: { dollars: 81, reserve: 1 } }),
         ...unjudgedLog.slice(1),
       ],
       { target: 20, level: 0.02 },
@@ -955,24 +948,17 @@ describe("a campaign against its bars", () => {
     ];
     expect(planOf(judgedLog, { unprepared: false, level: 0.02 }).wanted.judged).toBe(true);
     const drawJudged = drawLines(
-      [event("campaign.opened", { patience: 2, budget: { dollars: 81, reserve: 1 } }), ...judgedLog.slice(1)],
+      [
+        event("campaign.opened", { freshIncumbent: true, patience: 2, budget: { dollars: 81, reserve: 1 } }),
+        ...judgedLog.slice(1),
+      ],
       { target: 20, level: 0.02 },
     ).join("\n");
     expect(drawJudged).toContain("next comparison at target 20: 20 frontier tasks");
     expect(drawJudged).toContain("refused cap-short");
-    expect(campaignState(judgedLog, planAt(80)).refused.has("cap-short")).toBe(true);
-    expect(campaignState(judgedLog, planAt(125)).refused.has("cap-short")).toBe(false);
-    expect(
-      campaignState(unjudgedLog, {
-        ...planAt(80),
-        wanted: { ...planAt(80).wanted, judged: true },
-      }).refused.has("cap-short"),
-    ).toBe(true);
-    expect(
-      campaignState(unjudgedLog, {
-        ...planAt(125),
-        wanted: { ...planAt(125).wanted, judged: true },
-      }).refused.has("cap-short"),
-    ).toBe(false);
+    expect(campaignState(judgedLog, planAt(80, true)).refused.has("cap-short")).toBe(true);
+    expect(campaignState(judgedLog, planAt(125, true)).refused.has("cap-short")).toBe(false);
+    expect(campaignState(unjudgedLog, planAt(80, true)).refused.has("cap-short")).toBe(true);
+    expect(campaignState(unjudgedLog, planAt(125, true)).refused.has("cap-short")).toBe(false);
   });
 });

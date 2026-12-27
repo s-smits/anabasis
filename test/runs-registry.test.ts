@@ -12,7 +12,6 @@ const campaign = (name: string, tree: string): Run => ({
   name,
   tree,
   path: join(tree, ".ana", "d2", name, "log.jsonl"),
-  end: "comparison.reported",
 });
 const round = campaign("r1", "/wt");
 
@@ -44,8 +43,6 @@ describe("a run's writers", () => {
     ];
     const running = rows.map(([cwd, args], index) => ({ pid: index + 1, cwd, args }));
     expect(writers(round, running).map(({ pid }) => pid)).toEqual([1, 2, 5, 11, 13, 14, 15, 18, 20, 21]);
-    const solve: Run = { ...round, name: "r1-c01-opus-1234", end: "solve.finished" };
-    expect(writers(solve, running)).toEqual([]);
   });
 });
 

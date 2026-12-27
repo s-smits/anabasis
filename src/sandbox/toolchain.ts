@@ -10,7 +10,7 @@ import { decodeOutput, runSync } from "../meta/subprocess.ts";
 const darwinAnswers = new Map<string, string | undefined>();
 
 export const TOOLCHAIN_HOME_ROOTS =
-  ".bun .cargo/bin .cargo/git .cargo/registry .deno .espressif .local/bin .local/lib .local/share/uv .nvm .platformio .pyenv .rustup Library/Arduino15 go".split(
+  ".bun .cargo/bin .cargo/git .cargo/registry .deno .espressif .local/bin .local/lib .local/share/uv/python .local/share/uv/tools .nvm .platformio .pyenv .rustup Library/Arduino15 go".split(
     " ",
   );
 
@@ -56,12 +56,10 @@ export function userTempRules(): { roots: string[]; shared: string[]; rules: str
     return confstr === undefined ? [] : canonicalForms(confstr);
   };
   const [roots, cache] = [confRoots("DARWIN_USER_TEMP_DIR"), confRoots("DARWIN_USER_CACHE_DIR")];
-  const made = `([^/]+[.]${"[A-Za-z0-9]".repeat(10)}|tmp${"[a-z0-9_]".repeat(8)})`;
+  const made = `([^/]+[.]${"[A-Za-z0-9]".repeat(10)}|tmp${"[a-z0-9_]".repeat(8)}|xcrun_db(-${"[A-Za-z0-9]".repeat(8)})?)`;
   const rules = roots.flatMap((root) => {
     const under = `(regex-quote ${capturedJsonStringify(root)})`;
     return [
-      `(allow file-read* file-read-metadata file-write* (require-all (regex (string-append #"^" ${under} #"/[^/]+$")) (vnode-type REGULAR-FILE)))`,
-      `(allow file-test-existence (regex (string-append #"^" ${under} #"/[^/]+$")))`,
       `(allow file-read* file-read-metadata file-test-existence file-write* (regex (string-append #"^" ${under} #"/${made}(/.*)?$")))`,
       `(allow file-read-metadata file-test-existence (literal ${capturedJsonStringify(root)}))`,
     ];
@@ -90,6 +88,20 @@ export function closedHome(): string | undefined {
   const home = homedir();
   return isAbsolute(home) ? home : undefined;
 }
+export const PYTHON_PROBE = `import importlib, importlib.metadata as m, json, re, sys
+found = {}
+for d in m.distributions():
+    try: name, version = d.metadata["Name"], d.version
+    except Exception: continue
+    if name: found.setdefault(re.sub("[-_.]+", "-", name).lower(), []).append((name, version))
+def named(many):
+    name, version = many[0]
+    if len(many) > 1:
+        try: version = importlib.import_module(name.replace("-", "_")).__version__
+        except Exception: pass
+    return name + "==" + version
+print(json.dumps([sys.version.split()[0], sorted(named(many) for many in found.values())]))`;
+
 export function pinnedPythonDir(home: string): string {
   return join(home, ".local", "share", "ana-python", "bin");
 }

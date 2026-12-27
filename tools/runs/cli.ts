@@ -1,5 +1,6 @@
 import { asRecord, textOf } from "#src/meta/json-shape.ts";
 import { runtimeProcess } from "#src/meta/process.ts";
+import { loadSecretStdin } from "#src/meta/subprocess.ts";
 import { hasText } from "#src/meta/text.ts";
 import { type Host, Misused, rawLocalForRoot } from "./host-config.ts";
 import { HERE, KEEPING, NAMING, ownArgs } from "./registry.ts";
@@ -35,22 +36,22 @@ const GROUPS: Record<string, Record<string, Verb>> = {
     fresh: v(
       (a) => import("./fresh.ts").then((m) => m.fresh(a)),
       "start a blank project with the domain brief at HEAD or the commit selected by --at",
-      "bun run runs fresh <domain> [<domain> ...] [--logins <allowed-list>] [--model opus|sonnet|gpt|astra|<provider>/<id>[,<b>,<c>,<d>]] [--effort hhmm] [--login N] [--budget 800] [--at <commit>] [--as <suffix>] [--host <host> | --placed] [--ablation] [--external-web-search] [--yes] [-- <flags>]",
+      "bun run runs fresh <domain> [<domain> ...] [--logins <allowed-list>] [--model opus|sonnet|gpt|astra|<provider>/<id>[,<b>,<c>,<d>]] [--effort hhmm] [--login N] [--budget 800] [--at <commit>] [--as <suffix>] [--host <host> | --placed] [--no-ablation] [--external-web-search] [--yes] [-- <flags>]",
     ),
     launch: v(
       (a) => manage().then((m) => m.launch(a)),
       "start the campaign command under a new name, in this worktree",
-      "bun --env-file=<file> run runs launch <name> [--login N] [--yes] -- <flags>",
+      "bun --env-file=<file> [--env-file=.env.runs] tools/runs/cli.ts launch <name> [--login N] [--yes] -- <flags>",
     ),
     continue: v(
       (a) => manage().then((m) => m.continueRun(a)),
       "run a stopped campaign again from its log, on its kept flags",
-      "bun --env-file=<file> run runs continue <name> [--at <commit>] [--login N] [--budget N] [--after <word>[|<word>...]] [--yes] [-- <flags>]",
+      "bun --env-file=<file> [--env-file=.env.runs] tools/runs/cli.ts continue <name> [--at <commit>] [--login N] [--budget N] [--after <word>[|<word>...]] [--yes] [-- <flags>]",
     ),
     keep: v(
       (a) => import("./keep.ts").then((m) => m.keep(a)),
       "rotate logins before the Builder starts and resume an interrupted durable Builder",
-      "bun --env-file=<file> run runs keep <name> [--logins 2,3,4] [--wait-hours 0.25] [--yes | --here]",
+      "bun --env-file=<file> [--env-file=.env.runs] tools/runs/cli.ts keep <name> [--logins 2,3,4] [--wait-hours 0.25] [--yes | --here]",
     ),
     pause: v(
       (a) => manage().then((m) => m.pause(a)),
@@ -60,7 +61,7 @@ const GROUPS: Record<string, Record<string, Verb>> = {
     move: v(
       (a) => moveMod().then((m) => m.move(a)),
       "pause a campaign, take it to another machine and go on there",
-      "bun --env-file=<credentials> --env-file=.env.runs run runs move <name> --to <host> [--from <host>] [--login N] [--after <word>[|<word>...]] [--hold] [--yes] [-- <flags>]",
+      "bun --env-file=<credentials> --env-file=.env.runs tools/runs/cli.ts move <name> --to <host> [--from <host>] [--login N] [--after <word>[|<word>...]] [--hold] [--yes] [-- <flags>]",
     ),
     copy: v(
       (a) => moveMod().then((m) => m.copy(a)),
@@ -75,7 +76,7 @@ const GROUPS: Record<string, Record<string, Verb>> = {
     retire: v(
       (a) => import("./retire.ts").then((m) => m.retire(a)),
       "archive idle campaigns and clean worker scratch, pruning unused worktrees and branches outside Linux",
-      "bun --env-file=.env.runs run runs retire [--days 1] [--yes]",
+      "bun --env-file=.env.runs tools/runs/cli.ts retire [--days 1] [--yes]",
     ),
   },
   reading: {
@@ -116,7 +117,7 @@ const GROUPS: Record<string, Record<string, Verb>> = {
     usage: v(
       (a) => loginsMod().then((m) => m.logins(a)),
       "each login's five-hour and weekly use, and its live runs",
-      "bun --env-file=<file> run runs usage [N ...] [--all] [--json] [--open] [--closed]",
+      "bun --env-file=<file> [--env-file=.env.runs] tools/runs/cli.ts usage [N ...] [--all] [--json] [--open] [--closed]",
     ),
     active: v(
       (a) => loginsMod().then((m) => m.active(a)),
@@ -151,7 +152,7 @@ const GROUPS: Record<string, Record<string, Verb>> = {
     fetch: v(
       (a) => moveMod().then((m) => m.fetch(a)),
       "copy a campaign another machine holds into the archive, or the record of every one (--whole: the folders too)",
-      "bun --env-file=.env.runs run runs fetch [<name>] [--from <host>] [--whole]",
+      "bun --env-file=.env.runs tools/runs/cli.ts fetch [<name>] [--from <host>] [--whole]",
     ),
     loadwatch: v(
       (a) => import("./load.ts").then((m) => m.loadwatch(a)),
@@ -260,6 +261,7 @@ const misuse = (error: Error): boolean =>
 const refusal = (error: unknown): error is Error =>
   error instanceof Error && (error.constructor === Error || misuse(error));
 
+loadSecretStdin();
 const argv = Bun.argv.slice(2);
 const onHere = argv[0] === "on" && argv[1] === HERE;
 if (onHere) runtimeProcess.env.ANA_HOP = "1";

@@ -478,6 +478,7 @@ describe("the provider's named reset", () => {
       ["usage limit: try again in 4 minutes and 30 seconds", 270_000],
       ['{"type":"usage_limit_reached","resets_in_seconds":5400}', 5_400_000],
       ["429 rate limit exceeded; Retry-After: 30", 30_000],
+      ["RESOURCE_EXHAUSTED: Quota exceeded. Please retry in 34.07s.", 34_070],
     ] as const) {
       expect(resetOf(message, NOW)?.toISOString()).toBe(after(ms));
     }

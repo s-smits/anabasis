@@ -8,7 +8,15 @@ import { campaignLog } from "#tools/campaign/campaign.ts";
 import type { Seats } from "#tools/campaign/campaign-terms.ts";
 import { harnessBuilder } from "#tools/campaign/harness-builder.ts";
 import { scriptedSeats } from "#tools/runs/rehearse.ts";
-import { fixtureTasks, gradedOf, layOutPack, OPENED_FROM, scriptedModel } from "./fixture-pack.ts";
+import { answered, handed } from "./examiner-seat.ts";
+import {
+  fixtureTasks,
+  gradedOf,
+  INSTRUCTION,
+  layOutPack,
+  OPENED_FROM,
+  scriptedModel,
+} from "./fixture-pack.ts";
 
 export const PACK_TASKS = fixtureTasks(16);
 const WRITTEN = comparisonFloor(DEFAULT_LEVEL);
@@ -18,7 +26,7 @@ const written = Array.from({ length: 12 * WRITTEN }, (_, index) => {
   const [session, task] = [Math.floor(index / WRITTEN) + 1, (index % WRITTEN) + 1];
   return {
     taskId: `x-${String(session)}-${String(task).padStart(3, "0")}`,
-    answer: { answer: String((1000 * session + task) * 6) },
+    ...answered(String((1000 * session + task) * 6)),
     refusedBy: null,
   };
 });
@@ -69,8 +77,9 @@ if (import.meta.main) {
     examine: (request) => {
       const tasks = Array.from({ length: WRITTEN }, (_, index) => ({
         family: `written-${String(baseOf(request.id) + index + 1)}`,
-        public_input: { base: baseOf(request.id) + index + 1 },
+        public_input: { instruction: INSTRUCTION, base: baseOf(request.id) + index + 1 },
         hidden: null,
+        ...handed(String((baseOf(request.id) + index + 1) * 6)),
       }));
       const note = "Eight more.";
       return examine({

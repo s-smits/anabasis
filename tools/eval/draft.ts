@@ -62,6 +62,7 @@ interface DraftReview {
 
 const MAX_AUDITS = 5;
 const MAX_TRIALS = 2;
+const DEFAULT_TURNS = 300;
 const OPTIONS = {
   name: { type: "string" },
   session: { type: "string" },
@@ -71,7 +72,7 @@ const OPTIONS = {
   "reviewer-effort": { type: "string" },
   tries: { type: "string", default: "8" },
   minutes: { type: "string", default: "90" },
-  turns: { type: "string", default: "80" },
+  turns: { type: "string", default: String(DEFAULT_TURNS) },
   jobs: { type: "string", default: "4" },
   ...SETTING_OPTIONS,
   ...FORK_OPTIONS,
@@ -306,7 +307,16 @@ export async function runDraft(input: {
   readonly audit?: DraftAuditor | null | undefined;
   readonly scripted?: Scripted | undefined;
 }): Promise<Examined> {
-  const { name, id, examiner, session = examine, tries = 8, minutes = 90, turns = 80, jobs = 4 } = input;
+  const {
+    name,
+    id,
+    examiner,
+    session = examine,
+    tries = 8,
+    minutes = 90,
+    turns = DEFAULT_TURNS,
+    jobs = 4,
+  } = input;
   const log = campaignLog(name);
   const events = read(log);
   if (frozenChecker(events) !== null)

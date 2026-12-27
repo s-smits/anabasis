@@ -843,17 +843,20 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     const first = await trial.run("d-1");
     expect([first.ended, first.puts, trial.audits, trial.started()]).toEqual(["finished", 0, [], 3]);
     let sameSessionTrial: readonly string[] = [];
+    let defaultTurns = 0;
     await runDraft({
       name,
       id: "d-1",
       examiner: { model: SOLVER, effort: "high" },
       reviewer: REVIEWER,
       audit: null,
-      session: async ({ trial: prior }) => {
+      session: async ({ trial: prior, limits }) => {
         sameSessionTrial = prior?.() ?? [];
+        defaultTurns = limits.turns;
         return { ended: "finished", puts: 0, held: [], refused: [] };
       },
     });
+    expect(defaultTurns).toBe(300);
     expect(sameSessionTrial).toHaveLength(3);
     expect(sameSessionTrial.some((line) => line.includes("(from an earlier draft session)"))).toBe(false);
     const [told = ""] = callTexts(trial.log);
@@ -863,6 +866,52 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       "ex-003: no result, which says nothing about the exam",
     ];
     for (const line of lines) expect(told).toContain(line);
+    expect(told).toContain("replace saturated work with a choice the files leave open");
+    expect(told).not.toContain("let the quantity reward a better method further");
+    expect(told).not.toContain("Drop any point");
+    for (const [tag, objective, wantCode, wantMixed] of [
+      [
+        "points-only",
+        {
+          quantity: "clarity",
+          direction: "higher" as const,
+          items: [{ id: "clarity", kind: "judge" as const, criterion: "Explain each step plainly." }],
+        },
+        false,
+        false,
+      ],
+      [
+        "mixed",
+        {
+          quantity: "quality",
+          direction: "higher" as const,
+          scale: "unit" as const,
+          items: [
+            { id: "accuracy", weight: 1 },
+            { id: "clarity", kind: "judge" as const, criterion: "Explain each step plainly." },
+          ],
+        },
+        true,
+        true,
+      ],
+    ] as const) {
+      const laneName = `${STEM}-trial-${tag}`;
+      opened(laneName, false, REVIEWER, true);
+      const laneDraft: Draft = {
+        ...(wantCode ? RUBRIC_DRAFT : SOUND),
+        tasks: withPoints(wantCode ? RUBRIC_DRAFT.tasks : SOUND.tasks),
+        objective,
+      };
+      const laneTrial = starting(laneName, [laneDraft], [answering("12"), answering("18"), answering("24")]);
+      await laneTrial.run("d-1");
+      const [laneTold = ""] = callTexts(laneTrial.log);
+      expect([
+        laneTold.includes("replace saturated work with a choice the files leave open"),
+        laneTold.includes("let the quantity reward a better method further"),
+        laneTold.includes("Drop any point beside the decision"),
+        laneTold.includes("Drop any code item the trial nearly saturates"),
+      ]).toEqual([true, wantCode, !wantMixed, wantMixed]);
+    }
     const second = await trial.run("d-2", 2);
     expect([second.ended, trial.audits, trial.started()]).toEqual(["stands", [6], 6]);
     expect(trial.tried.map(([taskId]) => taskId)).toEqual(["ex-001", "ex-002", "ex-003"]);

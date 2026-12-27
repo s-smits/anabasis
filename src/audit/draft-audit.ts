@@ -98,12 +98,19 @@ export function persistedDraftDefects(events: readonly LogEvent[], session?: str
 const BUDGET = { turns: 150, seconds: 3600 } as const;
 const UNIT_HIGHER = { direction: "higher", scale: "unit" } as const;
 
-function systemPromptOf(
-  revision: boolean,
-  objective: Contract["objective"],
-  canJudge: boolean,
+function systemPromptOf({
+  hasDiff,
+  reAudit,
+  objective,
+  canJudge,
   hostDelivery = false,
-): string {
+}: {
+  readonly hasDiff: boolean;
+  readonly reAudit: boolean;
+  readonly objective: Contract["objective"];
+  readonly canJudge: boolean;
+  readonly hostDelivery?: boolean;
+}): string {
   const code = codeObjective(objective);
   const judge = hasJudge(objective);
   const basis = code?.scale === "unit" ? gapBasis(code) : "of the larger absolute measure";
@@ -117,18 +124,22 @@ function systemPromptOf(
       : "Read the evaluator line by line. Try sound pandas/openpyxl formats (`4.0` for `4`) and ordinary rounding. Where code reads free wording, ask for it to go, not a synonym. Probe likely mistakes and in-tolerance shifts that flip a decision.",
     ...(judge
       ? [
-          `A marker reads each answer alone against \`hidden.points\`, and what a point covers needs no code. It opens every delivered file (with extracted text of office and PDF files) and the rest of \`hidden\`, and never sees a point’s source or weight. Attack them with work: write the tidy answer that misleads its recipient and a sound one by another route, and mark both. A point that the first collects, the second loses, the files contradict, two markers read differently or that joins parts one can miss separately is faulty, and so is a missing one that would have caught the first. Points for checks, uncertainty or traceability as such reward show, and an extra that nothing in the request or files calls for separates nobody.${code === undefined ? "" : " Where both code and points score, check whether the code item is nearly saturated on `solver` or locks later tasks into one layout when points already cover the decision; if so, ask for the code item to go as a `coverage-defect`."}`,
+          `A marker reads each answer alone against \`hidden.points\`, and what a point covers needs no code. It opens every delivered file (with extracted text of office and PDF files) and the rest of \`hidden\`, and never sees a point’s source or weight. Attack them with work: write the tidy answer that misleads its recipient and a sound one by another route, and mark both. A point that the first collects, the second loses, the files contradict or two markers read differently is faulty, and so is a missing one that would have caught the first. Points for checks, uncertainty or traceability as such reward show, and an extra that nothing in the request or files calls for separates nobody.${code === undefined ? "" : " Where both code and points score, check whether the code item is nearly saturated on `solver` or locks later tasks into one layout when points already cover the decision; if so, ask for the code item to go as a `coverage-defect`."}`,
         ]
       : []),
     "Challenge any grading formula, even in the brief, that rewards worse work.",
-    "The evaluator also scores later tasks, so score a sound and a mistaken answer on your own small task within the operator prompt, with inputs, deliverables and goal unlike every example. Report a `coverage-defect` if it cannot score it or if scope or rules add unasked demands.",
+    ...(reAudit
+      ? []
+      : [
+          "The evaluator also scores later tasks, so score a sound and a mistaken answer on your own small task within the operator prompt, with inputs, deliverables and goal unlike every example. Report a `coverage-defect` if it cannot score it or if scope or rules add unasked demands.",
+        ]),
     !judge
       ? canJudge
         ? "This exam has no Judge. If an essential judgement was lost in drafting, show how a misleading answer could earn full credit."
         : "This campaign has no Judge. Test verifiable consequences and put distinctions that require judgement alone in `summary`."
       : `Valid work is ranked by ${code === undefined ? "its weighted share of the points" : "the mean of its code score and its weighted share of the points"}. Could the wrong work still win?`,
-    `A \`sound\` verdict needs a conclusive probe on every example.${revision ? " Use `case/changes.diff` to retest the last findings and check whether the fix broke ordinary work." : ""}`,
-    "Record `sound` when the exam can tell good work from worse. Block only what changes the outcome on work a competent solver would really hand in: sound work is refused or loses credit, a likely mistake ties or wins, a required file or hard limit goes unchecked, an essential part of the brief goes unscored, or a code item is nearly saturated beside points that already cover the decision. List all at once. Rare cases go in `summary`.",
+    `A \`sound\` verdict needs a conclusive probe on every example.${hasDiff ? " Use `case/changes.diff` to retest the last findings and check whether the fix broke ordinary work." : ""}`,
+    "Record `sound` when the exam can tell good work from worse. Block only what changes the outcome on work a competent solver would really hand in: sound work is refused or loses credit, a likely mistake ties or beats sound work, a required file or hard limit goes unchecked, an essential part of the brief goes unscored, or a code item is nearly saturated beside points that already cover the decision. List all at once. Rare cases go in `summary`.",
     "- `check-defect` — work that one fair reading of the public files allows is refused or makes a check throw.",
     "- `vacuous-pass` — work passes without a required file, or with a decision that a stated limit forbids. Where the exam also ranks valid work, incomplete contents and wrong or contradicting figures cost credit there and are no `vacuous-pass`.",
     ...(code === undefined
@@ -331,7 +342,8 @@ export async function reviewDraft(reader: AuditorConfig, target: DraftAuditCase)
     checks,
     tools: join(dirname(checks), "bundle", ".toolchain"),
   };
-  const revision = target.previous !== undefined;
+  const hasDiff = target.previous !== undefined;
+  const reAudit = hasDiff || (target.priorFindings?.length ?? 0) > 0 || (target.earlier?.length ?? 0) > 0;
   const tasks = new Map(examples.map(({ task }) => [task.taskId, task]));
   const evaluatorPath = join(checks, EVALUATOR_FILE);
   const hostDelivery = existsSync(evaluatorPath) && isHostDeliveryCheck(readFileSync(evaluatorPath, "utf8"));
@@ -358,7 +370,13 @@ export async function reviewDraft(reader: AuditorConfig, target: DraftAuditCase)
     own: () => [recordDraftTool(target, rows, recorded, tasks)],
     session: {
       reader,
-      system: systemPromptOf(revision, contract.objective, target.canJudge !== false, hostDelivery),
+      system: systemPromptOf({
+        hasDiff,
+        reAudit,
+        objective: contract.objective,
+        canJudge: target.canJudge !== false,
+        hostDelivery,
+      }),
       opening: packet(target, examples),
       log,
       over: () => recorded.review !== undefined || !affords(log, 0),

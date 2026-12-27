@@ -415,7 +415,7 @@ export function plainAnswers(log: string) {
         const prior = heard.get(hashJsonValue(task.publicInput));
         return prior === undefined
           ? `${task.taskId}: not tried`
-          : `${task.taskId}: input unchanged since last try (${prior})`;
+          : `${task.taskId}: input unchanged since last try (${prior.replace(/^[^:]+:\s*/u, "")})`;
       });
     },
     of({ contract, tasks }: PublicExam) {

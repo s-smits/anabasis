@@ -959,9 +959,10 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     expect((await retriedHardened.run("d-1")).ended).toBe("stands");
     expect([retriedHardened.audits, retriedHardened.started()]).toEqual([[4], 4]);
     const calls = callTexts(retriedHardened.log);
-    expect(calls[1]).toContain("ex-001: input unchanged since last try (ex-001: valid");
+    expect(calls[0]).toContain("[uniform-deliverables]");
+    expect(calls[1]).toContain("ex-001: input unchanged since last try (valid");
     expect(calls[1]).toContain("ex-002: valid");
-    expect(calls[1]).toContain("ex-003: input unchanged since last try (ex-003: valid");
+    expect(calls[1]).toContain("ex-003: input unchanged since last try (valid");
     expect(trial.openings[1]).toContain("(from an earlier draft session)");
 
     const shifted = `${STEM}-trial-shifted-and-unsubmitted`;
@@ -996,7 +997,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     expect((await shiftedRun.run("d-1")).ended).toBe("stands");
     expect([shiftedRun.audits, shiftedRun.started()]).toEqual([[5], 5]);
     const shiftedCalls = callTexts(shiftedRun.log);
-    expect(shiftedCalls[1]).toContain("ex-001: input unchanged since last try (ex-002: no valid answer");
+    expect(shiftedCalls[1]).toContain("ex-001: input unchanged since last try (no valid answer");
     expect(shiftedCalls[1]).toContain("ex-002: valid");
     expect(shiftedCalls[1]).toContain("ex-003: no valid answer");
     const shiftedShown = join(dirname(campaignLog(shifted)), "examiner-home", "plain-answers");

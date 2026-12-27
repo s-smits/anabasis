@@ -384,7 +384,7 @@ describe("the Practice Auditor", () => {
         readonly billed: number;
         readonly seconds: number;
         readonly turns: number;
-        readonly tokens: { readonly input: number; readonly cacheRead: number };
+        readonly tokens: { readonly input: number; readonly cacheRead: number; readonly cacheWrite?: number };
       },
     ) =>
       solved(undefined, task, harness, outcome, [1]).map((each) =>
@@ -400,7 +400,7 @@ describe("the Practice Auditor", () => {
         billed: 0.6,
         seconds: 12,
         turns: 12,
-        tokens: { input: 3000, cacheRead: 270_000 },
+        tokens: { input: 3000, cacheRead: 270_000, cacheWrite: 3000 },
       }),
       ...priced("p8", REFERENCE, "P", {
         billed: 0.3,
@@ -417,7 +417,7 @@ describe("the Practice Auditor", () => {
     ]);
     const shared = "on the 3 tasks both worked";
     expect(views[1]?.[0]).toContain(
-      `Candidate: 8 solves, on average 4 s, $0.20, 4.0 turns and 91k tokens read ${shared} (n=7).`,
+      `Candidate: 8 solves, on average 4 s, $0.20, 4.0 turns and 92k tokens read ${shared} (n=7).`,
     );
     expect(views[1]?.[0]).toContain(
       `Reference: 5 solves, on average 2 s, $0.10, 3.0 turns and 60k tokens read ${shared} (n=5, small sample).`,
@@ -543,6 +543,7 @@ describe("the Practice Auditor", () => {
     mkdirSync(join(dir, "exams", hashJsonValue(draft).slice(0, 16), "checks"), { recursive: true });
     append(log, "exam.drafted", { draft });
     const seen: string[] = [];
+    const openings: string[] = [];
     let abortOnSecond = false;
     const halted = new AbortController();
     const reviewer = scriptedModel(
@@ -555,6 +556,7 @@ describe("the Practice Auditor", () => {
           );
           if (role.includes("Practice Auditor for the exam")) return null;
           if (results.length === 0) {
+            openings.push(JSON.stringify(asked[0]?.content ?? ""));
             if (abortOnSecond) {
               abortOnSecond = false;
               halted.abort();
@@ -612,6 +614,7 @@ describe("the Practice Auditor", () => {
       expect(seen[1]).toContain("Guide REV_B");
       expect(seen[1]).toContain("Guide REV_A");
       expect(seen[1]).toContain("PREV_TOOL");
+      expect(openings[1]).toContain("If you send the Builder anything, it reads that before the freeze.");
 
       await callAudit("h2", { last: "b-1" });
       await callAudit("h2", { last: "b-1" });

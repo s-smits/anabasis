@@ -134,7 +134,6 @@ const RECEIPT = /^launch-(.+)\.json$/u;
 const SHOWN = 3;
 const SHOWN_CHARS = 40;
 const CODE = ["src", "tools", "packages"];
-export { PYTHON_PROBE };
 const PYTHON_SECONDS = 10;
 const runOf = (session: string) => Number(/^run-(\d+)$/u.exec(session)?.[1] ?? 0);
 

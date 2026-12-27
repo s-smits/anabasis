@@ -148,7 +148,21 @@ export function writeProgramsControl(into: string, state: string, digest: string
       const row = asRecord(entry);
       if (row === null) return entry;
       const label = isString(row.name) && row.name.trim() !== "" ? row.name : "program";
-      return { ...row, description: `Installed program ${label}.` };
+      const params = asRecord(row.parameters);
+      const parameters =
+        params === null
+          ? undefined
+          : Object.fromEntries(
+              Object.entries(params).map(([param, spec]) => {
+                const detail = asRecord(spec);
+                return [param, detail === null ? spec : { ...detail, description: `Parameter ${param}.` }];
+              }),
+            );
+      return {
+        ...row,
+        description: `Installed program ${label}.`,
+        ...(parameters === undefined ? {} : { parameters }),
+      };
     });
     writeFileSync(
       join(into, TOOLS_SPEC_FILE),

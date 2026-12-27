@@ -233,7 +233,7 @@ ${lane === "judged" ? `- ${ASKED}\n- Where points rank the work, this is how the
     `## Examples, Controls & Acceptance
 - Your examples go to practice, and their kinds of work return in half of the exam on new files. So choose work that comes back in this profession, month after month. Here it is still new, so set it as high on the difficulty scale as you can.
 - Supply >= ${plural(EXAMPLES, "distinct example task")} (each with \`hidden\`), one specialist \`accept_controls\` entry per example, >= 1 \`reject_controls\` entry per check, and for quantitative objectives a valid but lesser \`baseline_controls\` entry, which must score below accept beyond ${TIE_FLOOR}. It shows that the score moves. How much room the task leaves shows in the reference's own try.
-- \`draft_exam\` checks determinism, coverage, empty-workspace rejection, file/basename/swap/hidden probes and baseline separation before Draft Auditor review. When the budget allows, the reference first tries each example once. You see how it did${lane === "judged" ? ", with any points marked," : ""} before the review and may revise. The trial refuses nothing.`,
+- \`draft_exam\` checks determinism, coverage, empty-workspace rejection, file/basename/swap/hidden probes and baseline separation before Draft Auditor review. When the budget allows, the reference tries each example before the review (and retries changed examples once). You see how it did${lane === "judged" ? ", with any points marked," : ""} before the review and may revise. The trial refuses nothing.`,
   ].join("\n\n");
 
 const twice = (ids: readonly string[]): string | undefined => ids.find((id, i) => ids.indexOf(id) !== i);
@@ -429,21 +429,24 @@ export function drafting(
             ? { faults: unformed, notes: [] }
             : await within(async () => await terms.reading(draft, home, context.abortSignal));
         const { faults, auditsLeft, trial } = reading;
-        if (trial !== undefined)
+        const foreignNote = formatForeignFiles(
+          home === undefined ? null : join(home, TOOL_TREE_DIR),
+          " in .toolchain/ cannot run on Linux",
+        );
+        const notes = [...reading.notes, ...(foreignNote === null ? [] : [foreignNote])];
+        if (trial !== undefined) {
+          const noteBlock =
+            notes.length > 0 ? `\n${[DRAFT_NOTES_HEADING, ...notes.map((n) => `- ${n}`)].join("\n")}` : "";
           return text(
-            `${trialText(trial)}\n${hasJudge(draft.objective) ? "What this try earns in full ranks nobody and shrinks the gaps in the rest: drop any code item the trial nearly saturates (a weight-2 point already makes a wrong decision lose), and drop any point beside the decision that plain work already meets." : "Where this try already scores nearly full, no harness can show that it works better: let the quantity reward a better method further, or choose work with more to decide."} Revise the exam where this shows a problem, or put the same draft again to go on to the review. This one is not counted.`,
+            `${trialText(trial)}${noteBlock}\n${hasJudge(draft.objective) ? "What this try earns in full ranks nobody and shrinks the gaps in the rest: drop any code item the trial nearly saturates (a weight-2 point already makes a wrong decision lose), and drop any point beside the decision that plain work already meets." : "Where this try already scores nearly full, no harness can show that it works better: let the quantity reward a better method further, or choose work with more to decide."} Revise the exam where this shows a problem, or put the same draft again to go on to the review. This one is not counted.`,
           );
+        }
         if (unformed.length === 0) tries += 1;
         if (faults.length === 0) {
           append(terms.log, "exam.drafted", { session: terms.id, draft: parseJsonAs<JsonObject>(seen) });
           done = "stands";
           return ending(text("The draft stands: it is the campaign's exam. The session ends here."));
         }
-        const foreignNote = formatForeignFiles(
-          home === undefined ? null : join(home, TOOL_TREE_DIR),
-          " in .toolchain/ cannot run on Linux",
-        );
-        const notes = [...reading.notes, ...(foreignNote === null ? [] : [foreignNote])];
         const lines = [
           `The draft does not stand. ${plural(faults.length, "fault")}:`,
           ...faults.map((f) => `- ${f}`),

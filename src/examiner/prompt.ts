@@ -1,4 +1,4 @@
-import { gapBasis, TIE_TOLERANCE } from "../kernel/compare.ts";
+import { gapBasis, TIE_FLOOR } from "../kernel/compare.ts";
 import { codeObjective, type Contract, hasJudge, type Objective, objectiveLine } from "../kernel/contract.ts";
 import { isString } from "../meta/json-shape.ts";
 import { POINTS } from "../kernel/points.ts";
@@ -42,7 +42,7 @@ function ranking(objective?: Objective): string {
   const scope =
     "In `hidden`, identify the evidence that supports a decision and where a different conclusion would be defensible.";
   if (!code) return `Valid work is ranked by its share of the points. ${scope}`;
-  const rule = `Gaps below ${String(TIE_TOLERANCE * 100)}% ${gapBasis(code)} tie.`;
+  const rule = `Gaps below ${TIE_FLOOR} ${gapBasis(code)} tie.`;
   return hasJudge(objective)
     ? `Valid work is ranked by the mean of its code score and its share of the points. ${rule} ${scope}`
     : rule;

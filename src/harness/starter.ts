@@ -17,7 +17,6 @@ const TOOL = {
 
 export const EXAMPLE = {
   spec: { presets: [...CODING_TOOLS], tools: [TOOL] },
-  env: 'export PYTHONPATH="$ANA_TOOLCHAIN/lib${PYTHONPATH:+:$PYTHONPATH}"',
   libraries: {
     "rota.py": `from collections import Counter
 
@@ -77,7 +76,6 @@ except (OSError, ValueError, LookupError, TypeError, AttributeError) as error:
 
 listed = ", ".join(f"{p} {used} of {cap}" for p, (used, cap) in hours.items())
 print(f"Saved heuristic (longest-first greedy) rota to {out}: {over} hours over the limits ({listed}). A better schedule may exist.")
-sys.exit(0)
 `,
   },
   guide: `# Operating Guide
@@ -102,7 +100,7 @@ The example tool below rests on \`.toolchain/lib/rota.py\`:
 ${EXAMPLE.libraries["rota.py"].trimEnd()}
 \`\`\`
 
-Test imports from a fresh workspace, including package dependencies. For this example, put \`${EXAMPLE.env}\` in \`.toolchain/env.sh\`, save the thin CLI as \`.toolchain/bin/${PLANNER}\` and run \`chmod +x .toolchain/bin/${PLANNER}\`.
+Test imports from a fresh workspace, including package dependencies. For this example, save the thin CLI as \`.toolchain/bin/${PLANNER}\` and run \`chmod +x .toolchain/bin/${PLANNER}\`.
 
 \`\`\`python
 ${EXAMPLE.programs[PLANNER].trimEnd()}

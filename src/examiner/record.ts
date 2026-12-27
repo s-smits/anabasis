@@ -567,10 +567,6 @@ function collectTaskRows(
         !plain && !practised && flaggedReason !== undefined && `flagged by ref: ${flaggedReason}`,
       ]).join("; "),
     );
-    const ansFields =
-      ans === undefined
-        ? { turns: [], measures: [], itemMeans: {} }
-        : { turns: ans.turns, measures: ans.measures, itemMeans: ans.itemMeans };
     metricRows.push({
       taskId,
       family,
@@ -578,7 +574,9 @@ function collectTaskRows(
       ...keyIfDefined("inDrawPool", ctx.drawing ? inFrontier : undefined),
       outcome: heading,
       feasible: pool.referenceFeasible.has(version),
-      ...ansFields,
+      turns: ans?.turns ?? [],
+      measures: ans?.measures ?? [],
+      itemMeans: ans?.itemMeans ?? {},
       bestAuthor: pool.bests.get(version) ?? null,
       referenceTrace: referenceTraces.get(version) ?? null,
       ...(fault === undefined ? {} : { faults: [...fault] }),

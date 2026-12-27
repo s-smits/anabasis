@@ -124,14 +124,22 @@ export function loggedVerdict(events: readonly LogEvent[], solve: string, log: s
   };
 }
 
+const NO_RULING = "the Referee recorded no ruling";
+const UNRULED: AuditFinding = {
+  ruling: null,
+  check: null,
+  rule: null,
+  field: null,
+  reason: NO_RULING,
+  probes: Object.freeze([]),
+};
+
 function hostRuling(verdict: LoggedVerdict, replay: VerifyResult): AuditFinding | null {
   const ruled = (ruling: Ruling | null, check: string | null, reason: string): AuditFinding => ({
+    ...UNRULED,
     ruling,
     check,
-    rule: null,
-    field: null,
     reason,
-    probes: [],
   });
   if (!decides(replay)) return ruled(null, null, `the replay reached no verdict: ${replay.reason}`);
   const [moved] = [...new Set(verdict.blocking).symmetricDifference(new Set(blockingOf(replay)))].toSorted();
@@ -144,7 +152,6 @@ function hostRuling(verdict: LoggedVerdict, replay: VerifyResult): AuditFinding 
       );
 }
 
-const NO_RULING = "the Referee recorded no ruling";
 const directRuling = (data: LogEvent["data"]): Ruling | null =>
   !isString(data.reusedFrom) && data.walled !== true && !isString(data.error) && data.reason !== NO_RULING
     ? (RULINGS.find((known) => known === data.ruling) ?? null)
@@ -551,15 +558,7 @@ export async function auditRejection(reader: AuditorConfig, fail: AuditCase): Pr
             ({ event: { data } }) =>
               data.solve === fail.solve && data.walled === true && data.ruling === null,
           ))));
-  const finding = host ??
-    found.ruling ?? {
-      ruling: timedOutOrErrored ? null : "unclear",
-      check: null,
-      rule: null,
-      field: null,
-      reason: NO_RULING,
-      probes: [],
-    };
+  const finding = host ?? found.ruling ?? { ...UNRULED, ruling: timedOutOrErrored ? null : "unclear" };
   append(fail.log, "referee.finding", {
     solve: fail.solve,
     task: fail.task.taskId,

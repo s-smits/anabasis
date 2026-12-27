@@ -438,6 +438,7 @@ function open(
             : saveTranscript(configDir, persist, message.session_id, message.uuid, host)),
     ),
   };
+  reads.delete(key);
   sessions.set(key, session);
   claude.shutdown?.addEventListener("abort", () => close(key, session), { signal: abort.signal });
   return session;
@@ -557,12 +558,12 @@ async function readMessages(reader: TurnReader, resumeAt: number | null): Promis
       } else if (message.type === "stream_event" && message.event.type === "message_delta") {
         apiStop = message.event.delta.stop_reason;
         takeUsage(turn, message.event.usage, model);
-      } else if (
-        message.type === "stream_event" &&
-        message.event.type === "message_stop" &&
-        apiStop === "tool_use"
-      ) {
-        if (signal?.aborted !== true && turn.content.some((block) => block.type === "toolCall")) {
+      } else if (message.type === "stream_event" && message.event.type === "message_stop") {
+        if (
+          apiStop === "tool_use" &&
+          signal?.aborted !== true &&
+          turn.content.some((block) => block.type === "toolCall")
+        ) {
           return "toolUse";
         }
         spent.push(turn.usage);
@@ -724,7 +725,7 @@ export async function claudeLedger(key: string): Promise<BackendSpend | null> {
 
 export async function claudeSpendNow(key: string): Promise<BackendSpend | null> {
   const session = sessions.get(key);
-  if (session === undefined) return null;
+  if (session === undefined) return (await reads.get(key)) ?? null;
   const read = session.query
     .usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true })
     .then(({ session: { total_cost_usd, model_usage } }) => {

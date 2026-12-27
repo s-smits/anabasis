@@ -11,6 +11,7 @@ import {
   claudeSpend,
   costLine,
   durableSpend,
+  excess,
   freezePrices,
   ledgerOf,
   minus,
@@ -148,6 +149,18 @@ describe("ledgers", () => {
       "faux/b": later["faux/b"],
     });
     expect(minus(later, later)).toEqual({});
+    expect(
+      excess(
+        { "faux/a": { ...none, input: 10, dollars: 1.5 } },
+        { "faux/a": { ...none, input: 10, dollars: 1 } },
+      ),
+    ).toEqual({});
+    expect(
+      excess(
+        { "faux/a": { ...none, input: 15, dollars: 1.5 } },
+        { "faux/a": { ...none, input: 10, dollars: 1 } },
+      ),
+    ).toEqual({ "faux/a": { ...none, input: 5, dollars: 0.5 } });
   });
 });
 

@@ -241,10 +241,9 @@ export async function probeWitnessFiles(input: {
   const coded = codeObjective(contract.objective);
   const stillPasses = (other: VerifyResult) => withinGap(coded, objectiveOf(verdict), other);
   const omissions = singleFileOmissions(witness);
-  const emptyFiles: readonly AnswerFile[] = [];
   const results = await pooled(
     [
-      { omittedPath: null, answer: IDLE, files: emptyFiles },
+      { omittedPath: null, answer: IDLE, files: NO_FILES },
       ...omissions.map((probe) => ({
         omittedPath: probe.omittedPath,
         answer: probe.answer ?? witness.answer,

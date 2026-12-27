@@ -189,18 +189,6 @@ interface ComparedOutcome {
   readonly aside: number;
   readonly grain: { readonly largest: number; readonly of: number } | null;
 }
-const EMPTY_OUTCOME: ComparedOutcome = {
-  reading: null,
-  vetoed: false,
-  dearer: false,
-  tally: null,
-  practised: null,
-  valid: null,
-  points: null,
-  carried: null,
-  aside: 0,
-  grain: null,
-};
 
 function talliesByPractice(
   families: NonNullable<Report["families"]>,
@@ -222,23 +210,22 @@ function reportOutcome(
   practised: ReadonlyMap<string, number>,
   level: number,
 ): ComparedOutcome {
-  if (report === null) return EMPTY_OUTCOME;
-  const raw = report.scored;
+  const raw = report?.scored ?? null;
   const scored = raw !== null && "unbilled" in raw ? testOf(scoresIn(raw)) : raw;
   const sizes =
-    report.families == null
+    report?.families == null
       ? null
       : Object.values(report.families).map(({ frontier: f }) => f.wins + f.losses + f.ties);
   return {
-    reading: report.reading,
+    reading: report?.reading ?? null,
     vetoed: raw?.vetoed === true && raw.dearer !== true,
     dearer: raw?.dearer === true && raw.p <= level,
-    practised: report.families == null ? null : talliesByPractice(report.families, practised),
+    practised: report?.families == null ? null : talliesByPractice(report.families, practised),
     tally: scored === null ? null : { wins: scored.wins, losses: scored.losses, ties: scored.ties },
-    valid: report.valid == null ? null : { old: report.valid.old, fresh: report.valid.fresh },
-    points: report.points,
-    carried: report.carried,
-    aside: report.aside.length,
+    valid: report?.valid == null ? null : { old: report.valid.old, fresh: report.valid.fresh },
+    points: report?.points ?? null,
+    carried: report?.carried ?? null,
+    aside: report?.aside.length ?? 0,
     grain: sizes === null ? null : { largest: Math.max(0, ...sizes), of: sizes.reduce((a, b) => a + b, 0) },
   };
 }

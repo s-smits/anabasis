@@ -376,7 +376,8 @@ function computePool(events: readonly LogEvent[], upTo = events.length) {
     else bestScores.delete(version);
   }
   const pending = pendingDecision(events, upTo);
-  const prior = new Set(freshIncumbent(events, upTo) ? [] : beforePromotion(events, upTo).held);
+  const activeAt = freshIncumbent(events, upTo) ? null : activePromotionAt(events, upTo);
+  const prior = new Set(activeAt === null ? [] : taskSets(events, activeAt).held);
   for (const { event } of eventsOf(events, "task.proposed", pending?.after ?? -1)) {
     if (isString(event.data.version)) prior.add(event.data.version);
   }
@@ -424,11 +425,6 @@ export function activePromotionAt(events: readonly LogEvent[], upTo = events.len
     }
   }
   return current;
-}
-
-function beforePromotion(events: readonly LogEvent[], upTo = events.length) {
-  const at = activePromotionAt(events, upTo);
-  return at === null ? { states: new Map(), held: [], released: [] } : taskSets(events, at);
 }
 
 export function publicDraw(events: readonly LogEvent[], versions: readonly string[], seed: string): string[] {

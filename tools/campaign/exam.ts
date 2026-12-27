@@ -106,20 +106,18 @@ export function packControls(bundle: string): Control[] {
     reject,
   } = parseJsonAs<PackControls>(readFileSync(join(bundle, CONTROLS_FILE), "utf8"));
   const toControl = (
-    taskId: string,
-    answer: JsonValue,
-    files: ControlFile[] | undefined,
+    { taskId, artifact, files }: PackControls["accept"][number],
     refusedBy: string | null,
-  ): Control => ({ taskId, answer, refusedBy, ...keyIfDefined("files", files && textFiles(files)) });
+  ): Control => ({
+    taskId,
+    answer: artifact,
+    refusedBy,
+    ...keyIfDefined("files", files && textFiles(files)),
+  });
   return [
-    ...accept.map(({ taskId, artifact, files }) => toControl(taskId, artifact, files, null)),
-    ...baseline.map(({ taskId, artifact, files }) => ({
-      ...toControl(taskId, artifact, files, null),
-      baseline: true as const,
-    })),
-    ...reject.map(({ taskId, artifact, files, expectedCheckId }) =>
-      toControl(taskId, artifact, files, expectedCheckId),
-    ),
+    ...accept.map((row) => toControl(row, null)),
+    ...baseline.map((row) => ({ ...toControl(row, null), baseline: true as const })),
+    ...reject.map((row) => toControl(row, row.expectedCheckId)),
   ];
 }
 
@@ -243,26 +241,15 @@ export function stageExam(dir: string, draft: Draft, sourceHome?: string): Stage
     artifactSchema: [],
     designRuleConstants: [],
   };
+  const rowOf = ({ task, answer, files }: Draft["accept"][number]) => ({
+    taskId: exampleId(task),
+    artifact: answer,
+    ...keyIfDefined("files", files),
+  });
   const controls = {
-    accept: draft.accept.map(({ task, answer, files }) => ({
-      taskId: exampleId(task),
-      artifact: answer,
-      ...keyIfDefined("files", files),
-    })),
-    ...keyIfDefined(
-      "baseline",
-      draft.baseline?.map(({ task, answer, files }) => ({
-        taskId: exampleId(task),
-        artifact: answer,
-        ...keyIfDefined("files", files),
-      })),
-    ),
-    reject: draft.reject.map(({ task, answer, files, check }) => ({
-      taskId: exampleId(task),
-      artifact: answer,
-      ...keyIfDefined("files", files),
-      expectedCheckId: check,
-    })),
+    accept: draft.accept.map(rowOf),
+    ...keyIfDefined("baseline", draft.baseline?.map(rowOf)),
+    reject: draft.reject.map((row) => ({ ...rowOf(row), expectedCheckId: row.check })),
   };
   for (const [file, value] of [
     [CHECK_BRIEF, brief],

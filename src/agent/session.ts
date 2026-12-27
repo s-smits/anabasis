@@ -4,6 +4,7 @@ import { isContextOverflow } from "@earendil-works/pi-ai/utils/overflow";
 import {
   type CommitPublication,
   CompactionTask,
+  type ConversationId,
   createRegistry,
   defineExtension,
   GenerationTask,
@@ -12,6 +13,7 @@ import {
   type HookApi,
   MemoryStorage,
   ProviderDoc,
+  recordUsage,
   section,
   type SubmissionDraft,
   type ToolExecutionResult,
@@ -34,7 +36,7 @@ import {
 import { finishAgentRun } from "./backends/common.ts";
 import { compactionPolicy, compactionTrace, retryPolicy } from "./backends/models.ts";
 import { append } from "../kernel/log.ts";
-import { durableSpend, sessionMeter, type Spent } from "../kernel/meter.ts";
+import { durableSpend, excess, type Ledger, plus, sessionMeter, type Spent } from "../kernel/meter.ts";
 import { sessionIdField, TRACE_TEXT_BYTES, traceKind, type TraceRole } from "../kernel/trace.ts";
 import { boundText } from "../meta/text.ts";
 import { Cancellation } from "../kernel/solve.ts";
@@ -148,18 +150,6 @@ export function traceSink(
     compacted: (event: JsonObject) => {
       append(log, traceKind(of, "compacted"), { ...named(), ...event });
     },
-    compact: ({ diagnostics }: AssistantMessage) => {
-      for (const { type, details } of diagnostics ?? []) {
-        if (type !== CLAUDE_COMPACTED) continue;
-        // SAFETY: `details` comes from the Claude backend's own compaction diagnostic (numbers and `null`).
-        append(log, traceKind(of, "compacted"), {
-          ...named(),
-          ...(details as JsonObject),
-          usages: [],
-          error: null,
-        });
-      }
-    },
     turn: (message: AssistantMessage, retried: readonly string[] = []) => {
       const { stopReason, errorMessage: error, responseModel, usage, content, diagnostics } = message;
       append(log, traceKind(of, "turn"), {
@@ -256,59 +246,94 @@ export async function runAgent(spec: AgentSpec): Promise<AgentRun> {
   }
 }
 
+async function commitExtraUsage(
+  harness: Harness | undefined,
+  conversationId: ConversationId,
+  rows: ReturnType<ReturnType<typeof sessionMeter>["rows"]>,
+  context: Context,
+): Promise<void> {
+  if (harness === undefined || rows.length === 0) return;
+  await harness.commit(async (tx) => {
+    for (const { model: key, input, output, cacheRead, cacheWrite, cacheWrite1h, cost } of rows) {
+      await recordUsage(tx, conversationId, "models", key, {
+        input,
+        output,
+        cacheRead,
+        cacheWrite,
+        ...keyIfDefined("cacheWrite1h", cacheWrite1h > 0 ? cacheWrite1h : undefined),
+        totalTokens: input + output + cacheRead + cacheWrite,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: cost.total },
+      });
+    }
+  }, context);
+}
+
+async function openDurableHarness(
+  spec: AgentSpec,
+  session: ReturnType<typeof sessionFor>,
+  frame: ReturnType<typeof sessionHooks>,
+): Promise<Harness> {
+  const registry = createRegistry<AgentTool>();
+  registry.install(
+    defineExtension({
+      name: "seat",
+      tools: spec.tools,
+      sections: [section("seat", () => spec.system, { tag: false })],
+      hooks: [...frame.hooks, hook(CompactionTask, { beforeCompact: frame.before }), frame.compactions.hook],
+    }),
+  );
+  return await Harness.open(
+    await session.storage(),
+    {
+      models: session.models(),
+      registry,
+      env: () => spec.env,
+      settings: {
+        toolExecution: "sequential",
+        steeringMode: "all",
+        retry: retryPolicy(spec.model.provider),
+        compaction: compactionPolicy(spec.model),
+      },
+      onReport: (report) => {
+        if (report.kind !== "task_interrupted" || report.reason !== "interrupted") frame.fail(report.error);
+      },
+    },
+    BACKGROUND_CONTEXT,
+  );
+}
+
 async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor>): Promise<AgentRun> {
   const { meter, stops, done, shutdown, sink, agent } = session;
   const offset = spec.persistence?.offset;
   const resumed = offset !== undefined && offset !== 0;
   const halt = Promise.withResolvers<void>();
   let sendSteer: ((content: string) => Promise<void>) | undefined;
-  const frame = sessionHooks(spec, halt.resolve, session, () => sendSteer);
-  const { compactions } = frame;
   let harness: Harness | undefined;
+  const recordExtra = (cid: ConversationId, rows: ReturnType<typeof meter.rows>, context: Context) =>
+    commitExtraUsage(harness, cid, rows, context);
+  const frame = sessionHooks(spec, halt.resolve, session, () => sendSteer, recordExtra);
+  const { compactions } = frame;
   let usage: UsageState | null = null;
   const wakeOnStop = () => halt.resolve();
   shutdown.addEventListener("abort", wakeOnStop);
   try {
-    const registry = createRegistry<AgentTool>();
-    registry.install(
-      defineExtension({
-        name: "seat",
-        tools: spec.tools,
-        sections: [section("seat", () => spec.system, { tag: false })],
-        hooks: [...frame.hooks, hook(CompactionTask, { beforeCompact: frame.before }), compactions.hook],
-      }),
-    );
-    harness = await Harness.open(
-      await session.storage(),
-      {
-        models: session.models(),
-        registry,
-        env: () => spec.env,
-        settings: {
-          toolExecution: "sequential",
-          steeringMode: "all",
-          retry: retryPolicy(spec.model.provider),
-          compaction: compactionPolicy(spec.model),
-        },
-        onReport: (report) => {
-          if (report.kind !== "task_interrupted" || report.reason !== "interrupted") frame.fail(report.error);
-        },
-      },
-      BACKGROUND_CONTEXT,
-    );
+    harness = await openDurableHarness(spec, session, frame);
     if (resumed) compactions.resume(await harness.usage(BACKGROUND_CONTEXT));
     harness.observeCommits({
-      advance: (publication) => {
-        compactions.committed(publication);
-        frame.committed(publication);
+      advance: (pub) => {
+        compactions.committed(pub);
+        frame.committed(pub);
       },
       end: () => undefined,
     });
     const open = harness;
-    spec.spending?.(async () => {
-      const current = resumed ? null : await claudeSpendNow(spec.id);
-      return meter.spent(spec.turns, current ?? durableSpend(await open.usage(BACKGROUND_CONTEXT)));
-    });
+    spec.spending?.(async () =>
+      meter.spent(
+        spec.turns,
+        (resumed ? null : await claudeSpendNow(spec.id)) ??
+          durableSpend(await open.usage(BACKGROUND_CONTEXT)),
+      ),
+    );
     const conversation = await harness.root(BACKGROUND_CONTEXT, {
       agent,
       init: async (tx, id) => {
@@ -319,12 +344,10 @@ async function runDurable(spec: AgentSpec, session: ReturnType<typeof sessionFor
       },
     });
     sendSteer = async (content) => {
-      let refused = false;
-      try {
-        await conversation.submit({ ...STEER, content }, BACKGROUND_CONTEXT);
-      } catch {
-        refused = true;
-      }
+      const refused = await conversation.submit({ ...STEER, content }, BACKGROUND_CONTEXT).then(
+        () => false,
+        () => true,
+      );
       sink?.steer(content, refused);
     };
     spec.steer?.(sendSteer);
@@ -383,14 +406,58 @@ async function fence(context: Context, halt: () => void): Promise<never> {
   throw new Error("the session round ended");
 }
 
+function claudeCompactionTracker(
+  spec: AgentSpec,
+  { meter, sink }: Pick<ReturnType<typeof sessionFor>, "meter" | "sink">,
+  recordExtra: (
+    conversationId: ConversationId,
+    rows: ReturnType<ReturnType<typeof sessionMeter>["rows"]>,
+    context: Context,
+  ) => Promise<void>,
+) {
+  const claude = servedByClaude(spec.model.provider);
+  const resumed = (spec.persistence?.offset ?? 0) !== 0;
+  let accounted: Ledger = {};
+  let seeded = false;
+  return async (message: AssistantMessage, conversationId: ConversationId, context: Context) => {
+    if (claude) accounted = plus(accounted, meter.turns([message]));
+    const compactDiags = (message.diagnostics ?? []).filter(({ type }) => type === CLAUDE_COMPACTED);
+    if (compactDiags.length > 0) {
+      seeded = true;
+      const now = await claudeSpendNow(spec.id);
+      const delta = now === null ? {} : excess(meter.canonical(now.ledger), accounted);
+      const rows = meter.rows(delta);
+      if (rows.length > 0) {
+        accounted = plus(accounted, delta);
+        await recordExtra(conversationId, rows, context);
+      }
+      for (const [at, { details }] of compactDiags.entries()) {
+        // SAFETY: `details` comes from the Claude backend's own compaction diagnostic (numbers and `null`).
+        sink?.compacted({ ...(details as JsonObject), usages: at === 0 ? rows : [], error: null });
+      }
+      spec.onCompact?.();
+    } else if (claude && resumed && !seeded) {
+      seeded = true;
+      const now = await claudeSpendNow(spec.id);
+      if (now !== null) accounted = meter.canonical(now.ledger);
+    }
+  };
+}
+
 function sessionHooks(
   spec: AgentSpec,
   halt: () => void,
   { meter, shutdown, sink, record, over }: ReturnType<typeof sessionFor>,
   steer: () => ((content: string) => Promise<void>) | undefined,
+  recordExtra: (
+    conversationId: ConversationId,
+    rows: ReturnType<ReturnType<typeof sessionMeter>["rows"]>,
+    context: Context,
+  ) => Promise<void>,
 ) {
   const tools = toolHooks(spec, sink);
   const failed: AssistantMessage[] = [];
+  const trackClaudeCompaction = claudeCompactionTracker(spec, { meter, sink }, recordExtra);
   let thrown: string | null = null;
   const frame = {
     get failed() {
@@ -444,12 +511,9 @@ function sessionHooks(
     hooks: [
       hook(GenerationTask, {
         beforeRequest: before,
-        afterResponse: (message, _api, context) =>
+        afterResponse: (message, api, context) =>
           guarded(context, async () => {
-            if (message.diagnostics?.some(({ type }) => type === CLAUDE_COMPACTED) === true) {
-              sink?.compact(message);
-              spec.onCompact?.();
-            }
+            await trackClaudeCompaction(message, api.conversationId, context);
             if (message.stopReason === "error" && !isContextOverflow(message)) {
               failed.push(message);
               return;

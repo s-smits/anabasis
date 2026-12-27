@@ -287,9 +287,11 @@ function commitEvaluatedBatch(desk: Desk, evaluated: readonly EvaluatedDraft[]):
 
 const room = (desk: Desk): number => desk.request.limits.puts - desk.proposed;
 
-function prepareInline(
+function takeProposed(
+  desk: Desk,
   given: Static<typeof INSTANCE>,
-): string | { readonly base: Omit<Task, "taskId">; readonly content: string; readonly witness?: Witness } {
+  releasedInputs: ReadonlySet<string>,
+): string | { readonly instance: Task; readonly witness?: Witness } {
   let witness: Witness | undefined;
   try {
     witness = given.files === undefined ? undefined : witnessOf(given.files);
@@ -297,29 +299,13 @@ function prepareInline(
     return errorMessage(error);
   }
   const base = instanceOf("", given);
-  return { base, content: contentOf(base), ...keyIfDefined("witness", witness) };
-}
-
-function resolvedEntry(desk: Desk, given: Static<typeof INSTANCE>, releasedInputs: ReadonlySet<string>) {
-  const checked = prepareInline(given);
-  if (isString(checked)) return checked;
-  const { base, content, witness } = checked;
+  const content = contentOf(base);
   if (releasedInputs.has(publicInputIdentity(base.publicInput)))
     return "These inputs were released for practice.";
   const before = desk.seen.get(content);
   if (before !== undefined)
     return `An instance ${before === "now" ? "proposed before" : "an earlier session wrote"} was not taken again.`;
-  return { base, content, witness, pending: desk.pending.get(content) };
-}
-
-function takeProposed(
-  desk: Desk,
-  given: Static<typeof INSTANCE>,
-  releasedInputs: ReadonlySet<string>,
-): string | { readonly instance: Task; readonly witness?: Witness } {
-  const ready = resolvedEntry(desk, given, releasedInputs);
-  if (isString(ready)) return ready;
-  const { base, content, witness, pending } = ready;
+  const pending = desk.pending.get(content);
   const carried = keyIfDefined("witness", witness ?? pending?.witness);
   if (desk.request.requireWitness === true && carried.witness === undefined)
     return "Add your own complete answer to this task as its witness, under `files`.";

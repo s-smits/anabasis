@@ -2,9 +2,9 @@ import { type AnswerFile, readAnswerFiles } from "../kernel/answer-files.ts";
 import type { LogEvent } from "../kernel/log.ts";
 import { type Ran, verdictsOf } from "../kernel/solves.ts";
 import { compareCodeUnits, sha256 } from "../meta/digest.ts";
-import { existsSync, mkdirSync, replaceFile, writeFileSync } from "../meta/filesystem.ts";
+import { existsSync, mkdirSync, replaceFile, writeNested } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import { dirname, join } from "../meta/path.ts";
+import { join } from "../meta/path.ts";
 import { pushTo } from "../meta/text.ts";
 import { short } from "../campaign/admission.ts";
 
@@ -35,10 +35,7 @@ export function layDelivered(
     if (existsSync(work)) continue;
     mkdirSync(work, { recursive: true });
     const files = readAnswerFiles(log, judged.files ?? []);
-    for (const { path, base64 } of files) {
-      mkdirSync(dirname(join(work, path)), { recursive: true });
-      writeFileSync(join(work, path), Buffer.from(base64, "base64"));
-    }
+    for (const { path, base64 } of files) writeNested(join(work, path), Buffer.from(base64, "base64"));
     onFiles?.(work, files);
   }
   for (const [folder, rows] of sides) {

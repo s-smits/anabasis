@@ -149,8 +149,7 @@ export function logIndexAt(events: readonly LogEvent[], index: number): number {
   return at === undefined ? Number.POSITIVE_INFINITY : logIndexOf(at, index);
 }
 export const isKind = (value: unknown): value is EventKind => isString(value) && KINDS.has(value);
-export const isReferenceChange = (kind: EventKind): boolean =>
-  kind === "harness.promoted" || kind === "harness.reverted";
+export const isReferenceChange = (kind: EventKind): boolean => REFERENCE_KINDS.includes(kind);
 const toSkip = (without: KindFilter | null): SkipFn | null =>
   without === null ? null : isFunction(without) ? without : (kind: EventKind) => without.has(kind);
 

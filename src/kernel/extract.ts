@@ -8,16 +8,12 @@ import { toolchainPathDirs } from "../sandbox/toolchain.ts";
 import { type AnswerFile, DELIVERABLES, type FileManifest, readAnswerFiles } from "./answer-files.ts";
 import EXTRACT_PY from "./extract.py" with { type: "text" };
 
-interface Formulas {
-  readonly formulaError: number;
-}
-
 interface Extracted {
   readonly path: string;
   readonly kind:
     "text" | "sheet" | "document" | "slides" | "notebook" | "pdf" | "database" | "archive" | "binary";
   readonly text: string;
-  readonly formulas: Formulas | null;
+  readonly formulas: { readonly formulaError: number } | null;
   readonly fault: string | null;
   readonly hostFault?: string;
 }
@@ -225,19 +221,13 @@ export function answerImages(file: AnswerFile): { readonly path: string; readonl
   return file.base64 === "" ? [] : [{ path: file.path, bytes }];
 }
 
-const FORMULA_ANOMALIES = [["formulaError", "formula error"]] as const;
-
 export function deliverableAnomalies(file: AnswerFile, limits = EXTRACT): string[] {
   const extracted = extract(file, limits);
   if (extracted.hostFault !== undefined) return [];
   if (extracted.fault !== null) return ["extract fault"];
-  const { formulas } = extracted;
+  const errors = extracted.formulas?.formulaError ?? 0;
   return [
-    ...(formulas === null
-      ? []
-      : FORMULA_ANOMALIES.flatMap(([key, label]) =>
-          formulas[key] > 0 ? [plural(formulas[key], label)] : [],
-        )),
+    ...(errors > 0 ? [plural(errors, "formula error")] : []),
     ...(extracted.kind !== "binary" && extracted.text.trim() === "" ? ["empty extract"] : []),
   ];
 }

@@ -631,12 +631,9 @@ export function settleReading(
   }
   const found = { ...raw, reading: screenedReading(raw.reading, screened) };
   const settled: Report = {
-    old: report.old,
-    fresh: report.fresh,
-    starter: report.starter,
+    ...report,
     ...found,
     disputed: [...new Set([...report.disputed, ...disputed])],
-    capped: report.capped,
     settled: {
       labelled: labels.size,
       defects: defects.length,

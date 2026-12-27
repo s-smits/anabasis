@@ -34,13 +34,7 @@ import { asRecord, asString, isString, type JsonObject, textOf } from "../../met
 import { runtimeProcess } from "../../meta/process.ts";
 import { raceTimed } from "../../meta/subprocess.ts";
 import { hasText } from "../../meta/text.ts";
-import {
-  ANTIGRAVITY_PROVIDER,
-  CODEX,
-  codexCredential,
-  hasCodexAuth,
-  servedByAntigravity,
-} from "./antigravity-auth.ts";
+import { CODEX, codexCredential, hasCodexAuth, servedByAntigravity } from "./antigravity-auth.ts";
 import { type AntigravityOptions, antigravityProvider } from "./antigravity.ts";
 import {
   CLAUDE_API_PROVIDER,
@@ -52,7 +46,6 @@ import {
 } from "./claude.ts";
 
 export { CODEX };
-export const ANTIGRAVITY = ANTIGRAVITY_PROVIDER;
 const LOCAL = "local";
 const DEEPSEEK_FLASH = {
   cost: { input: 0.098, output: 0.294, cacheRead: 0.00294, cacheWrite: 0 },
@@ -145,16 +138,31 @@ function codexEventResetAt(data: JsonObject | null): number | undefined {
 
 function codexResponseResetAt(headers: Readonly<Record<string, string>>): number | undefined {
   const given = new Headers(headers);
-  const windows = ["primary", "secondary"];
-  if (Number(given.get("x-codex-secondary-used-percent")) >= 100) windows.reverse();
+  const used = (name: string): number | null => {
+    const raw = given.get(`x-codex-${name}-used-percent`);
+    if (raw === null || raw.trim() === "") return null;
+    const value = Number(raw);
+    return Number.isFinite(value) ? value : null;
+  };
+  const hasReset = (name: string): boolean =>
+    (given.get(`x-codex-${name}-reset-at`)?.trim() ?? "") !== "" ||
+    (given.get(`x-codex-${name}-reset-after-seconds`)?.trim() ?? "") !== "";
+  const [primary, secondary] = [used("primary"), used("secondary")];
   const retry = given.get("retry-after");
+  const retrySeconds = [retry, (Date.parse(retry ?? "") - Date.now()) / 1000];
+  const underCap = (value: number | null, reset: boolean) => (value === null ? !reset : value < 100);
+  if (
+    (primary !== null || secondary !== null) &&
+    underCap(primary, hasReset("primary")) &&
+    underCap(secondary, hasReset("secondary"))
+  ) {
+    const shortRetry = resetAt([], retrySeconds);
+    if (shortRetry !== undefined) return shortRetry;
+  }
+  const windows = (secondary ?? 0) >= 100 ? ["secondary", "primary"] : ["primary", "secondary"];
   return resetAt(
     windows.map((one) => given.get(`x-codex-${one}-reset-at`)),
-    [
-      ...windows.map((one) => given.get(`x-codex-${one}-reset-after-seconds`)),
-      retry,
-      (Date.parse(retry ?? "") - Date.now()) / 1000,
-    ],
+    [...windows.map((one) => given.get(`x-codex-${one}-reset-after-seconds`)), ...retrySeconds],
   );
 }
 

@@ -96,12 +96,6 @@ export function manifestOf(value: JsonValue | undefined): FileManifest[] {
   return manifest;
 }
 
-function checkCaptureBounds(count: number, totalBytes: number): void {
-  if (count > DELIVERABLES.count || totalBytes > DELIVERABLES.bytes) {
-    throw new Error("answer files exceed the capture's bounds");
-  }
-}
-
 export function capturedBuffers(
   rows: readonly { readonly path: string; readonly bytes: Uint8Array }[],
 ): AnswerFile[] {
@@ -112,7 +106,9 @@ export function capturedBuffers(
     total += buf.length;
     return filed(path, buf);
   });
-  checkCaptureBounds(files.length, total);
+  if (files.length > DELIVERABLES.count || total > DELIVERABLES.bytes) {
+    throw new Error("answer files exceed the capture's bounds");
+  }
   if (!safePaths(files.map((file) => file.path))) throw new Error("invalid answer file path");
   return files;
 }

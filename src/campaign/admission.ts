@@ -120,7 +120,7 @@ const MOVE_SAY: Readonly<Partial<Record<ScheduledAction["move"], string>>> = {
   examine: "wake Examiner",
   build: "run Builder",
 };
-const NAMING: readonly (readonly [EventKind, readonly string[]])[] = [
+const NAMING = new Map<EventKind, readonly string[]>([
   ["build.started", ["parent"]],
   ["harness.version", ["version"]],
   ["build.finished", ["harness"]],
@@ -129,9 +129,7 @@ const NAMING: readonly (readonly [EventKind, readonly string[]])[] = [
   ["comparison.started", ["starter", "old", "fresh"]],
   ["harness.promoted", ["harness"]],
   ["harness.reverted", ["harness", "from"]],
-];
-const NAMING_FIELDS = new Map<EventKind, readonly string[]>(NAMING);
-const NAMING_KINDS: readonly EventKind[] = NAMING.map(([kind]) => kind);
+]);
 const holding = (rows: readonly (readonly [boolean, string])[]) =>
   rows.flatMap(([holds, text]) => (holds ? [text] : []));
 const alreadyStarted = (events: readonly LogEvent[], id: string, kind: typeof STARTED | "build.started") =>
@@ -317,9 +315,9 @@ export function admitComparison(
     const afforded = cap === null ? test : Math.max(0, Math.floor((cap.dollars - judging) / cap.reserve));
     return {
       refusals: [
-        ...holding([
-          [cap === null, "no --cap is set: comparisons require a dollar cap to prevent unbounded spend"],
-        ]),
+        ...(cap === null
+          ? ["no --cap is set: comparisons require a dollar cap to prevent unbounded spend"]
+          : []),
         ...refusals(supply, wanted).map(({ why }) => why),
       ],
       notes: [
@@ -489,8 +487,8 @@ export function namesOf(events: readonly LogEvent[]): ReadonlyMap<string, string
   let next = 1;
   for (const {
     event: { kind, data },
-  } of eventsOf(events, NAMING_KINDS)) {
-    for (const field of NAMING_FIELDS.get(kind) ?? []) {
+  } of eventsOf(events, [...NAMING.keys()])) {
+    for (const field of NAMING.get(kind) ?? []) {
       const digest = data[field];
       if (!isString(digest) || !DIGEST.test(digest) || names.has(digest)) continue;
       if (field === "starter" || field === "parent") names.set(digest, "A");

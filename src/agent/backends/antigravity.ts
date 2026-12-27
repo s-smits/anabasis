@@ -625,6 +625,25 @@ async function readFrames(
   }
 }
 
+async function awaitCompletedExit(
+  exited: Promise<number>,
+  graceMs: number,
+  stopProcess: () => Promise<void>,
+): Promise<number> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<"timeout">((resolve) => {
+    timer = setTimeout(() => resolve("timeout"), graceMs);
+  });
+  try {
+    const first = await Promise.race([exited, timedOut]);
+    if (first !== "timeout") return first;
+    await stopProcess();
+    return 0;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<AgentRun> {
   const { seat, over } = run;
   const executable = antigravityExecutable(run.options.executable);
@@ -700,9 +719,13 @@ export async function runAntigravitySeat(run: AntigravitySeatContext): Promise<A
           run.options.quiet ?? QUIET_MS,
         );
         await endStdin();
-        const [code, stderr] = await Promise.all([proc.exited, stderrPromise]);
-        if ((!completed || code !== 0) && !over() && seat.turns.at(-1)?.stopReason !== "error") {
-          const exit = code === 0 ? "before a result" : String(code);
+        const graceMs = Math.min(3000, run.options.quiet ?? QUIET_MS);
+        const exited = completed
+          ? await awaitCompletedExit(proc.exited, graceMs, stopProcess)
+          : await proc.exited;
+        const stderr = await stderrPromise;
+        if ((!completed || exited !== 0) && !over() && seat.turns.at(-1)?.stopReason !== "error") {
+          const exit = exited === 0 ? "before a result" : String(exited);
           const detail = `Antigravity CLI exited ${exit}${hasText(stderr) ? `: ${stderr}` : ""}`;
           thrown = annotateLimitReset(detail, run, executable);
         }

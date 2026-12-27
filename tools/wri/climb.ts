@@ -318,14 +318,9 @@ export function transferRows(events: readonly LogEvent[]): string[] {
         const f = families.get(t);
         return isString(f) && practised.has(canonicalFamily(f));
       };
-      const [k, n] = [
-        testOf(rows.filter((r) => isPrac(r.task)).map((r) => r.margin)),
-        testOf(rows.filter((r) => !isPrac(r.task)).map((r) => r.margin)),
-      ];
-      byCohort.set(cohort, {
-        practised: { wins: k.wins, losses: k.losses, ties: k.ties },
-        unpractised: { wins: n.wins, losses: n.losses, ties: n.ties },
-      });
+      const cell = (seen: boolean) =>
+        testOf(rows.filter((r) => isPrac(r.task) === seen).map((r) => r.margin));
+      byCohort.set(cohort, { practised: cell(true), unpractised: cell(false) });
     }
     const afterRows = read.rows.filter(({ cohort }) => cohort === "post-promotion");
     return {

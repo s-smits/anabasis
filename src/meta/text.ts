@@ -17,17 +17,8 @@ export const shortList = (items: readonly string[], limit: number, between = ", 
 
 export const share = (part: number, whole: number): string => `${String(part)} of ${String(whole)}`;
 
-export function tallyText({
-  wins,
-  losses,
-  ties,
-}: {
-  readonly wins: number;
-  readonly losses: number;
-  readonly ties: number;
-}): string {
-  return `${String(wins)} won, ${String(losses)} lost, ${String(ties)} tied`;
-}
+export const tallyText = ({ wins, losses, ties }: Readonly<Record<"wins" | "losses" | "ties", number>>) =>
+  `${String(wins)} won, ${String(losses)} lost, ${String(ties)} tied`;
 
 export function textOr(value: string | null | undefined, fallback: string): string {
   return hasText(value) ? value : fallback;

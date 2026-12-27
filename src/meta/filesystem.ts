@@ -64,6 +64,11 @@ export { default } from "node:fs";
 export type { Dirent } from "node:fs";
 export type { Stats };
 
+export function writeNested(path: string, content: string | Uint8Array): void {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, content);
+}
+
 export { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 
 type Flock = (fd: number, operation: number) => number;

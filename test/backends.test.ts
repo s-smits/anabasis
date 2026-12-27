@@ -436,6 +436,30 @@ describe("the three backends", () => {
       ...(
         [
           [{ "x-codex-primary-reset-after-seconds": "600", "retry-after": "900" }, inSeconds(600)],
+          [
+            {
+              "x-codex-primary-used-percent": "12",
+              "x-codex-primary-reset-after-seconds": "425000",
+              "retry-after": "5",
+            },
+            inSeconds(5),
+          ],
+          [
+            {
+              "x-codex-primary-used-percent": "",
+              "x-codex-primary-reset-after-seconds": "425000",
+              "retry-after": "5",
+            },
+            inSeconds(425_000),
+          ],
+          [
+            {
+              "x-codex-secondary-used-percent": "99",
+              "x-codex-primary-reset-after-seconds": "600",
+              "retry-after": "5",
+            },
+            inSeconds(600),
+          ],
           [{ "x-codex-primary-reset-at": "0", "retry-after": "900" }, inSeconds(900)],
           [{ "retry-after": "1" }, inSeconds(1)],
           [{ "x-codex-secondary-used-percent": "99", ...windows }, at(resetUnix)],

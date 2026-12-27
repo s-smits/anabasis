@@ -87,14 +87,7 @@ const OWNER_KINDS: readonly EventKind[] = [
   "referee.pair",
   "referee.marks",
 ];
-const SESSION_ID_FIELD = {
-  build: "session",
-  exam: "session",
-  draft: "session",
-  referee: "reader",
-  solve: "solve",
-} as const satisfies Record<TraceRole, string>;
-const ROLE_ENDS: Readonly<Record<TraceRole, readonly EventKind[]>> = {
+export const ROLE_ENDS: Readonly<Record<TraceRole, readonly EventKind[]>> = {
   build: ["build.finished"],
   exam: ["exam.finished"],
   draft: ["draft.finished"],
@@ -109,7 +102,8 @@ const ROLE_ENDS: Readonly<Record<TraceRole, readonly EventKind[]>> = {
   ],
   solve: ["solve.finished"],
 };
-export const sessionIdField = (role: TraceRole): "session" | "solve" | "reader" => SESSION_ID_FIELD[role];
+export const sessionIdField = (role: TraceRole): "session" | "solve" | "reader" =>
+  role === "solve" ? "solve" : role === "referee" ? "reader" : "session";
 export const traceKind = (role: TraceRole, part: Traced["part"]) => `${role}.${part}` as const;
 
 const TRACE_KINDS = new Map<EventKind, readonly [TraceRole, Traced["part"], string]>(
@@ -408,7 +402,7 @@ export function callText(calls: readonly Call[], number: number): string {
 export function unfinished(events: readonly LogEvent[], upTo = events.length, minStart = 0): Unfinished[] {
   let from = upTo;
   const active = TRACE_ROLES.flatMap((of) => {
-    const id = SESSION_ID_FIELD[of];
+    const id = sessionIdField(of);
     const ended = new Set<JsonValue | undefined>(
       eventsOf(events, ROLE_ENDS[of], upTo).flatMap(({ event }) =>
         of === "referee" ? [event.data[id], ...readerIds(event.data)] : [event.data[id]],

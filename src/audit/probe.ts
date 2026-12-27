@@ -34,6 +34,7 @@ import {
   replaceFile,
   rmSync,
   writeFileSync,
+  writeNested,
 } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, asStrings, isString, type JsonValue, keyIfDefined, textOf } from "../meta/json-shape.ts";
@@ -165,11 +166,7 @@ export function previewOf(file: AnswerFile) {
 
 export function writeSlot(dir: string, slot: Pick<SlotContent, "files">): void {
   mkdirSync(dir, { recursive: true });
-  for (const file of slot.files) {
-    const dest = join(dir, file.path);
-    mkdirSync(dirname(dest), { recursive: true });
-    writeFileSync(dest, Buffer.from(file.base64, "base64"));
-  }
+  for (const file of slot.files) writeNested(join(dir, file.path), Buffer.from(file.base64, "base64"));
 }
 
 export function writeReadings(dir: string, files: readonly AnswerFile[]): void {
@@ -229,9 +226,7 @@ function resetSlot(cwd: string, segments: readonly string[], slot: SlotContent):
 function unpackPublicInput(publicInput: JsonValue, inputDir: string): JsonValue {
   return mapPublicInputFiles(publicInput, (row, path, bytes) => {
     if (bytes === null) return row;
-    const dest = join(inputDir, path);
-    mkdirSync(dirname(dest), { recursive: true });
-    writeFileSync(dest, bytes);
+    writeNested(join(inputDir, path), bytes);
     return { path, bytes: bytes.length, unpacked: `input/${path}` };
   });
 }

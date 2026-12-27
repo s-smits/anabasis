@@ -85,6 +85,12 @@ const isRetryableAuditError = (error: string | null): error is string =>
 const seenInstrument = (seen: DraftSeen): string =>
   draftInstrumentDigest(seen.contract, { checks: seen.checks, tools: join(seen.bundle, ".toolchain") });
 
+const sandboxOf = ({ checks, bundle }: Pick<DraftSeen, "checks" | "bundle">) => ({
+  repoRoot: REPO,
+  otherTrees: worktreesOf(REPO),
+  engines: { checks, tools: join(bundle, ".toolchain") },
+});
+
 function referenceTrialOf(
   log: string,
   session: string,
@@ -122,18 +128,7 @@ function referenceTrialOf(
         if (marker === null || ending.outcome === "non-result" || !hasJudge(contract.objective)) return;
         await markAnswer(
           { ...marker, ...keyIfDefined("kill", signal) },
-          {
-            log,
-            task: packed,
-            contract,
-            comparison: session,
-            solve,
-            sandbox: {
-              repoRoot: REPO,
-              otherTrees: worktreesOf(REPO),
-              engines: { checks, tools: join(bundle, ".toolchain") },
-            },
-          },
+          { log, task: packed, contract, comparison: session, solve, sandbox: sandboxOf({ checks, bundle }) },
         );
       }).catch((error: unknown) => {
         console.error(`the reference trial of ${task.taskId} stopped: ${errorMessage(error)}`);
@@ -185,11 +180,7 @@ function draftAuditGate(
         earlier,
         ...keyIfDefined("previous", previous),
         log: given.log,
-        sandbox: {
-          repoRoot: REPO,
-          otherTrees: worktreesOf(REPO),
-          engines: { checks, tools: join(seen.bundle, ".toolchain") },
-        },
+        sandbox: sandboxOf(seen),
       },
     );
     if (review.verdict === "skipped" && review.error !== undefined) return clear;

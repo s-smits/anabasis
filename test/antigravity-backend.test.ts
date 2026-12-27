@@ -1104,5 +1104,27 @@ console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", respo
       stops: [],
     });
     expect([serialRun.crash, completed, maxInFlight]).toEqual([null, 2, 1]);
+
+    const lingerWork = join(root, "linger-work");
+    mkdirSync(lingerWork, { recursive: true });
+    const fakeLingerAgy = makeFakeAgy(
+      "linger-after-result",
+      `console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "done" } }));
+await Bun.sleep(60_000);`,
+    );
+    const lingerTurns: AssistantMessage[] = [];
+    const wall = AbortSignal.timeout(5000);
+    const lingerRun = await runAgent({
+      ...neonOf({ executable: fakeLingerAgy, quiet: 1000 }),
+      id: "seat-linger",
+      effort: "medium",
+      system: "Finish cleanly.",
+      opening: "go",
+      cwd: lingerWork,
+      turns: lingerTurns,
+      tools: [],
+      stops: [wall],
+    });
+    expect([lingerRun.cut, lingerRun.crash, lingerTurns.length]).toEqual([false, null, 1]);
   });
 });

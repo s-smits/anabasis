@@ -435,34 +435,24 @@ function conditionId(condition: Condition): string {
   return hashJsonValue(condition);
 }
 
+const SETTING_FIELDS = [
+  "contract",
+  "model",
+  "effort",
+  "prices",
+  "runtime",
+  "compaction",
+  "verifierTools",
+  "sandbox",
+  "limits",
+  "host",
+  "side",
+] as const satisfies readonly (keyof Setting)[];
+
 export function settingId(setting: Setting): string {
-  const {
-    contract,
-    model,
-    effort,
-    prices,
-    runtime,
-    compaction,
-    verifierTools,
-    sandbox,
-    limits,
-    host,
-    side,
-    externalWebSearch,
-  } = setting;
   return hashJsonValue({
-    contract,
-    model,
-    effort,
-    prices,
-    runtime,
-    compaction,
-    verifierTools,
-    sandbox,
-    limits,
-    host,
-    side,
-    ...keyIfDefined("externalWebSearch", externalWebSearch),
+    ...Object.fromEntries(SETTING_FIELDS.map((field) => [field, setting[field]])),
+    ...keyIfDefined("externalWebSearch", setting.externalWebSearch),
   });
 }
 

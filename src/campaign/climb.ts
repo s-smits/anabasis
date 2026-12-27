@@ -181,17 +181,16 @@ export function byReference(events: readonly LogEvent[]) {
     under.harness === (isString(start.comparison) ? met.get(start.comparison) : practised(started));
 }
 
-export const epochsOf = (events: readonly LogEvent[], upTo = events.length): Epoch[] => {
+function entriesOf(events: readonly LogEvent[], upTo = events.length) {
   const reports = lastReports(events, "current", upTo);
   const tests = testsBySession(events, upTo);
-  return epochsWithReports(
-    events,
-    reports,
-    tests,
-    controlsIn(reports, starterSplits(events, reports, tests).bySession, tests),
-    upTo,
-  ).map(({ epoch }) => epoch);
-};
+  const splits = starterSplits(events, reports, tests);
+  const controls = controlsIn(reports, splits.bySession, tests);
+  return { reports, splits, controls, entries: epochsWithReports(events, reports, tests, controls, upTo) };
+}
+
+export const epochsOf = (events: readonly LogEvent[], upTo = events.length): Epoch[] =>
+  entriesOf(events, upTo).entries.map(({ epoch }) => epoch);
 
 function epochsWithReports(
   events: readonly LogEvent[],
@@ -242,9 +241,8 @@ function againstStarter(
   starter: string | null,
   tests: ReadonlyMap<string, StepTest>,
 ) {
-  if (reference === null) {
-    return { starter_tally: null, starter_read: null, confirmed: null, starter: null };
-  }
+  const unread = { starter_tally: null, starter_read: null, starter: null };
+  if (reference === null) return { ...unread, confirmed: null };
   const first = reports.find(
     ({ data }) =>
       starter !== null &&
@@ -253,9 +251,7 @@ function againstStarter(
       data.reading !== "not-scored" &&
       asRecord(data.scored) !== null,
   );
-  if (first === undefined) {
-    return { starter_tally: null, starter_read: null, confirmed: false, starter: null };
-  }
+  if (first === undefined) return { ...unread, confirmed: false };
   const scoredRow = asRecord(first.data.scored) ?? undefined;
   const method: StepTest = stepTestIn(scoredRow, tests.get(first.session) ?? "wilcoxon");
   const ahead = scoresIn(scoredRow).map((one) => -one);
@@ -414,8 +410,7 @@ export function postPromotionOutcome(
 }
 
 export function starterReads(events: readonly LogEvent[], upTo = events.length): StarterRead[] {
-  const reports = lastReports(events, "current", upTo);
-  return starterReadsFrom(events, epochsWithReports(events, reports, testsBySession(events, upTo), [], upTo));
+  return starterReadsFrom(events, entriesOf(events, upTo).entries);
 }
 
 function starterReadsFrom(
@@ -505,14 +500,14 @@ function starterReadsFrom(
 export type ControlReading = ReturnType<typeof controlOf>;
 
 export function climbReportData(events: readonly LogEvent[]) {
-  const reports = lastReports(events);
-  const tests = testsBySession(events);
-  const splits = starterSplits(events, reports, tests);
-  const controls = controlsIn(reports, splits.bySession, tests);
-  const entries = epochsWithReports(events, reports, tests, controls);
-  const epochs = entries.map(({ epoch }) => epoch);
-  const reads = starterReadsFrom(events, entries);
-  return { reports, splits, controls, epochs, reads };
+  const { reports, splits, controls, entries } = entriesOf(events);
+  return {
+    reports,
+    splits,
+    controls,
+    epochs: entries.map(({ epoch }) => epoch),
+    reads: starterReadsFrom(events, entries),
+  };
 }
 
 export function standingEpochs(epochs: readonly Epoch[]): Epoch[] {

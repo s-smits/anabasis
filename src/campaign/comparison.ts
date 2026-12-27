@@ -349,33 +349,20 @@ export function solvesUnder(events: readonly LogEvent[], fixed: ComparisonSpec, 
   return pinComparisonBuilds(matched, firstBuilds(matched.filter(({ counts }) => counts)));
 }
 
-const rejectionsFrom = (
+export const rejections = (
   events: readonly LogEvent[],
-  solves: ReturnType<typeof solvesUnder>,
+  fixed: ComparisonSpec,
   labels: Labels,
-  end: number,
+  upTo = events.length,
+  solves = solvesUnder(events, fixed, upTo),
 ) => {
-  const ruled = rulingsOf(events, end);
+  const ruled = rulingsOf(events, upTo);
   return solves.flatMap(({ id, ending, under }) =>
     rejected(ending)
       ? [{ solve: id, task: under.task, ruling: labels.get(id) ?? ruled.get(id) ?? null }]
       : [],
   );
 };
-
-export const rejections = (
-  events: readonly LogEvent[],
-  fixed: ComparisonSpec,
-  labels: Labels,
-  upTo = events.length,
-) => rejectionsFrom(events, solvesUnder(events, fixed, upTo), labels, upTo);
-
-const pairScope = ({ id, setting, objective, judge }: ComparisonSpec) => ({
-  comparison: id,
-  setting,
-  objective,
-  judge,
-});
 
 function coverageData(all: readonly LogEvent[], fixed: ComparisonSpec, labels: Labels = NO_LABELS) {
   const upTo = reportedUpTo(all, fixed.id);
@@ -384,14 +371,9 @@ function coverageData(all: readonly LogEvent[], fixed: ComparisonSpec, labels: L
   const scorable = fixed.tasks.filter((task) => states.get(task) !== "disputed");
   const live = scorable.filter((task) => held.has(task));
   const solves = solvesUnder(all, fixed, upTo);
-  const rejectedRows = rejectionsFrom(all, solves, labels, upTo);
+  const rejectedRows = rejections(all, fixed, labels, upTo, solves);
   const open = new Set(rejectedRows.flatMap(({ task, ruling }) => (ruling === SOLVER_FAIL ? [] : [task])));
-  const first = pairArms(
-    all,
-    live,
-    { ...pairScope(fixed), old: fixed.old, fresh: fixed.fresh, upTo },
-    fixed.solves,
-  );
+  const first = pairArms(all, live, { ...fixed, comparison: fixed.id, upTo }, fixed.solves);
   return {
     upTo,
     held,
@@ -427,7 +409,7 @@ function scoredPairs(all: readonly LogEvent[], fixed: ComparisonSpec, labels: La
       : splitMirroredAA(
           all,
           [...new Set([...prior, ...kept])],
-          { ...pairScope(fixed), harness: fixed.old, upTo },
+          { ...fixed, comparison: fixed.id, harness: fixed.old, upTo },
           fixed.solves / 2,
         ).pairs.filter(({ task }) => kept.has(task));
   return { upTo, coverage, scorable, first, pairs, halves };

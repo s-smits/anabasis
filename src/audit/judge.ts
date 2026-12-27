@@ -8,10 +8,10 @@ import type { Task } from "../kernel/verify.ts";
 import { boundText } from "../meta/text.ts";
 import { INSTRUCTION_FILE } from "../meta/bundle-layout.ts";
 import { compareCodeUnits, sha256 } from "../meta/digest.ts";
-import { mkdirSync, readdirSync, symlinkSync, utimesSync, writeFileSync } from "../meta/filesystem.ts";
+import { readdirSync, symlinkSync, utimesSync, writeNested } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { isRecord, type JsonValue, keyIfDefined } from "../meta/json-shape.ts";
-import { dirname, join } from "../meta/path.ts";
+import { join } from "../meta/path.ts";
 import { text, tool } from "../tools/answer.ts";
 import type { ExaminerSandboxPolicy } from "../tools/command.ts";
 import { type AuditorConfig, loggedVerdict, runAuditSession } from "./auditor.ts";
@@ -301,22 +301,18 @@ function stageCase({
 }): void {
   const caseDir = join(stagedDir, "case");
   const at = new Date();
-  const write = (dest: string, bytes: string | Buffer) => {
-    mkdirSync(dirname(dest), { recursive: true });
-    writeFileSync(dest, bytes);
-  };
   writeSlot(join(caseDir, "answer"), { files: answer.files });
-  write(join(caseDir, "answer.json"), `${capturedJsonStringify(answer.answer, null, 2)}\n`);
+  writeNested(join(caseDir, "answer.json"), `${capturedJsonStringify(answer.answer, null, 2)}\n`);
   writeReadings(join(caseDir, "answer-extracted"), answer.files);
   for (const { relPath, bytes } of answer.embeddedImages)
-    write(join(caseDir, "answer-embedded", relPath), bytes);
+    writeNested(join(caseDir, "answer-embedded", relPath), bytes);
   const taskDir = join(caseDir, "task");
-  for (const [path, bytes] of files) write(join(taskDir, "files", path), bytes);
-  write(
+  for (const [path, bytes] of files) writeNested(join(taskDir, "files", path), bytes);
+  writeNested(
     join(taskDir, "spec.json"),
     `${capturedJsonStringify({ taskId: task.taskId, family: task.family, publicInput: summary }, null, 2)}\n`,
   );
-  write(join(caseDir, "reference", "hidden.json"), `${capturedJsonStringify(reference, null, 2)}\n`);
+  writeNested(join(caseDir, "reference", "hidden.json"), `${capturedJsonStringify(reference, null, 2)}\n`);
   normalizeMtimes(caseDir, at);
   symlinkSync("../staged/case", join(homeDir, "case"));
 }

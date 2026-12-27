@@ -228,6 +228,21 @@ describe("the offline file extractor", () => {
     const utf16Csv = { path: "table.csv", base64: utf16Le.toString("base64") };
     expect(extract(utf16Csv)).toMatchObject({ kind: "text", text: "a,b\n1,2\n", fault: null });
     expect(deliverableAnomalies(utf16Csv)).toEqual([]);
+    const utf16Be = Buffer.concat([
+      Buffer.from([0xfe, 0xff]),
+      Buffer.from("x\ty\n3\t4\n", "utf16le").swap16(),
+    ]);
+    const utf16Tsv = { path: "table.tsv", base64: utf16Be.toString("base64") };
+    expect(extract(utf16Tsv)).toMatchObject({ kind: "text", text: "x\ty\n3\t4\n", fault: null });
+    for (const raw of [
+      Buffer.from([0xff]),
+      Buffer.from([0xff, 0x00, 0x61]),
+      Buffer.from([0xfe, 0x00, 0x61]),
+      Buffer.from([0xff, 0xfe, 0x41]),
+      Buffer.from([0xff, 0xfe, 0x00, 0x00]),
+    ]) {
+      expect(extract({ path: "bad.csv", base64: raw.toString("base64") }).kind).toBe("binary");
+    }
     expect(extract(plain("notes.md", "words"))).toMatchObject({ kind: "text", text: "words" });
   });
 

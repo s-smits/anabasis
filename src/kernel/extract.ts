@@ -87,7 +87,6 @@ function pyExtract(
 const stripBom = (text: string): string => text.replace(/^\uFEFF/u, "");
 
 function decodeUtf16Table(bytes: Buffer): string | null {
-  if (bytes.length < 2) return null;
   const le = bytes[0] === 0xff && bytes[1] === 0xfe;
   const be = bytes[0] === 0xfe && bytes[1] === 0xff;
   if (!le && !be) return null;

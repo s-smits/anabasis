@@ -14,14 +14,12 @@ Work that does not bear on this comes second.
 
 ## Next, without a new decision
 
-1. **Let the Examiner write while the Builder works.** They overlapped for 2 to 3 minutes per campaign since `v18`. Writing takes 17 to 126 of 193 minutes per round, and the code for the overlap is there, unused (reported).
-2. **Mark each answer when it is solved**, not after the last solve. About 10 minutes per comparison (reported).
-3. **Reopen a crashed Builder**, under the limit of three that the Examiner has. One crash ends the campaign today. First prove that reopening repeats no tool effect.
-4. **Count libraries as well as programs** in the line that tells the Builder what its solves used. A library that no solve imports is invisible to it now.
-5. **Let a comparison wait out a network failure**, as a session already does. Six minutes without network ended one after 12.9 hours (reported).
-6. **Let the Auditor change a new task only after an answer of its own shows the fault.** For 7 of 16 repairs in `v26a` no answer had been scored first (reported).
-7. **Compare the cost of two harnesses on the tasks both solved** in the figures the Practice Auditor gets.
-8. **Let the wall audit read every kind of call.** It reads 14% of them, and reports cite its zero as proof. A wider scan of 138,388 calls found nothing either (reported).
+1. **Mark each answer when it is solved**, not after the last solve. About 10 minutes per comparison (reported).
+2. **Reopen a crashed Builder**, under the limit of three that the Examiner has. One crash ends the campaign today. First prove that reopening repeats no tool effect.
+3. **Count libraries as well as programs** in the line that tells the Builder what its solves used. A library that no solve imports is invisible to it now.
+4. **Let a comparison wait out a network failure**, as a session already does. Six minutes without network ended one after 12.9 hours (reported).
+5. **Let the Auditor change a new task only after an answer of its own shows the fault.** For 7 of 16 repairs in `v26a` no answer had been scored first (reported).
+6. **Let the wall audit read every kind of call.** It reads 14% of them, and reports cite its zero as proof. A wider scan of 138,388 calls found nothing either (reported).
 
 What waits for the operator stands in `docs/plan.md`. Two counts belong to it. Of 33 retries after a comparison that ended behind, 25 kept more than 80% of the losing guide and none dropped it (reported). The Examiner's message to the Builder was removed as never used, yet it was used 19 times in 11 runs (checked), and an earlier review called 4 of 4 messages leaks.
 

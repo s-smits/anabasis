@@ -41,7 +41,7 @@ Tie changes to a factor and empirical count (`docs/plan.md`, `question-and-facto
 
 ### Trade-offs to keep in view
 
-- **Grounding and ranking.** Ground exams in OSS engines and multi-file datasets. The brief defines the work. The Examiner chooses how to rank valid answers and the Auditor attacks the measure before the freeze and every new task before it counts. Use `code` for computable distinctions and `hidden.points` for the consequences only a reader can see. A marker reads each answer alone against those points. Never grade prose by regex.
+- **Grounding and ranking.** Ground exams in OSS engines and multi-file datasets. The brief defines the work. The Examiner chooses how to rank valid answers and the Auditor attacks the measure before the freeze and every new task before it counts. Use `code` for a continuous quantity that keeps rewarding a better method, and `hidden.points` for decisions and the figures they rest on. A marker reads each answer alone against those points. Never grade prose by regex.
 - **Validity and headroom.** Binary `valid` separates constrained tasks and sets a floor for open-ended work. Keep `[0, 1]` scores proper and affine on averaged losses. Avoid curves that cap single-draw losses. Measure `baseStarter` headroom empirically. If both arms stay less than `TIE_TOLERANCE` from the ceiling, the measure is saturated. Near the floor, check feasibility and partial credit. Compare paired gaps with A/A spread to assess noise. Practice scores by code alone. Held-out work also earns the points its reader can use.
 - **Unseen transfer over proxies:** Check unseen work separately (`starter-reads.ts` for historical epochs). Claim transfer only with blind native-`pi` benchmarks vs `bareSolver` (`runs bench`), across macOS and Linux.
 
@@ -64,7 +64,7 @@ Code and OS kernels own walls, limits, verification, pairing, swaps, weights, st
 ## 3. The agents
 
 `design-and-seats` (`seats.md`, `operator-and-harness.md`) owns seat tools and home layouts:
-- **Examiner** (`src/examiner/`): `bash`/`read`/`write`; stages OSS engines, drafts exams, and writes tasks with their private points while the Builder works.
+- **Examiner** (`src/examiner/`): `bash`/`read`/`write`; stages OSS engines, drafts exams, and writes tasks with their private points after the pair is frozen.
 - **Builder** (`src/builder/`): edits `harness/`, runs practice, inspects traces, freezes candidates; sees only §1's inputs and `kept/`.
 - **Solver** (`src/solver/`): native tools declared in `agent/tools-spec.json` and implemented in `.toolchain/bin/`, selected coding tools (`read`, `bash`, `edit`, `write`), `submit` (the files it leaves in its working directory), bounded by OS wall and `$ANA_SOLVE_CPUS`.
 - **Verifier** (`src/kernel/verify.ts`, `src/kernel/check-child.py`): offline Python checks and code objectives; `{ pass, detail }` stays exam-side (`accept.ts`, Auditor, Examiner).

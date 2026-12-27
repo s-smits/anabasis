@@ -112,6 +112,7 @@ export interface ComparisonBar {
   readonly tally: Tally | null;
   readonly practised: { readonly returning: Tally; readonly fresh: Tally } | null;
   readonly dearer: boolean;
+  readonly vetoed?: true;
   readonly reading: string | null;
   readonly p: number | null;
   readonly outcomes: Outcomes | null;

@@ -1,6 +1,6 @@
 import { decidedLine, namesOf, type ScheduledAction, stopRule } from "#src/campaign/admission.ts";
 import { epochsOf } from "#src/campaign/climb.ts";
-import { fixedIn, type Report, reported } from "#src/campaign/comparison.ts";
+import { fixedIn, type Report, reported, validTotals } from "#src/campaign/comparison.ts";
 import { budgetLeft, openingOf, recordedSetting } from "#src/campaign/opening.ts";
 import { nextBound, openSteps } from "#src/campaign/summary.ts";
 import {
@@ -159,14 +159,10 @@ export const shareOf = (side: readonly boolean[]): Share => ({
   solves: side.length,
 });
 
-function validShare(counts: readonly number[]): Share {
-  let [valid, tasks] = [0, 0];
-  for (const [solves, many] of counts.entries()) {
-    valid += solves * many;
-    tasks += many;
-  }
-  return { valid, solves: tasks * Math.max(0, counts.length - 1) };
-}
+const validShare = (counts: readonly number[]): Share => {
+  const { passed: valid, total: solves } = validTotals(counts);
+  return { valid, solves };
+};
 
 export function steppedOf(
   tested: {
@@ -266,6 +262,7 @@ function reportFieldsOf(
   const { scored, noise, frontier, retained } = report;
   const tested = scored === null ? null : testedSet(scored, frontier);
   return {
+    ...keyIfDefined("vetoed", move.vetoed ? (true as const) : undefined),
     p: scored === null ? null : steppedOf(scored, methods.main).p,
     outcomes,
     leftOut,

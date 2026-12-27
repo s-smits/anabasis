@@ -808,10 +808,36 @@ describe("where each task and harness stands", () => {
     };
     for (const kind of Object.keys(told))
       appendFileSync(join(dir, "log.jsonl"), `${capturedJsonStringify({ ...said, kind })}\n`);
+    appendFileSync(
+      join(dir, "log.jsonl"),
+      `${capturedJsonStringify({
+        at: "2026-12-19T22:00:02.000Z",
+        kind: "referee.practice",
+        data: { reader: "practice-g-1-before-2-work", turns: 3, cut: true },
+      })}\n${capturedJsonStringify({
+        at: "2026-12-19T22:00:03.000Z",
+        kind: "referee.batch",
+        data: { reviewed: [], repaired: 0, returned: 0, error: "check-quartz failed" },
+      })}\n${capturedJsonStringify({
+        at: "2026-12-19T22:00:04.000Z",
+        kind: "referee.batch",
+        data: { reviewed: ["v1"], repaired: 1, returned: 0, walled: true, error: "session-wall" },
+      })}\n`,
+    );
     const key = `${root.split("/").at(-1) ?? ""}/${fixture.name}`;
     const timeline = await ask("log", { key }, "default", root);
     expect(timeline.status).toBe(200);
-    expect(timeline.answer.rows.slice(-4).map(({ what }) => what)).toEqual(Object.values(told));
+    expect(timeline.answer.rows.slice(-7).map(({ what }) => what)).toEqual([
+      ...Object.values(told),
+      "Practice audit · work · before · recheck · 3 turns · cut",
+      "New tasks attacked · failed",
+      "New tasks attacked · 1 stand · 1 repaired · 0 returned · failed",
+    ]);
+    const examTimeline = await ask("log", { key }, "exam", root);
+    expect(examTimeline.answer.rows.slice(-2).map(({ what }) => what)).toEqual([
+      "New tasks attacked · check-quartz failed",
+      "New tasks attacked · 1 stand · 1 repaired · 0 returned · session-wall",
+    ]);
     const row = timeline.answer.rows.find(({ what }) => what === "Task checker admitted");
     expect(row).toBeDefined();
     expect(timeline.text.includes(secretSource)).toBe(false);

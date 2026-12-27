@@ -44,7 +44,7 @@ Where the harness runs a search the Solver would have to write, it replaces work
 
 First replay the recorded checks and try each tool on synthetic inputs. Read the matched external comparison at fixed effort. Keep all eight tasks visible and report the designated five separately. A historical high-effort baseline cannot establish a medium-effort gain.
 
-Before new paid tests, choose a fresh task mix and set tolerances for blind quality, validity, time and spend. Test the smallest removal that could change a decision. Compare all registrations with a reduced set while keeping the guide and executables fixed. A program without a registration stays on PATH. The existing `programs-of:` control instead removes the guide and keeps the tools.
+Before new paid tests, choose a fresh task mix and set tolerances for blind quality, validity, time and spend. Test the smallest removal that could change a decision. Compare all registrations with a reduced set while keeping the guide and executables fixed. A program without a registration stays on PATH. The existing `programs-of:` control instead removes the guide, keeps the tools, neutralises tool and parameter descriptions, and restores all four presets (`src/builder/store.ts`).
 
 If removing a group preserves quality and validity while reducing cost or time, prefer the smaller interface. Check the effect after a repair opportunity against the same reference. A campaign that ended before a retry leaves delayed gains unresolved. Confirm improvements on unused tasks. See [blind review](promotion-review.md) and [transfer criteria](v1-bar.md).
 

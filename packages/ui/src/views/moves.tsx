@@ -369,11 +369,19 @@ function Readings({
     bar.valid === null
       ? "no report"
       : `${String(bar.valid[side].valid)} of ${plural(bar.valid[side].solves, "solve")}`;
+  const vetoReason =
+    bar.p === null || bar.p > bar.level
+      ? ""
+      : bar.dearer
+        ? " (vetoed: dearer per solve)"
+        : bar.vetoed === true
+          ? " (vetoed: material regression)"
+          : "";
   const facts = keepFacts([
     ["Tally", bar.tally === null ? "none" : tallyText(bar.tally)],
     [
       bar.test === "sign" ? "Sign test" : "Wilcoxon test",
-      bar.p === null ? "not run" : `${pText(bar.p)} at alpha = ${String(bar.level)}`,
+      bar.p === null ? "not run" : `${pText(bar.p)} at alpha = ${String(bar.level)}${vetoReason}`,
     ],
     bar.carried !== null && ["Won on", carriedText(bar.carried.won)],
     bar.carried !== null && ["Lost on", carriedText(bar.carried.lost)],
@@ -387,7 +395,7 @@ function Readings({
     ["Rulings", rulingsText(bar)],
     bar.noise !== null && [
       "Reference A/A control",
-      `${tallyText(bar.noise.tally)} · ${pText(bar.noise.p)}${bar.noise.judging === "omitted" ? " (code-only; judge omitted)" : ""}`,
+      `${tallyText(bar.noise.tally)} · ${pText(bar.noise.p)}${bar.noise.vetoed === true ? " (vetoed)" : ""}${bar.noise.judging === "omitted" ? " (code-only; judge omitted)" : ""}`,
     ],
   ]);
   const termFacts: FactRow[] = [

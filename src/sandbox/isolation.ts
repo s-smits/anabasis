@@ -12,7 +12,7 @@ import {
 } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { isString, keyIfDefined, keyIfNotNull } from "../meta/json-shape.ts";
-import { availableParallelism, tmpdir } from "../meta/os.ts";
+import { availableParallelism, homedir, tmpdir } from "../meta/os.ts";
 import { basename, dirname, join, relative, resolve } from "../meta/path.ts";
 import { capturedExecPath, type RuntimePlatform, runtimeProcess } from "../meta/process.ts";
 import {
@@ -37,6 +37,7 @@ import {
   closedHome,
   darwinToolchainInstallRoots,
   hostToolchainEnv,
+  pinnedPythonDir,
   toolchainPathDirs,
   userTempRules,
 } from "./toolchain.ts";
@@ -187,9 +188,10 @@ function commandSearchPath(toolTree: string | null, toolBuild: string | null, so
           ...toolTreeSearchDirs(source).map((path) => join(toolTree, relative(source, path))),
           ...toolchainSearchDirs(null, toolBuild),
         ];
-  return [...new Set([...own, dirname(realpathSync.native(capturedExecPath)), ...toolchainPathDirs()])].join(
-    ":",
-  );
+  const bunDir = dirname(realpathSync.native(capturedExecPath));
+  const host = toolchainPathDirs();
+  const at = host[0] === pinnedPythonDir(homedir()) ? 1 : 0;
+  return [...new Set([...own, ...host.slice(0, at), bunDir, ...host.slice(at)])].join(":");
 }
 
 function commandIsolationEnvironment(

@@ -301,7 +301,16 @@ function holdersOf(
 ): Set<number> {
   const inRoot = (path: string | null) =>
     path !== null && roots.some((root) => path === root || path.startsWith(`${root}/`));
-  const table = rows.filter(({ pid }) => pid > 1 && pid !== runtimeProcess.pid);
+  const byPid = new Map(rows.map((row) => [row.pid, row]));
+  const ancestors = new Set<number>([runtimeProcess.pid]);
+  for (
+    let cur = byPid.get(runtimeProcess.pid);
+    cur !== undefined && cur.ppid > 1 && !ancestors.has(cur.ppid);
+    cur = byPid.get(cur.ppid)
+  ) {
+    ancestors.add(cur.ppid);
+  }
+  const table = rows.filter(({ pid }) => pid > 1 && !ancestors.has(pid));
   const spared = withDescendants(
     table,
     ({ pid, ppid, pgid, program }) =>

@@ -26,7 +26,7 @@ import { dirname, join } from "#src/meta/path.ts";
 import { capturedSpawn, parseArgs } from "#src/meta/process.ts";
 import { compareCodeUnits, hashJsonValue } from "#src/meta/digest.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
-import { toolchainPathDirs } from "#src/sandbox/toolchain.ts";
+import { PYTHON_PROBE, toolchainPathDirs } from "#src/sandbox/toolchain.ts";
 import {
   flagOf,
   HERE,
@@ -133,19 +133,7 @@ const RECEIPT = /^launch-(.+)\.json$/u;
 const SHOWN = 3;
 const SHOWN_CHARS = 40;
 const CODE = ["src", "tools", "packages"];
-export const PYTHON_PROBE = `import importlib, importlib.metadata as m, json, re, sys
-found = {}
-for d in m.distributions():
-    try: name, version = d.metadata["Name"], d.version
-    except Exception: continue
-    if name: found.setdefault(re.sub("[-_.]+", "-", name).lower(), []).append((name, version))
-def named(many):
-    name, version = many[0]
-    if len(many) > 1:
-        try: version = importlib.import_module(name.replace("-", "_")).__version__
-        except Exception: pass
-    return name + "==" + version
-print(json.dumps([sys.version.split()[0], [named(many) for many in found.values()]]))`;
+export { PYTHON_PROBE };
 const PYTHON_SECONDS = 10;
 const runOf = (session: string) => Number(/^run-(\d+)$/u.exec(session)?.[1] ?? 0);
 

@@ -384,7 +384,7 @@ export async function runSandboxed(
     running.delete(own);
     const group = existsSync(leader) ? Number.parseInt(readFileSync(leader, "utf8"), 10) : Number.NaN;
     if (![...running].some((other) => dirname(other) === dirs.host))
-      endHolders(dirs.root, { group, spareOwn: true });
+      endHolders([dirs.root, dirs.home], { group, spareOwn: true });
     killProcessGroupId(group, "SIGKILL");
     for (const path of [own, into]) rmSync(path, { recursive: true, force: true });
   }

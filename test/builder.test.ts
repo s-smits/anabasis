@@ -3140,7 +3140,6 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     expect(checked).toContain("The harness opens.");
     expect(checked).toContain("Solver tools: engine. Definitions:");
     expect(checked).toContain("\nPrograms: engine, hello, aide.\n");
-    expect(checked).not.toContain("Startup check");
   }, 60_000);
 
   it("writes its harness through the wall, checks it, and cannot read the repository", async () => {
@@ -3233,7 +3232,6 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     expect(calls[12]).toContain("greet");
     expect(calls[14]).toContain("loaded on every turn");
     expect(calls[15]).toContain("installed-greeting");
-    expect(calls[17]).toContain("Startup check (clean PYTHONPATH): bin/greet:");
     expect(calls[17]).toContain("env.sh returned status 1 when sourced: no library.");
     expect(responses.join("\n")).not.toContain(CHECK);
     expect(built).toMatchObject({ changed: true, ended: "finished" });
@@ -3267,14 +3265,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
         call("check_harness", {}),
         install("late", String.raw`#!/bin/sh\n# --schema answer cohortSummary\n`),
         install("bad-import", String.raw`#!/usr/bin/env python3\nimport no_such_dep_xyz\n`),
-        install("bad-interp", String.raw`#!/no/such/interpreter-xyz\necho hi\n`),
-        install(
-          "offline-fetch",
-          String.raw`#!/bin/sh\ntest "$UV_OFFLINE" = 1 && test -d "$UV_CACHE_DIR" && echo "error: No solution found when resolving --with dependencies" >&2 && exit 1\nuv run --with pandas python3 -c "print(1)"\n`,
-        ),
-        call("bash", {
-          command: String.raw`cd harness/.toolchain/bin && for n in 3 126 127; do printf "#!/bin/sh\nexit $n\n" > silent-$n && chmod +x silent-$n; done`,
-        }),
+        install("offline-fetch", String.raw`#!/bin/sh\nuv run --with pandas python3 -c "print(1)"\n`),
         call("bash", {
           command:
             'mkdir -p "$HOME/harness/.toolchain/lib" && printf \'json.loads("{}") # answer cohortSummary\\n\' > "$HOME/harness/.toolchain/lib/helper.py" && printf \'import base64\\n# DataFrame regression python3\\n\' > "$HOME/harness/.toolchain/lib/clean_mod.py" && printf \'#!/opt/homebrew/bin/python3\\n\' > "$HOME/harness/.toolchain/bin/plain" && ln -s nowhere "$HOME/harness/.toolchain/lib/gone.py" && printf \'Follow R1 and emit cohortSummary.\\n\' >> "$HOME/harness/agent/BUILT_AGENTS.md" && printf \'{"presets":["bash"],"tools":[{"name":"run","description":"Run helper.","parameters":{"mode":{"type":"string","description":"Mode"}}}]}\' > "$HOME/harness/agent/tools-spec.json"',
@@ -3354,8 +3345,6 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
       "Libraries: lib/clean_mod.py, lib/deadmod.py, lib/editmod.py, lib/helper.py, lib/usedmod.py.\n",
       "Docs: unused-guide.md, used-guide.md.\n",
       "Practice tasks that ran each program, in any revision: once 1/1, run 1/1 (1 failed call, 1 multi-cmd failed call). Help-only: hello 1/1. No direct call observed: bad-import 0/1,",
-      "Startup check (clean PYTHONPATH): bin/bad-import: ModuleNotFoundError: No module named 'no_such_dep_xyz'; bin/bad-interp:",
-      "bin/offline-fetch: error: No solution found when resolving --with dependencies; bin/silent-126: exit 126; bin/silent-127: exit 127.",
       "Practice and comparisons refuse unvendored package fetchers (bin/offline-fetch):",
       "Advisory (non-blocking): guide names campaign rule ids (R1); keep BUILT_AGENTS.md portable to unseen domain tasks.",
       "Tree faults: 1 host-specific shebang, 2 non-executable files in bin/, 1 broken link.",

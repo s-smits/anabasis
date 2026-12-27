@@ -214,7 +214,11 @@ PY`,
         });
         expect(said(await run())).toContain("0 hours over the limits (ann 3.3 of 3.3, bo 0 of 1)");
         limitsAre({ staff: staff(1, 1), shifts: [{ id: "early", hours: 8 }] });
-        expect(said(await run())).toEndWith("Command exited with code 1");
+        const overRun = await run();
+        expect(overRun.isError).not.toBe(true);
+        expect(said(overRun)).toContain("7 hours over the limits");
+        expect(said(overRun)).not.toContain("Command exited with code");
+        expect(EXAMPLE.guide).not.toContain("import");
       } finally {
         rmSync(dirs.root, { recursive: true, force: true });
         rmSync(dirs.host, { recursive: true, force: true });

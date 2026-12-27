@@ -276,6 +276,7 @@ function closingReport(name: string, events: readonly LogEvent[], handed: string
       ? `The campaign's log names no ending: its last event is \`${events.at(-1)?.kind ?? "none"}\`.`
       : `The campaign ended on its ${ended.ending}: ${ended.why}.`,
     `It hands over ${selection} as ${called(handed)} in \`harness/\`. The last one promoted, and otherwise the Starter, stands: here ${current}. A harness is named by a letter in the order the log first names it, the Starter A, with its digest's first eight characters beside it: a later letter is a later harness, not a better one.`,
+    'To use `harness/.toolchain/` directly in a shell, set `ANA_TOOLCHAIN="$PWD/harness/.toolchain"`, `PATH="$ANA_TOOLCHAIN/bin:$PATH"`, and `source "$ANA_TOOLCHAIN/env.sh"` (or `BASH_ENV="$ANA_TOOLCHAIN/env.sh"` for non-interactive bash) if present.',
     ...(isString(opening?.prompt)
       ? [`It opened from this prompt:\n\n> ${opening.prompt.replaceAll("\n", "\n> ")}`]
       : []),

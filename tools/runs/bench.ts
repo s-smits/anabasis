@@ -41,6 +41,7 @@ import {
   type Run,
   runs,
 } from "./registry.ts";
+import { outOfStep } from "./sync.ts";
 
 interface Step {
   readonly says: string;
@@ -559,6 +560,15 @@ async function planOf(
     console.log(
       `${run}: ${shortHarness} was read before under legacy claude as ${legacy.join(", ")}; reading natively on pi-durable`,
     );
+  }
+  if ((env.ANA_PYTHON?.trim() ?? "") !== "" || (env.ANA_TOOLS?.trim() ?? "") !== "") {
+    const runnerName = settings.runner?.name ?? HERE;
+    const behind = await outOfStep(runnerName, settings.runner, "read");
+    if (behind.length > 0) {
+      throw new Error(
+        `${runnerName} is out of step where a seat would find it: ${behind.join("; ")}; run runs sync --yes first`,
+      );
+    }
   }
   const login = await chooseBenchLogin(nonClaudeSolver, values.login, env);
   const exporter =

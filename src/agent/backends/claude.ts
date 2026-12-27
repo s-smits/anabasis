@@ -39,7 +39,7 @@ import { mkdirSync } from "../../meta/filesystem.ts";
 import { asRecord, isString, type JsonObject, keyIfDefined, keysIf } from "../../meta/json-shape.ts";
 import { dirname, join } from "../../meta/path.ts";
 import { errorMessage, runtimeProcess } from "../../meta/process.ts";
-import { raceTimed } from "../../meta/subprocess.ts";
+import { raceTimed, spawnWithSecretFd } from "../../meta/subprocess.ts";
 import { waitableProviderReason } from "../../kernel/solve.ts";
 import { type BackendSpend, claudeSpend } from "../../kernel/meter.ts";
 import {
@@ -64,6 +64,7 @@ const ACCOUNTS = new Map([
       name: "Claude Code (Agent SDK)",
       holds: "Claude Code OAuth token",
       variable: "CLAUDE_CODE_OAUTH_TOKEN",
+      fdVariable: "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
     },
   ],
   [
@@ -72,6 +73,7 @@ const ACCOUNTS = new Map([
       name: "Claude Code (Agent SDK), on an API key",
       holds: "Anthropic API key",
       variable: "ANTHROPIC_API_KEY",
+      fdVariable: "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR",
     },
   ],
 ]);
@@ -104,6 +106,7 @@ interface Session {
   readonly quiet: number;
   readonly provider: string;
   readonly wireNames: ReadonlyMap<string, string>;
+  readonly stderr: () => string;
   readonly persist?: ((message: SDKAssistantMessage, host: readonly string[]) => string | null) | undefined;
 }
 
@@ -317,6 +320,12 @@ async function runTurn(req: TurnRequest): Promise<TurnEnd> {
       for (const result of results) deliver(session, result);
     }
     return await readTurn(key, session, req);
+  } catch (cause) {
+    const detail = session.stderr();
+    const message = errorMessage(cause);
+    if (detail !== "" && !message.includes(detail))
+      throw new Error(`${message}. stderr: ${detail}`, { cause });
+    throw cause;
   } finally {
     session.reading = false;
   }
@@ -350,6 +359,8 @@ function open(
   const { persist, fork } = claude;
   const configDir = join(claude.home, "claude-config");
   const staged = fork === undefined ? undefined : stageFork(configDir, fork);
+  const { env, secret } = claudeEnv(claude, { provider: model.provider, token: options.apiKey });
+  let stderrTail = () => "";
   const live = query({
     prompt: prompt.stream,
     options: {
@@ -393,7 +404,17 @@ function open(
       persistSession: persist !== undefined || fork !== undefined,
       includePartialMessages: true,
       abortController: abort,
-      env: claudeEnv(claude, { provider: model.provider, token: options.apiKey }),
+      env,
+      spawnClaudeCodeProcess: ({ command, args, cwd, env: childEnv, signal }) => {
+        const child = spawnWithSecretFd(command, args, {
+          ...keyIfDefined("cwd", cwd),
+          env: childEnv,
+          signal,
+          secret,
+        });
+        stderrTail = child.stderrTail;
+        return child;
+      },
     },
   });
   const session: Session = {
@@ -407,6 +428,7 @@ function open(
     quiet: claude.quiet ?? QUIET_MS,
     provider: model.provider,
     wireNames: resolved,
+    stderr: () => stderrTail(),
     ...keyIfDefined(
       "persist",
       persist &&
@@ -429,7 +451,7 @@ function claudeEffort(model: Model<Api>, level: ThinkingLevel): EffortLevel | un
 function claudeEnv(
   { cacheTtl, compaction, home }: ClaudeOptions,
   credential: { readonly provider: string; readonly token: string | undefined },
-): Record<string, string> {
+): { readonly env: Record<string, string>; readonly secret: string } {
   const account = ACCOUNTS.get(credential.provider);
   const { token } = credential;
   if (account === undefined || token === undefined) {
@@ -440,18 +462,21 @@ function claudeEnv(
   const config = join(home, "claude-config");
   mkdirSync(config, { recursive: true });
   return {
-    HOME: home,
-    ...keyIfDefined("PATH", Bun.env.PATH),
-    ...keyIfDefined("TMPDIR", Bun.env.TMPDIR),
-    CLAUDE_CONFIG_DIR: config,
-    CLAUDE_CODE_PROJECT_DIR_NAME: CLAUDE_PROJECT_DIR,
-    [account.variable]: token,
-    ENABLE_CLAUDEAI_MCP_SERVERS: "0",
-    CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
-    ...(compaction === "off"
-      ? { DISABLE_AUTO_COMPACT: "1" }
-      : { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(compaction.window) }),
-    ...keyIfDefined("CLAUDE_CODE_PROMPT_CACHE_TTL", cacheTtl),
+    secret: token,
+    env: {
+      HOME: home,
+      ...keyIfDefined("PATH", Bun.env.PATH),
+      ...keyIfDefined("TMPDIR", Bun.env.TMPDIR),
+      CLAUDE_CONFIG_DIR: config,
+      CLAUDE_CODE_PROJECT_DIR_NAME: CLAUDE_PROJECT_DIR,
+      [account.fdVariable]: "3",
+      ENABLE_CLAUDEAI_MCP_SERVERS: "0",
+      CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+      ...(compaction === "off"
+        ? { DISABLE_AUTO_COMPACT: "1" }
+        : { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(compaction.window) }),
+      ...keyIfDefined("CLAUDE_CODE_PROMPT_CACHE_TTL", cacheTtl),
+    },
   };
 }
 

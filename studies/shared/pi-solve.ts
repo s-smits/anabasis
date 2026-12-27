@@ -1,4 +1,4 @@
-import { removeWhole, type SolveDirs } from "#src/sandbox/policy.ts";
+import { endHolders, removeWhole, type SolveDirs } from "#src/sandbox/policy.ts";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { type AssistantMessage, createModels, type ThinkingLevel } from "@earendil-works/pi-ai";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
@@ -381,6 +381,7 @@ async function rollout(ask: Asked, root: string) {
   } finally {
     deadline.stop();
     await env.cleanup?.(BACKGROUND_CONTEXT).catch(() => undefined);
+    if (ask.sandbox) endHolders([dirs.root, dirs.home]);
   }
   const endingKind: Ending =
     crash !== null

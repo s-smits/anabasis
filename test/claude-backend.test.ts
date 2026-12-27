@@ -51,6 +51,7 @@ interface Launch {
   env: JsonObject;
   stdin: JsonObject[];
   cwd: string;
+  secret?: string;
 }
 
 const FIXTURES = join(import.meta.dir, "fixtures", "claude-sdk-streams");
@@ -129,6 +130,7 @@ function readLaunch(home: string): Launch {
   const last = rows.findLast((row) => Array.isArray(row.argv))?.pid;
   for (const row of rows.filter(({ pid }) => pid === last)) {
     if (isString(row.cwd)) launch.cwd = row.cwd;
+    if (isString(row.secret)) launch.secret = row.secret;
     if (Array.isArray(row.argv)) launch.argv = row.argv.filter(isString);
     launch.env = asRecord(row.env) ?? launch.env;
     const sent = asRecord(row.stdin);
@@ -255,21 +257,39 @@ describe.concurrent("Claude SDK launch surface", () => {
         "claude",
         opus,
         "xhigh",
-        [`${opus.id}[1m]`, "xhigh", "WebSearch", null, "CLAUDE_CODE_OAUTH_TOKEN", "300000", undefined, "1h"],
+        [
+          `${opus.id}[1m]`,
+          "xhigh",
+          "WebSearch",
+          null,
+          "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
+          "300000",
+          undefined,
+          "1h",
+        ],
       ],
       [
         { compaction: "off", webSearch: false, cwd: workspace, cacheTtl: "5m" },
         "claude-api",
         haiku,
         "xhigh",
-        [haiku.id, "max", "", workspace, "ANTHROPIC_API_KEY", undefined, "1", "5m"],
+        [haiku.id, "max", "", workspace, "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR", undefined, "1", "5m"],
       ],
       [
         {},
         "claude",
         haiku,
         undefined,
-        [haiku.id, undefined, "WebSearch", null, "CLAUDE_CODE_OAUTH_TOKEN", "300000", undefined, undefined],
+        [
+          haiku.id,
+          undefined,
+          "WebSearch",
+          null,
+          "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
+          "300000",
+          undefined,
+          undefined,
+        ],
       ],
     ];
     for (const [
@@ -316,10 +336,13 @@ describe.concurrent("Claude SDK launch surface", () => {
         expect(launch.env).toMatchObject({
           HOME: box.home,
           CLAUDE_CONFIG_DIR: join(box.home, "claude-config"),
-          [expKey]: "token",
+          [expKey]: "3",
           ENABLE_CLAUDEAI_MCP_SERVERS: "0",
           CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
         });
+        expect(launch.env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
+        expect(launch.env.ANTHROPIC_API_KEY).toBeUndefined();
+        expect(launch.secret).toBe("token");
         expect([
           launch.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW,
           launch.env.DISABLE_AUTO_COMPACT,
@@ -328,6 +351,17 @@ describe.concurrent("Claude SDK launch surface", () => {
       } finally {
         box.shutdown.abort();
       }
+    }
+
+    const crash = sandbox({}, "claude");
+    try {
+      writeFileSync(join(crash.home, "stderr-crash"), "1");
+      const failed = await crash.turn([OPENING]);
+      expect(failed.errorMessage).toContain("stderr:");
+      expect(failed.errorMessage).toContain("auth failed for [redacted]: detail-42");
+      expect(failed.errorMessage).not.toContain("token");
+    } finally {
+      crash.shutdown.abort();
     }
   });
 });

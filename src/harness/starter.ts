@@ -77,13 +77,12 @@ except (OSError, ValueError, LookupError, TypeError, AttributeError) as error:
 
 listed = ", ".join(f"{p} {used} of {cap}" for p, (used, cap) in hours.items())
 print(f"Saved heuristic (longest-first greedy) rota to {out}: {over} hours over the limits ({listed}). A better schedule may exist.")
-sys.exit(over > 0)
+sys.exit(0)
 `,
   },
   guide: `# Operating Guide
 
 - \`plan-rota\` computes a longest-first greedy rota from staff limits and shifts and reports hours over cap; on tight limits a better schedule may exist.
-- When the request adds a rule of its own, \`from rota import assess, plan\` and pass \`plan(limits, key=...)\`.
 `,
 };
 
@@ -95,7 +94,7 @@ Everything under \`harness/\` is yours, and it is there on every task! Each solv
 
 Build few tools, for repeated calculations that cut what the solver would otherwise write, debug and wait for. Offer them: say what a tool does, whether it searches exhaustively or uses a heuristic, and leave the choice to the solver. Keep domain algorithms in an importable library under \`.toolchain/lib/\` and wrap them in a thin CLI that takes explicit paths and parameters and fails clearly on unexpected columns or units. Make a tool for what keeps coming back, and try it on several released tasks. If the solver still writes the same code, the tool is too small, too rigid or comes at the wrong moment.
 
-Deliver only code the request asks for; never copy harness libraries into a submission unless the request asks for a standalone script. In a long calculation use \`$ANA_SOLVE_CPUS\` workers, and stop with what you have before a command would time out.
+Put each calculation behind a command that writes its result files. The Solver's own scripts read those files and import nothing of yours. Deliver only code the request asks for. In a long calculation use \`$ANA_SOLVE_CPUS\` workers, and stop with what you have before a command would time out.
 
 The example tool below rests on \`.toolchain/lib/rota.py\`:
 

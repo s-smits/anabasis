@@ -1893,6 +1893,22 @@ describe("a judged comparison", () => {
     const s = await setup([], () => PASS);
     const judge = { ...judging(s.log, ""), weights: { code: 0, judge: 1, step: 0.15 } };
     await expect(checkpoint(s.paired("g-votes", { judge }))).rejects.toThrow("continue it at its own commit");
+    const started = s.paired("g-votes-resume", { judge: judging(s.log, "") });
+    append(s.log, COMPARISON_STARTED, {
+      session: started.id,
+      old: started.old.digest,
+      fresh: started.fresh.digest,
+      starter: started.starter.digest,
+      setting: started.setting,
+      tasks: [...started.tasks],
+      solves: started.solves,
+      level: started.level,
+      defects: started.defects,
+      cap: null,
+      judge: { weights: { code: 0, judge: 1, step: 0.15 }, reviewer: judge.reviewer },
+    });
+    await expect(checkpoint(started)).rejects.toThrow("continue it at its own commit");
+    expect(s.asked).toHaveLength(0);
     expect(marksIn(s.log)).toBe(0);
   });
 
@@ -1987,6 +2003,356 @@ describe("a judged comparison", () => {
       expect(report.capped).toBe(true);
       expect([marksIn(s.log) - 2, most, sameTaskOverlap]).toEqual([marks, atOnce, false]);
     }
+  });
+
+  it("marks each answer as soon as its solve passes and strictly sequentially per task", async () => {
+    const s = await setup([], () => PASS);
+    const base = s.paired("g-ahead", { concurrency: 2 });
+    const judge = judging(s.log, base.fresh.digest);
+    const open = new Set<string>();
+    const markStarted = Promise.withResolvers<void>();
+    let [solving, beside, overlap] = [0, 0, false];
+    let heldSecondSolve = false;
+    await checkpoint({
+      ...base,
+      solve: async (version, harness, comparison, kill) => {
+        solving += 1;
+        try {
+          if (!heldSecondSolve && s.asked.length === 1) {
+            heldSecondSolve = true;
+            await markStarted.promise;
+          }
+          return await base.solve(version, harness, comparison, kill);
+        } finally {
+          solving -= 1;
+        }
+      },
+      judge: {
+        ...judge,
+        mark: async (version, asked, kill) => {
+          overlap ||= open.has(version);
+          open.add(version);
+          if (solving > 0) beside += 1;
+          markStarted.resolve();
+          await judge.mark(version, asked, kill);
+          open.delete(version);
+        },
+      },
+    });
+    expect(overlap).toBe(false);
+    expect(marksIn(s.log)).toBe(16);
+    expect(beside).toBeGreaterThan(0);
+  });
+
+  it("awaits in-flight marks before rejecting on kill or solve throw, and resumes without duplicate marks", async () => {
+    for (const stop of ["kill", "throw"] as const) {
+      const stopped = await setup([], () => PASS);
+      const stopBase = stopped.paired(`g-stop-${stop}`, { concurrency: 2 });
+      const stopJudge = judging(stopped.log, stopBase.fresh.digest);
+      const kill = new AbortController();
+      const markEntered = Promise.withResolvers<void>();
+      const releaseMark = Promise.withResolvers<void>();
+      let [flying, began] = [0, 0];
+      let triggered = false;
+      const run = checkpoint({
+        ...stopBase,
+        kill: kill.signal,
+        solve: async (version, harness, comparison, sig) => {
+          if (!triggered && stopped.asked.length === 1) {
+            triggered = true;
+            await markEntered.promise;
+            queueMicrotask(() => releaseMark.resolve());
+            if (stop === "throw") throw new Error(STOPS);
+            kill.abort();
+          }
+          return await stopBase.solve(version, harness, comparison, sig);
+        },
+        judge: {
+          ...stopJudge,
+          mark: async (version, asked, sig) => {
+            began += 1;
+            flying += 1;
+            markEntered.resolve();
+            try {
+              await releaseMark.promise;
+              if (!sig.aborted) await stopJudge.mark(version, asked, sig);
+            } finally {
+              flying -= 1;
+            }
+          },
+        },
+      });
+      await expect(run).rejects.toThrow(stop === "throw" ? STOPS : "was killed");
+      expect(flying).toBe(0);
+      expect(began).toBeGreaterThan(0);
+      const size = read(stopped.log).length;
+      await Promise.resolve();
+      expect(read(stopped.log)).toHaveLength(size);
+      await checkpoint({ ...stopBase, kill: undefined, judge: stopJudge });
+      const marked = read(stopped.log)
+        .filter(({ kind }) => kind === "referee.marks")
+        .map(({ data }) => data.solve);
+      expect(marked).toHaveLength(16);
+      expect(new Set(marked).size).toBe(16);
+    }
+  });
+
+  it("still marks check-defect tasks while skipping marks on lost-solve tasks", async () => {
+    const order = draw(HELD, HELD.length, "g-def-lost");
+    const firstTask = order[0] ?? "s1";
+    const secondTask = order[1] ?? "s2";
+    const defLost = await setup([], (version, side, nth) => {
+      if (version === firstTask && side === "old" && nth === 1) return REJECTED;
+      if (version === secondTask && side === "fresh" && nth === 0) {
+        return { outcome: "non-result", kind: "check", reason: "x" };
+      }
+      return PASS;
+    });
+    const defBase = defLost.paired("g-def-lost");
+    const defJudge = judging(defLost.log, defBase.fresh.digest);
+    const defReport = await checkpoint({
+      ...defBase,
+      judge: defJudge,
+      auditor: referee(defLost.log, { [firstTask]: "check-defect" }),
+    });
+    const marksByTask = Map.groupBy(
+      read(defLost.log).filter(({ kind }) => kind === "referee.marks"),
+      ({ data }) => (isString(data.task) ? data.task : ""),
+    );
+    expect(marksByTask.get(firstTask)).toHaveLength(3);
+    expect(marksByTask.get(secondTask) ?? []).toHaveLength(0);
+    expect(defReport.short).toContain(secondTask);
+
+    const queuedOrder = draw(HELD.slice(0, 2), 2, "g-short-queued");
+    const evenTask = queuedOrder[0] ?? "s1";
+    const q = await setup([], (version, side, nth) =>
+      version === evenTask && side === "fresh" && nth === 1
+        ? { outcome: "non-result", kind: "check", reason: "x" }
+        : PASS,
+    );
+    const qBase = q.paired("g-short-queued", { tasks: HELD.slice(0, 2), concurrency: 1 });
+    const qJudge = judging(q.log, qBase.fresh.digest);
+    const holdFirst = Promise.withResolvers<void>();
+    const releaseFirst = Promise.withResolvers<void>();
+    let [qCalls, evenSeen] = [0, 0];
+    await checkpoint({
+      ...qBase,
+      solve: async (version, harness, comparison, sig) => {
+        if (version === evenTask) {
+          evenSeen += 1;
+          if (evenSeen === 2) await holdFirst.promise;
+          if (evenSeen === 3) queueMicrotask(() => releaseFirst.resolve());
+        }
+        return await qBase.solve(version, harness, comparison, sig);
+      },
+      judge: {
+        ...qJudge,
+        mark: async (version, asked, sig) => {
+          qCalls += 1;
+          if (version === evenTask && qCalls === 1) {
+            holdFirst.resolve();
+            await releaseFirst.promise;
+          }
+          await qJudge.mark(version, asked, sig);
+        },
+      },
+    });
+    const evenMarks = read(q.log).filter(
+      ({ kind, data }) => kind === "referee.marks" && data.task === evenTask,
+    );
+    expect(evenMarks).toHaveLength(1);
+
+    const resOrder = draw(HELD.slice(0, 2), 2, "g-short-resume");
+    const oddTask = resOrder[1] ?? "s2";
+    const r = await setup([], (version, side, nth) =>
+      version === oddTask && side === "fresh" && nth === 0
+        ? { outcome: "non-result", kind: "check", reason: "x" }
+        : PASS,
+    );
+    const rBase = r.paired("g-short-resume", { tasks: HELD.slice(0, 2), concurrency: 1 });
+    const rJudge = judging(r.log, rBase.fresh.digest);
+    const killRes = new AbortController();
+    let oddOld = 0;
+    await expect(
+      checkpoint({
+        ...rBase,
+        kill: killRes.signal,
+        judge: rJudge,
+        solve: async (version, harness, comparison, sig) => {
+          const out = await rBase.solve(version, harness, comparison, sig);
+          if (version === oddTask && harness.digest === rBase.old.digest) {
+            oddOld += 1;
+            if (oddOld === 1) killRes.abort();
+          }
+          return out;
+        },
+      }),
+    ).rejects.toThrow("was killed");
+    await checkpoint({ ...rBase, kill: undefined, judge: rJudge });
+    expect(
+      read(r.log).filter(({ kind, data }) => kind === "referee.marks" && data.task === oddTask),
+    ).toHaveLength(0);
+  });
+
+  it("awaits own marks before refusing or stopping on tight cap, and never falsely caps while another lane marks", async () => {
+    for (const [markBill, expectedSolves, expectedKill] of [
+      [0.5, 4, false],
+      [5, 2, false],
+      [0.5, 2, true],
+    ] as const) {
+      let nth = 0;
+      const s = await setup([], () => {
+        nth += 1;
+        return { ending: PASS, billed: nth === 2 ? 120 : BILLED };
+      });
+      append(s.log, "referee.marks", { comparison: "prior", share: 1, billed: 5 });
+      const base = s.paired("g-tight-own", { concurrency: 1, cap: { dollars: 136, reserve: 10 } });
+      const judge = judging(s.log, base.fresh.digest);
+      const kill = new AbortController();
+      const live = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      let calls = 0;
+      const run = checkpoint({
+        ...base,
+        kill: expectedKill ? kill.signal : undefined,
+        solve: async (version, harness, comparison, sig) => {
+          if (s.asked.length === 1) {
+            await live.promise;
+            queueMicrotask(() => {
+              if (expectedKill) kill.abort();
+              release.resolve();
+            });
+          }
+          return await base.solve(version, harness, comparison, sig);
+        },
+        judge: {
+          ...judge,
+          mark: async (version, asked, sig) => {
+            calls += 1;
+            if (calls === 1) {
+              live.resolve();
+              await release.promise;
+            }
+            await judge.mark(version, asked, sig);
+            append(s.log, "referee.brief", {
+              comparison: "g-tight-own",
+              task: version,
+              reader: "j",
+              billed: markBill,
+            });
+          },
+        },
+      });
+      if (expectedKill) {
+        await expect(run).rejects.toThrow("was killed");
+      } else {
+        const report = await run;
+        expect(report.capped).toBe(true);
+      }
+      expect(s.asked).toHaveLength(expectedSolves);
+    }
+
+    const crossOrder = draw(HELD.slice(0, 2), 2, "g-cross-lane");
+    const taskA = crossOrder[0] ?? "s1";
+    const taskB = crossOrder[1] ?? "s2";
+    const taskCounts = new Map<string, number>();
+    const cross = await setup([], (version) => {
+      const seen = (taskCounts.get(version) ?? 0) + 1;
+      taskCounts.set(version, seen);
+      if (version === taskA && seen === 3) return { ending: LATE, billed: 53 };
+      return { ending: version === taskA && seen === 4 ? LATE : PASS, billed: 1 };
+    });
+    append(cross.log, "referee.marks", { comparison: "prior", share: 1, billed: 5 });
+    const crossBase = cross.paired("g-cross-lane", {
+      tasks: HELD.slice(0, 2),
+      concurrency: 2,
+      cap: { dollars: 64, reserve: 3 },
+    });
+    const crossJudge = judging(cross.log, crossBase.fresh.digest);
+    const bDone = Promise.withResolvers<void>();
+    const releaseBMark = Promise.withResolvers<void>();
+    let [bMarks, aCount] = [0, 0];
+    const crossReport = await checkpoint({
+      ...crossBase,
+      solve: async (version, harness, comparison, sig) => {
+        if (version === taskA) {
+          aCount += 1;
+          if (aCount === 3) {
+            await bDone.promise;
+            setTimeout(() => releaseBMark.resolve(), 0);
+          }
+        }
+        return await crossBase.solve(version, harness, comparison, sig);
+      },
+      judge: {
+        ...crossJudge,
+        mark: async (version, asked, sig) => {
+          if (version === taskB) {
+            bMarks += 1;
+            if (bMarks === 4) {
+              bDone.resolve();
+              await releaseBMark.promise;
+            }
+          }
+          await crossJudge.mark(version, asked, sig);
+          append(cross.log, "referee.brief", {
+            comparison: "g-cross-lane",
+            task: version,
+            reader: "j",
+            billed: 0.1,
+          });
+        },
+      },
+    });
+    expect(crossReport.capped).toBe(false);
+    expect(cross.asked).toHaveLength(8);
+    expect(marksIn(cross.log)).toBe(7);
+  });
+
+  it("preserves a fatal judge error over a later Referee fault, and recovers in finish after tripping ahead", async () => {
+    const s = await setup([], (version, side, nth) =>
+      version === HELD[0] && side === "old" && nth === 1 ? REJECTED : PASS,
+    );
+    const base = s.paired("g-fatal-vs-ref", { concurrency: 1 });
+    const judge = judging(s.log, base.fresh.digest);
+    const fatalMsg = "the model is not supported";
+    let auditCalls = 0;
+    const ruleFail = referee(s.log, {});
+    await expect(
+      checkpoint({
+        ...base,
+        auditor: async (solve, task) => {
+          auditCalls += 1;
+          if (auditCalls === 1) throw new Error("audit hiccup");
+          return await ruleFail(solve, task);
+        },
+        judge: {
+          ...judge,
+          mark: async () => {
+            throw new Error(fatalMsg);
+          },
+        },
+      }),
+    ).rejects.toThrow(fatalMsg);
+
+    const rec = await setup([], () => PASS);
+    const recBase = rec.paired("g-trip-recover", { concurrency: 1 });
+    const recJudge = judging(rec.log, recBase.fresh.digest);
+    let attempts = 0;
+    const recReport = await checkpoint({
+      ...recBase,
+      judge: {
+        ...recJudge,
+        mark: async (version, asked, sig) => {
+          attempts += 1;
+          if (attempts <= 3) throw new Error("the judge's session ended");
+          await recJudge.mark(version, asked, sig);
+        },
+      },
+    });
+    expect(recReport.reading).toBe("step");
+    expect(marksIn(rec.log)).toBe(16);
+    expect(attempts).toBe(19);
   });
 
   it("reads a comparison whose last marks spend the budget down, and stops on a kill while marking", async () => {

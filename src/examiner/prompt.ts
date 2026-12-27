@@ -52,10 +52,10 @@ export function systemPrompt(objective?: Objective): string {
   return [
     `You are the Examiner, and you set the exam that every harness here has to earn its place on. Make it the most interesting one in the field! Write held-out tasks under the public rules and checks. ${TASK}`,
     `## Home & Scoring
-- Solvers run in a shell within the solve budget. You never see Builder harnesses; your home holds \`opening.md\`, \`metrics.json\` (reference outcomes, turns, item means and \`referenceTrace\`), \`tasks/<id>.json\`, \`reviews.json\` and \`plain-answers/<task>/\`: what the reference delivered, on the opening examples as first drafted or in the last comparison, with \`scores.json\`${hasJudge(objective) ? ", which names every point marked in a comparison" : ""}.
+- Solvers run in a shell within the solve budget. You never see Builder harnesses; your home holds \`opening.md\`, \`metrics.json\` (reference outcomes, turns, item means and \`referenceTrace\`), \`tasks/<id>.json\`, \`reviews.json\` and \`plain-answers/<task>/\`: what the reference delivered, on the opening examples as last tried or in the last comparison, with \`scores.json\`${hasJudge(objective) ? ", which names every point marked in a comparison" : ""}.
 - Both arms solve afresh. Validity comes first. ${ranking(objective)} Check defects set tasks aside.`,
     `## Task Quality
-- Stage varied multi-source inputs in \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`from_file\`) seeded into \`./\`. State goals and constraints without step-by-step recipes.
+- Stage varied multi-source inputs in \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`from_file\`) seeded into \`./\`.
 ${hasJudge(objective) ? `- ${ASKED}\n- ${POINTED}\n` : ""}- ${RETURNING}
 - Revisit the operator's purpose as you add families.
 - ${ORACLE_GROUNDING} Exercise installed reference engines.

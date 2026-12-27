@@ -332,10 +332,6 @@ export async function draftReading(dir: string, draft: Draft, width: number, sou
 
 type PublicExam = Pick<OpenExam, "contract" | "checks" | "tasks">;
 
-function clearShown(home: string | undefined): void {
-  if (home !== undefined) rmSync(join(home, PLAIN_ANSWERS), { recursive: true, force: true });
-}
-
 interface PlainAnswer {
   readonly key: string;
   readonly inputHash: string;
@@ -348,6 +344,7 @@ interface PlainAnswer {
 export function plainAnswers(log: string) {
   const kept: PlainAnswer[] = [];
   const heard = new Map<string, string>();
+  const attempted = new Set<string>();
   const sameFamily = (one: Task, other: Task) =>
     canonicalFamily(one.family) === canonicalFamily(other.family);
   const keyOf = (contract: Contract, { publicInput }: Task) =>
@@ -355,6 +352,10 @@ export function plainAnswers(log: string) {
   return {
     hasTried(task: Task): boolean {
       return heard.has(hashJsonValue(task.publicInput));
+    },
+    hasAttempted(task: Task): boolean {
+      const inputHash = hashJsonValue(task.publicInput);
+      return heard.has(inputHash) || attempted.has(inputHash);
     },
     keep({ contract, checks, tasks }: PublicExam, from: number, home?: string): string[] {
       const events = read(log, TRACE_KINDS);
@@ -373,7 +374,10 @@ export function plainAnswers(log: string) {
       for (const task of tasks) {
         const inputHash = hashJsonValue(task.publicInput);
         const line = lines.get(task.taskId);
-        if (line !== undefined && settled.has(task.taskId)) heard.set(inputHash, line);
+        if (line !== undefined) {
+          attempted.add(inputHash);
+          if (settled.has(task.taskId)) heard.set(inputHash, line);
+        }
         const currentVersion = taskVersion(packageOf(checks, task, brief), program);
         for (const ans of answers.filter(({ taskId }) => taskId === task.taskId)) {
           const matched = ans.contract === currentContract && ans.version === currentVersion;
@@ -387,8 +391,8 @@ export function plainAnswers(log: string) {
           });
         }
       }
-      clearShown(home);
       if (home !== undefined) {
+        rmSync(join(home, PLAIN_ANSWERS), { recursive: true, force: true });
         for (const task of tasks) {
           const inputHash = hashJsonValue(task.publicInput);
           const current = kept.find((one) => one.inputHash === inputHash);

@@ -94,9 +94,16 @@ function notebookOf(text: string): string {
         ? row.outputs
             .map((out) => {
               const item = asRecord(out);
+              if (item?.output_type === "error") {
+                const name = isString(item.ename) && item.ename !== "" ? item.ename : "Error";
+                const value = isString(item.evalue) ? item.evalue : "";
+                return value === "" ? name : `${name}: ${value}`;
+              }
               return joinedText(item?.text) || joinedText(asRecord(item?.data)?.["text/plain"]);
             })
-            .join("")
+            .map((part) => part.replace(/\r?\n$/u, ""))
+            .filter((part) => part !== "")
+            .join("\n")
         : "";
       return `## ${isString(row?.cell_type) ? row.cell_type : "cell"}\n${joinedText(row?.source)}${outputs === "" ? "" : `\n# output\n${outputs}`}`;
     })

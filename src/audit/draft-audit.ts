@@ -118,9 +118,9 @@ function systemPromptOf(revision: boolean, objective: Contract["objective"], can
         : "This campaign has no Judge. Test verifiable consequences and put distinctions that require judgement alone in `summary`."
       : `Valid work is ranked by ${code === undefined ? "its weighted share of the points" : "the mean of its code score and its weighted share of the points"}. Could the wrong work still win?`,
     `A \`sound\` verdict needs a conclusive probe on every example.${revision ? " Use `case/changes.diff` to retest the last findings and check whether the fix broke ordinary work." : ""}`,
-    "Record `sound` when the exam can tell good work from worse. Block only what changes the outcome on work a competent solver would really hand in: sound work is refused or loses credit, a likely mistake ties or wins, a required file or hard limit goes unchecked, or an essential part of the brief goes unscored. List all at once. Rare cases go in `summary`.",
+    "Record `sound` when the exam can tell good work from worse. Block only what changes the outcome on work a competent solver would really hand in: sound work is refused or loses credit, a likely mistake ties or wins, a required file or hard limit goes unchecked, an essential part of the brief goes unscored, or a code item is nearly saturated beside points that already cover the decision. List all at once. Rare cases go in `summary`.",
     "- `check-defect` — work that one fair reading of the public files allows is refused or makes a check throw.",
-    "- `vacuous-pass` — work passes without a required file, or with a decision that a stated limit forbids. Where the exam also ranks valid work, incomplete contents and wrong or contradicting figures belong there.",
+    "- `vacuous-pass` — work passes without a required file, or with a decision that a stated limit forbids. Where the exam also ranks valid work, incomplete contents and wrong or contradicting figures cost credit there and are no `vacuous-pass`.",
     ...(code === undefined
       ? []
       : [

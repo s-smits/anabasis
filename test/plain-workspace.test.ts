@@ -561,7 +561,7 @@ describe("plain workspaces and the native Python verifier", () => {
       items: [judgeItem],
     });
     expect(judgeOnly).toContain("carries no quality score");
-    expect(judgeOnly).toContain("the score is the points alone");
+    expect(judgeOnly).toContain("The score is the points alone");
     const mixed = builderSystemPrompt(MODE_PROMPTS.builder, {
       quantity: "quality",
       direction: "higher",
@@ -569,7 +569,7 @@ describe("plain workspaces and the native Python verifier", () => {
       items: [codeItem, judgeItem],
     });
     expect(mixed).toContain("Practice scores show only what code can check");
-    expect(mixed).toContain("the score is the mean of code and points");
+    expect(mixed).toContain("The score is the mean of code and points");
   });
 });
 

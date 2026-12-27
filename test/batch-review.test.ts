@@ -57,6 +57,7 @@ const verify: Verifier = async (task, _answer, _signal, files) => {
   const span = asRecord(task.hidden)?.span;
   if (span === -1) return { kind: "faulty", check: "span", reason: "bad hidden key" };
   if (span === -2) return { kind: "non-result", reason: "sandbox busy" };
+  if (span === -3) return { kind: "pass" };
   return files?.[0]?.text === JSON.stringify(span) ? { kind: "pass" } : { kind: "fail", blocking: ["span"] };
 };
 
@@ -72,10 +73,15 @@ async function review(
   ids: readonly string[],
   steps: readonly Step[],
   mayReturn = true,
-  idle = 8,
-  walled = false,
+  options: {
+    readonly idle?: number;
+    readonly walled?: boolean;
+    readonly budget?: { readonly dollars: number; readonly reserve: number };
+  } = {},
 ) {
+  const { idle = 8, walled = false, budget } = options;
   const log = join(mkdtempSync(join(root, "log-")), "log.jsonl");
+  if (budget !== undefined) append(log, "campaign.opened", { budget });
   for (const [kind, data] of HEARD) append(log, kind, data);
   const versions = ids.map((id) => {
     const version = taskVersion(pack(taskOf(id)));
@@ -155,6 +161,8 @@ describe("the Auditor's review of new tasks", () => {
         repair,
         edited("t-1", { span: -2, points: pointsOf(6) }),
         repair,
+        edited("t-1", { span: -3, points: pointsOf(6) }),
+        repair,
         edited("t-1", better),
         repair,
         ["set_aside", { task: "t-2", why: "The files give the decision away." }],
@@ -170,9 +178,10 @@ describe("the Auditor's review of new tasks", () => {
     expect(said[7]).toContain("could not check the author's answer (faulty span: bad hidden key)");
     expect(said[7]).not.toContain("no longer passes");
     expect(said[9]).toContain("could not check the author's answer (non-result sandbox busy)");
-    expect(said[11]).toContain("The checks pass. Nobody has marked the points.");
-    expect(said[11]).toContain("verify_dir now scores t-1 your way");
-    expect(said[13]).toContain("unknown task t-9; choose one of t-1, t-2, t-3");
+    expect(said[11]).toContain("A submission without any file passes the checks.");
+    expect(said[13]).toContain("The checks pass. Nobody has marked the points.");
+    expect(said[13]).toContain("verify_dir now scores t-1 your way");
+    expect(said[15]).toContain("unknown task t-9; choose one of t-1, t-2, t-3");
     const repaired = taskVersion(pack(taskOf("t-1", better)));
     const [old = "", returned = "", stands = "", bare = ""] = versions;
     const sets = taskSets(events);
@@ -207,8 +216,7 @@ describe("the Auditor's review of new tasks", () => {
         FINISH,
       ],
       false,
-      8,
-      true,
+      { walled: true },
     );
     expect(said[2]).toContain("links outside the audit workspace");
     expect(batch).toMatchObject({ reviewed: versions, repaired: 0, returned: 0 });
@@ -223,11 +231,14 @@ describe("the Auditor's review of new tasks", () => {
 
     const better = { span: 12, points: pointsOf(7) };
     const repair: Step = ["repair_task", { task: "t-1", why: "Added the missing consequence." }];
-    const cut = await review(["t-1", "t-2"], [edited("t-1", better), repair], true, 200);
+    const cut = await review(["t-1", "t-2"], [edited("t-1", better), repair], true, { idle: 200 });
     expect(cut.batch.reviewed).toEqual([taskVersion(pack(taskOf("t-1", better)))]);
     expect(toReview(cut.log)).toEqual(cut.versions.slice(1));
-    const alone = await review(["t-1"], [], true, 200);
+    const alone = await review(["t-1"], [], true, { idle: 200 });
     expect(alone.batch.reviewed).toEqual(alone.versions);
+    const lowBudget = await review(["t-1"], [], true, { budget: { dollars: 2, reserve: 3 } });
+    expect(lowBudget.events.slice(lowBudget.before)).toEqual([]);
+    expect(toReview(lowBudget.log)).toEqual(lowBudget.versions);
 
     const again = await review(
       ["t-1", "t-2"],

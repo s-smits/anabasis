@@ -123,7 +123,7 @@ function harnessCapabilitiesBlock(capabilities: HarnessCapabilities | undefined)
             ...(capabilities.libraries.length === 0
               ? []
               : [
-                  "Reusable files under `$ANA_TOOLCHAIN` (inspect with `read` or `bash`):",
+                  "Reusable files under `$ANA_TOOLCHAIN` (inspect with `read` or `bash`; delivered scripts must run without `$ANA_TOOLCHAIN`: read the result files, do not import these modules):",
                   ...groupedLibraries(capabilities.libraries),
                 ]),
           ].join("\n"),

@@ -263,6 +263,7 @@ function commitEvaluatedBatch(desk: Desk, evaluated: readonly EvaluatedDraft[]):
     } = raw;
     append(log, "task.proposed", { version, taskId, session, task: { taskId, family, publicInput, hidden } });
     if (reason !== null) {
+      desk.seen.delete(raw.content);
       append(log, TASK_ADMISSION, { version, gate: 1, outcome: "refused", reason });
       append(log, "task.state", { version, state: "refused", session });
       desk.refused.push(version);

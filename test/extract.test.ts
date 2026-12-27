@@ -197,12 +197,17 @@ describe("the offline file extractor", () => {
         {
           cell_type: "code",
           source: "print(1)",
-          outputs: [{ text: ["1\n"] }, { data: { "text/plain": ["42"] } }],
+          outputs: [
+            { text: ["1\n"] },
+            { data: { "text/plain": ["0.5"] } },
+            { data: { "text/plain": ["0.7"] } },
+            { output_type: "error", ename: "ValueError", evalue: "bad input" },
+          ],
         },
       ],
     };
     expect(extract(plain("work.ipynb", JSON.stringify(notebook))).text).toBe(
-      "## markdown\n# Title\n\n## code\nprint(1)\n# output\n1\n42",
+      "## markdown\n# Title\n\n## code\nprint(1)\n# output\n1\n0.5\n0.7\nValueError: bad input",
     );
     expect(extract(plain("notes.md", "words"))).toMatchObject({ kind: "text", text: "words" });
   });
@@ -427,6 +432,22 @@ describe("the offline file extractor", () => {
     expect(multiRefused.hostFault).toBeUndefined();
     expect(multiRefused.fault).toContain("exceeds 33554432 byte total limit");
     expect(deliverableAnomalies(multiFile)).toEqual(["extract fault"]);
+
+    const partial = storedZip([
+      { path: "xl/workbook.xml", text: "<workbook/>" },
+      {
+        path: "xl/worksheets/sheet1.xml",
+        text: '<worksheet><sheetData><row><c r="A1" t="inlineStr"><is><t>ok</t></is></c></row></sheetData></worksheet>',
+      },
+      {
+        path: "xl/worksheets/sheet2.xml",
+        text: `<worksheet><sheetData><row><c r="A1" t="inlineStr"><is><t>${"A".repeat(17 * 1024 * 1024)}</t></is></c></row></sheetData></worksheet>`,
+      },
+    ]);
+    const partialOut = extract({ path: "partial.xlsx", base64: partial.toString("base64") });
+    expect(partialOut.kind).toBe("sheet");
+    expect(partialOut.fault).toBeNull();
+    expect(partialOut.text).toBe("## sheet1.xml\nok\n\n## sheet2.xml\n[unreadable: too large]");
   });
 
   it("extracts docx tables and embedded images from Office archives and notebooks", () => {

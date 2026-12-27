@@ -1,9 +1,18 @@
 import { Type } from "typebox";
-import { affords, flying } from "../campaign/opening.ts";
+import { budgetLeft, flying } from "../campaign/opening.ts";
 import { feasibleOf } from "../examiner/write.ts";
+import { probeWitnessFiles } from "../kernel/acceptance.ts";
 import { type AnswerFile, readAnswerFiles } from "../kernel/answer-files.ts";
 import { type Contract, hasJudge } from "../kernel/contract.ts";
-import { append, eventsOf, type LogEvent, read, readCompact, TRACE_KINDS } from "../kernel/log.ts";
+import {
+  append,
+  CALL_KINDS,
+  eventsOf,
+  type LogEvent,
+  read,
+  readCompact,
+  TRACE_KINDS,
+} from "../kernel/log.ts";
 import { acceptedAnswers, contentOf, proposalsOf } from "../kernel/solves.ts";
 import { POINTS } from "../kernel/points.ts";
 import { canonicalFamily, lastReports, poolOf, releasedFamiliesOf } from "../kernel/reports.ts";
@@ -53,6 +62,10 @@ interface Target {
 const REVIEWED = "referee.batch";
 const BUDGET = { turns: 150, seconds: 2700, probes: 60 } as const;
 const BATCH = { sizes: [5, 2, 1], atOnce: 4 } as const;
+const hasBudget = (log: string): boolean => {
+  const left = budgetLeft(readCompact(log, CALL_KINDS));
+  return left === null || left.dollars >= left.reserve;
+};
 
 const systemOf = (judged: boolean, mayReturn: boolean): string =>
   [
@@ -70,7 +83,7 @@ const systemOf = (judged: boolean, mayReturn: boolean): string =>
           `An answer’s score is the mean of what the scorer gives it, where code scores, and its share of the points. A marker reads each answer alone against \`hidden.points\`: \`point\` says what must be true of the work, \`shown\` where or how anyone can see it, \`source\` why it holds, and \`weight\` is 2 where a miss sinks or reverses the decision, else 1. The marker reads only \`point\` and \`shown\` (at most ${String(POINTS.characters)} characters each), and \`point\` decides. A great point is something that the request or its files give an able specialist reason to deliver and that changes what the recipient decides, avoids or does. It can be checked in the delivery alone, admits every sound method, reads one way and asks one thing, unless its parts cannot stand apart. On returning work it may name what plain work meets.`,
         ]
       : []),
-    `You hold the pen for precise repairs. Edit \`hidden\` in \`case/<task>/task.json\` with your ordinary tools, then call \`repair_task\`. Correct a key, tolerance or clipped \`[0, 1]\` scale ceiling that contradicts the files or puts meaningfully different answers at the same full score${judged ? ", sharpen a point, split one whose parts can be met or missed separately while the task stays within twelve, drop one that is taste, a duplicate, an extra that nothing in the request or files calls for or, on a new kind of work and beside the decision, won by any tidy answer, and add one whose absence would cost the recipient" : ""}. The host keeps your version once the author's answer still passes. Repair only what one of your answers or scripts shows to be at fault.`,
+    `You hold the pen for precise repairs. Edit \`hidden\` in \`case/<task>/task.json\` with your ordinary tools, then call \`repair_task\`. Correct a key, tolerance or clipped \`[0, 1]\` scale ceiling that contradicts the files or puts meaningfully different answers at the same full score${judged ? `, sharpen a point, split one whose parts can be met or missed separately while the task stays within ${String(POINTS.most)}, drop one that is taste, a duplicate, an extra that nothing in the request or files calls for or, on a new kind of work and beside the decision, won by any tidy answer, and add one whose absence would cost the recipient` : ""}. The host keeps your version once the author's answer still passes. Repair only what one of your answers or scripts shows to be at fault.`,
     mayReturn
       ? "Larger faults go back to the Examiner, who owns the request and its files: a request that is unclear or cannot be answered, a task of a new kind that every capable generalist finishes in full, returning work that a careless delivery passes, a decision the files give away, results that all hang on one key. Use `set_aside`, say what you saw and what would make the task great. Return only what no repair can save."
       : "The Examiner has already replaced what you returned, so these tasks count next. Repair what you can and name the rest in your closing report.",
@@ -130,13 +143,24 @@ function penTools(given: BatchReview, targets: readonly Target[], mayReturn: boo
         throw new Error(
           `the author's answer no longer passes (${verdict.kind})${formatFailureDetails(verdict)}: if that answer is wrong, the task is no small repair`,
         );
+      const probed = await probeWitnessFiles({
+        contract: given.contract,
+        verify: given.verify,
+        task: next,
+        witness: { answer: target.answer, files: target.files },
+        verdict,
+        signal: context.abortSignal ?? new AbortController().signal,
+      });
+      if (probed.retry !== null)
+        throw new Error(`the scorer could not check the repair (${probed.retry}): try again`);
+      if (probed.fault !== null) throw new Error(probed.fault);
       target.task = next;
       target.repair = { why: [target.repair?.why, why.trim()].filter(isString).join(" "), verdict };
       delete target.returned;
       const status = hasJudge(given.contract.objective)
         ? `${objectiveOf(verdict) === null ? "The checks pass." : `The checks pass (${scored(verdict)}).`} Nobody has marked the points.`
         : `The author's answer: ${scored(verdict)}.`;
-      return text(`Kept. ${status} verify_dir now scores ${slot} your way.`);
+      return text([`Kept. ${status} verify_dir now scores ${slot} your way.`, ...probed.notes].join("\n"));
     },
   });
   const setAside = tool({
@@ -238,6 +262,7 @@ export async function reviewWritten(
       BATCH.atOnce,
       ({ batch, mayReturn }) => flying(log, () => reviewTasks(batch, mayReturn, kill)),
     );
+  const stopped = () => kill?.aborted === true || !hasBudget(log);
   for (let tries = 0; ; tries += 1) {
     const open = toReview(log);
     if (open.length === 0) return tries > 0;
@@ -248,8 +273,9 @@ export async function reviewWritten(
         `the Auditor could not read ${plural(open.length, "new task")} in ${String(tries)} tries (${textOf(error, "it ran out of turns or time")})`,
       );
     }
+    if (stopped()) return tries > 0;
     await attack(open, size);
-    if (kill?.aborted === true || !affords(log, 0)) return true;
+    if (stopped()) return true;
   }
 }
 
@@ -296,6 +322,7 @@ export async function reviewBatch(
   mayReturn: boolean,
 ): Promise<void> {
   const { log, contract, checks, sandbox } = given;
+  if (!hasBudget(log)) return;
   const targets = targetsOf(log, versions);
   const id = `batch-${crypto.randomUUID()}`;
   const judged = hasJudge(contract.objective);
@@ -337,7 +364,7 @@ export async function reviewBatch(
               "Test edited copies of an answer in work/<task>/ or your own answers in probes/<name>/ with `verify_dir`.",
             ].join("\n\n"),
             log,
-            over: () => closing.report !== undefined || !affords(log, 0),
+            over: () => closing.report !== undefined || !hasBudget(log),
             most: BUDGET.turns,
             defaultSeconds: BUDGET.seconds,
             next: "Go on with the attack, and call finish_review when every task has had its turn.",
@@ -350,14 +377,16 @@ export async function reviewBatch(
             },
           },
         });
+  const budgetStopped = !hasBudget(log);
   if (closing.report === undefined) {
     if (reader.kill?.aborted === true) return;
+    if (budgetStopped && (meter === null || meter.turns === 0)) return;
     if (meter !== null && isString(meter.error) && !meter.walled) {
       append(log, REVIEWED, { reviewed: [], repaired: 0, returned: 0, ...meter });
       return;
     }
   }
-  const finished = targets.length < 2 || closing.report !== undefined;
+  const finished = (targets.length < 2 && !budgetStopped) || closing.report !== undefined;
   const { standing, lines } = commit(given, id, targets, finished);
   const covered = new Set(targets.map(({ version }) => version));
   const message = [...lines, closing.report].filter(isString).join("\n");

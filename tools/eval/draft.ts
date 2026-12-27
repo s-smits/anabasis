@@ -280,7 +280,7 @@ function draftTrialGate(
     const halted = () => signal?.aborted === true;
     if (trial === null || halted() || trials >= MAX_TRIALS) return null;
     const changed = seen.tasks.filter((task) => !plain.hasTried(task));
-    if (changed.length === 0 || !affords(log, changed.length)) return null;
+    if (changed.every((task) => plain.hasAttempted(task)) || !affords(log, changed.length)) return null;
     trials += 1;
     const from = read(log, TRACE_KINDS).length;
     await trial(seen, signal, changed);

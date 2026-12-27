@@ -402,18 +402,7 @@ export function referenceTrial(events: readonly LogEvent[], tried = calibrations
       answers:
         answer === undefined
           ? []
-          : [
-              {
-                taskId: task,
-                answer,
-                files,
-                valid,
-                measure,
-                line,
-                contract: under.contract,
-                version: under.task,
-              },
-            ],
+          : [{ taskId: task, answer, files, valid, line, contract: under.contract, version: under.task }],
     };
   });
   return {

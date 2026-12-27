@@ -453,11 +453,12 @@ export function cutSessions(events: readonly LogEvent[]) {
       const solves = eventsOf(events, SOLVE_STARTED).filter(({ event }) => event.data.comparison === id);
       const isTrial = ({ event }: (typeof solves)[number]) => trial.has(textOf(event.data.solve));
       const measuring = solves.some((solve) => solve.index > after && !isTrial(solve));
-      const tried = solves.findLast(isTrial)?.index ?? Number.POSITIVE_INFINITY;
       const read = own.filter(({ event: { data } }) => data.isError !== true);
-      return [
-        { ...base, tries: read.length + Number(measuring) - Number(read.some(({ index }) => index > tried)) },
-      ];
+      const trialReplies = read.filter(({ index }) => {
+        const prev = own.findLast((call) => call.index < index)?.index ?? -1;
+        return solves.some((solve) => isTrial(solve) && solve.index > prev && solve.index < index);
+      }).length;
+      return [{ ...base, tries: read.length + Number(measuring) - trialReplies }];
     }
     if (of === "exam") {
       const proposed = proposalsOf(events).flatMap(({ session, version }) =>

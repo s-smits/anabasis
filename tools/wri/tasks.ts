@@ -163,8 +163,19 @@ function practiceCallMatcher(
   };
 }
 
-function practiceAudits(log: Index) {
-  const audits = Map.groupBy(eventsOf(log.events, "referee.practice"), (a) => a.event.data.after);
+function practiceAudits(log: Index, starts: readonly { readonly index: number; readonly session: string }[]) {
+  const bucketOf = (index: number, data: LogEvent["data"]) => {
+    const reader = textOf(data.reader);
+    if (!reader.includes("-before-")) return data.after;
+    return starts.find((s) => s.index > index)?.session ?? "opening";
+  };
+  const audits = Map.groupBy(
+    eventsOf(log.events, "referee.practice").filter(
+      ({ event: { data } }) =>
+        !(isString(data.message) && data.solves === undefined && data.turns === undefined),
+    ),
+    ({ index, event: { data } }) => bucketOf(index, data),
+  );
   const reads = Map.groupBy(
     callsOf(log.traces, "referee").flatMap((c) => {
       if (c.tool !== "read_trace" || c.isError || c.unfinished) return [];
@@ -179,35 +190,43 @@ function practiceAudits(log: Index) {
     }),
     (r) => r.reader,
   );
-  return (session: string, start: number, pairs: readonly [string[], string[]][]) => {
+  return (session: string, start: number, prev: number, pairs: readonly [string[], string[]][]) => {
     const reviews = audits.get(session);
     if (!reviews) return ["  no practice audit recorded"];
     return reviews.map(({ index, event: { data } }) => {
+      const reader = textOf(data.reader);
+      const isBefore = reader.includes("-before-");
+      const isExam = reader.endsWith("-exam");
+      const isWork = reader.endsWith("-work");
+      const recheck = /-before-\d+-(?:work|exam)$/u.test(reader);
+      const kind = isExam ? " exam" : isWork ? (recheck ? " work recheck" : " work") : "";
+      const floor = isBefore ? prev : start;
       const seen = new Set(
-        (reads.get(textOf(data.reader)) ?? [])
-          .filter((r) => r.index > start && r.index < index)
-          .map((r) => r.solve),
+        (reads.get(reader) ?? []).filter((r) => r.index > floor && r.index < index).map((r) => r.solve),
       );
       const both = pairs.filter((pair) => pair.every((arm) => arm.some((s) => seen.has(s))));
       const status = isString(data.crash) ? "crashed" : data.cut === true ? "cut" : "recorded";
       const solves = asNumber(data.solves);
       const listed = solves === null ? "solve count unknown" : `${plural(solves, "solve")} listed`;
-      const coverage =
-        pairs.length === 0
-          ? "no passing pair at cutoff"
-          : `file requests on both arms for ${String(both.length)}/${String(pairs.length)} passing pairs at cutoff`;
-      return `  audit @${String(index)} ${status}, ${listed}, ${coverage}`;
+      const coverage = isExam
+        ? ""
+        : pairs.length === 0
+          ? ", no passing pair at cutoff"
+          : `, file requests on both arms for ${String(both.length)}/${String(pairs.length)} passing pairs at cutoff`;
+      return `  audit${kind} @${String(index)} ${status}, ${listed}${coverage}`;
     });
   };
 }
 
 function feedbackRows(log: Index): string[] {
   const { events } = log;
-  const [freezes, reviews, starts] = [
-    eventsOf(events, "build.checkpoint"),
-    practiceAudits(log),
-    eventsOf(events, "comparison.started"),
-  ];
+  const [freezes, starts] = [eventsOf(events, "build.checkpoint"), eventsOf(events, "comparison.started")];
+  const reviews = practiceAudits(
+    log,
+    starts.flatMap(({ index, event: { data } }) =>
+      isString(data.session) ? [{ index, session: data.session }] : [],
+    ),
+  );
   const reported = new Map(log.compared.map((c) => [c.session, c]));
   const rows = starts.flatMap(({ index, event: { data } }, n) => {
     const [session, fresh, old] = [asString(data.session), asString(data.fresh), asString(data.old)];
@@ -255,7 +274,7 @@ function feedbackRows(log: Index): string[] {
         : ` Practice tests validity${objectiveRuleIn(data) === undefined ? "" : " and code"} only.`;
     return [
       `${session} reference ${old.slice(0, 8)}, candidate ${fresh.slice(0, 8)} before ${checkpoint ? "freeze" : "start"} @${String(cut)}: ${plural(candidate.length, "candidate task")}, ${String(paired.length)} paired, ${String(passing.length)} with passes on both arms. Reference paired with other revisions on ${plural(earlier.length, "task")}. ${outcome}.${scope}`,
-      ...reviews(session, index, passing),
+      ...reviews(session, index, prev, passing),
     ];
   });
   return [

@@ -12,15 +12,17 @@ clean_cell = lambda val: re.sub(r"\r\n|[\r\n\t]", " ", val)
 cap_text = lambda value, limit: value if len(value) <= limit else value[:max(0, limit - 12)] + "\n[truncated]"
 esc_row = lambda line: f" {line}" if line.startswith("## ") else line
 
+class TotalLimitError(ValueError): pass
+
 def read_member(zf, path):
     global total_read
     info, remaining = zf.getinfo(path), MAX_TOTAL_BYTES - total_read
     if info.file_size > MAX_MEMBER_BYTES: raise ValueError(f"{path} exceeds {MAX_MEMBER_BYTES} byte limit")
-    if remaining <= 0 or info.file_size > remaining: raise ValueError(f"archive exceeds {MAX_TOTAL_BYTES} byte total limit")
+    if remaining <= 0 or info.file_size > remaining: raise TotalLimitError(f"archive exceeds {MAX_TOTAL_BYTES} byte total limit")
     with zf.open(path) as f: data = f.read(min(MAX_MEMBER_BYTES, remaining) + 1)
-    if len(data) > MAX_MEMBER_BYTES: raise ValueError(f"{path} exceeds {MAX_MEMBER_BYTES} byte limit")
     total_read += len(data)
-    if total_read > MAX_TOTAL_BYTES: raise ValueError(f"archive exceeds {MAX_TOTAL_BYTES} byte total limit")
+    if total_read > MAX_TOTAL_BYTES: raise TotalLimitError(f"archive exceeds {MAX_TOTAL_BYTES} byte total limit")
+    if len(data) > MAX_MEMBER_BYTES: raise ValueError(f"{path} exceeds {MAX_MEMBER_BYTES} byte limit")
     return data
 
 def parse_xml(raw):
@@ -72,10 +74,17 @@ def xlsx(zf, max_cells, max_empty, max_chars):
             if (t := rels.get(rid)) and (norm := posixpath.normpath(t if t.startswith("xl/") else f"xl/{t}")) in name_set and norm not in seen:
                 seen.add(norm); ordered.append((norm, s.attrib.get("name", t)))
     ordered.extend((p, p.removeprefix("xl/worksheets/")) for p in sorted((p for p in all_names if p not in seen and re.match(r"^xl/worksheets/sheet\d+\.xml$", p)), key=num))
-    counts, out = {"formulaError": 0}, []
+    counts, out, readable, oversized = {"formulaError": 0}, [], 0, None
     for path, title in ordered:
+        try: raw_sheet = read_member(zf, path)
+        except TotalLimitError: raise
+        except ValueError as err:
+            oversized = oversized or err
+            out.append(f"## {clean_cell(title)}\n[unreadable: too large]")
+            continue
+        readable += 1
         cells, empty, rows = 0, 0, []
-        for row in (n for n in parse_xml(read_member(zf, path)).iter() if tag(n) == "row"):
+        for row in (n for n in parse_xml(raw_sheet).iter() if tag(n) == "row"):
             if cells >= max_cells or empty >= max_empty:
                 while rows and rows[-1] == "": rows.pop()
                 rows.append("[truncated]")
@@ -97,6 +106,7 @@ def xlsx(zf, max_cells, max_empty, max_chars):
             empty = empty + 1 if not any(vals) else 0
             rows.append(esc_row("\t".join(vals)))
         out.append(f"## {clean_cell(title)}\n" + "\n".join(rows))
+    if readable == 0 and oversized is not None: raise oversized
     if len(out) > 1 and sum(map(len, out)) + 2 * (len(out) - 1) > max_chars:
         share = fair_cap(out, max_chars)
         out = [cap_text(s, share) for s in out]

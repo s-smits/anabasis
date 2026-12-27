@@ -12,7 +12,7 @@ Expands `AGENTS.md` §7–9: how solves become a comparison reading, what move f
 | 7. Draw & solves | [references/draw-and-solves.md](references/draw-and-solves.md) | Pre-logged terms, `poolOf`, `scoredSet`, arm mirroring, solve outcomes |
 | 7. Tally & test | [references/tally-and-test.md](references/tally-and-test.md) | `pointsOf`, `TIE_TOLERANCE`, `TIE_BREAK_STEP`, `wilcoxonP`/`signTestP`, `isSignificant`, A/A, reading kinds |
 | 7. Limits & room | [references/limits-and-room.md](references/limits-and-room.md) | Auditor rulings, budget/cap, `headroomStatus`, ties caused by the exam, Judge or effort, `stopRule`, promotion |
-| 7. Move table | [references/move-table.md](references/move-table.md) | Rows of `nextAction` (`scheduler.ts`), supply patience (`supplyRun`) |
+| 7. Move table | [references/move-table.md](references/move-table.md) | Rows of `nextAction` (`scheduler.ts`), supply patience (`idleSessions`) |
 | 8. Rules | [references/rules.md](references/rules.md) | Rationale & edge cases per evaluation rule |
 | 9. Claims & proof | [references/attribution-and-proof.md](references/attribution-and-proof.md) | Transfer-first bar, what a `step` omits, `runs source --holds`, structured evidence report |
 
@@ -26,7 +26,7 @@ bun .claude/skills/comparison-reading/scripts/reading.ts --zone <log|name>...
 bun .claude/skills/comparison-reading/scripts/starter-reads.ts <log|dir|name>... | --log <log>... | --all [--since <date>] [--name <part>] [--tasks]
 ```
 
-- `size.ts`: power analysis — min scored set, admission floor, clearing tallies (`6-0`, `8-1`, `10-2` at level `0.02`, for either `wilcoxon` or `sign`), MDE, nominal false-positive rate; `--draw` predicts the next draw's partitions, overlap, epoch frontier breakdown, and admission refusals (`held-short`).
+- `size.ts`: power analysis — min scored set, admission floor, clearing tallies (`6-0`, `8-1`, `10-2` at level `0.02`, for either `wilcoxon` or `sign`), MDE, nominal false-positive rate; `--draw` predicts the next comparison's tasks and admission refusals (`held-short`).
 - `reading.ts`: prints every comparison's reading, step test (`wilcoxon` or `sign`), stage-1 screening flag (`screened`), tally, scored sets, both A/A directions, headroom, exclusions, disagreement with current `isSignificant`, and `--zone` TSV (for per-task family shares run `bun run wri reader pairs --log <name>`).
 - `starter-reads.ts` (`starterReads`, `src/campaign/climb.ts`): splits starter confirmations into selection (`chosen`) vs unseen post-promotion (`after`) tasks (`--tasks` lists per-task rows). Always quote the unseen post-promotion split first.
 

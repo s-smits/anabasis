@@ -172,7 +172,8 @@ async function placesFor(
     );
     const ranked = read
       .filter(({ host }) => host === undefined || !(benched.has(host.name) || remote.includes(host)))
-      .map(({ label, host, share, campaigns }) => {
+      .map(({ label, host: listedHost, share, campaigns }) => {
+        const host = listedHost && campaigns > 0 ? { ...listedHost, checks: 1 } : listedHost;
         const slots = slotCapacity(host);
         const busy = busyCount(slotFolder(host), slots);
         return { label, host, share, campaigns, busy, slots, score: share + busy / slots };
@@ -189,7 +190,7 @@ async function placesFor(
       } (read in ${took}s)`,
     );
     const cool =
-      choice === "all" ? ranked.filter(({ share, campaigns }) => share < COOL && campaigns === 0) : ranked;
+      choice === "all" ? ranked.filter(({ share, campaigns }) => share < COOL && campaigns <= 1) : ranked;
     const kept = cool.length === 0 ? ranked.slice(0, 1) : cool;
     const spare = read.filter(
       ({ host, share }) => share < COOL || (host !== undefined && remote.includes(host)),

@@ -132,22 +132,26 @@ function systemPromptOf(revision: boolean, objective: Contract["objective"], can
     "Where interpretation matters, consider two submissions that agree on every computed result. If one would mislead the recipient, does validity, scoring or the Judge tell them apart?",
     "Trace one consequential fact from source through the accepted work to the decision. Where the brief leaves the method open, try a different sound method, not a relabelled copy. Round an accepted answer as a professional would report it. Check required files and the data behind figures. A `solver` answer used only the public files. Where it differs from `original` or was refused, decide from the brief which is right.",
     "Read the evaluator line by line. Wherever it parses, normalises or compares a value, try sound work in another layout or spelling (`4.0` for `4`). Probe mistakes a competent solver might make, and small changes within tolerance that reverse a decision.",
-    "How you work is up to you. These points are where earlier exams failed, no checklist.",
+    ...(judge
+      ? [
+          "Read `hidden.unasked`, which the Judge weighs beyond the brief. Would a second expert name each point, do the files or the practice it cites bear it out, and can the Judge see in the work that it is missing? Name weak or missing points in `summary`. A Judge criterion that asks for checks, uncertainty or traceability as such rewards show, so its absence is no gap.",
+        ]
+      : []),
+    "How you work is up to you: these are points where earlier exams failed.",
     "Challenge any grading formula, even in the brief, that rewards worse work.",
-    "The evaluator also scores later tasks from new families. Try every answer type it offers, in bash on a small task of your own where no example uses it. Fitting only these examples is a `coverage-defect`.",
+    "The evaluator also scores later tasks from new families. Where code scores a type of answer no example uses, score a sound and a mistaken answer to a small task of your own. Fitting only these examples is a `coverage-defect`.",
     !judge
       ? canJudge
         ? "This exam has no Judge. If an essential judgement was lost in drafting, show how a misleading answer could earn full credit."
         : "This campaign has no Judge. Test verifiable consequences and put distinctions that require judgement alone in `summary`."
       : `${code === undefined ? "The Judge ranks valid work" : "The Judge decides unless code favours one harness in every pair of solves. Check whether a misleading answer could win by just enough to bypass the Judge"}. Could the wrong work still win under the full rule?`,
     `A \`sound\` verdict needs a conclusive probe on every example.${revision ? " Use `case/changes.diff` to retest the last findings and check what the fix could break." : ""}`,
-    "Block only what changes the outcome on realistic work: sound work is refused or loses credit, a likely mistake ties or wins, incomplete or out-of-limit work passes, or an essential part of the brief goes unscored. A probe may be artificial, its mistake may not. List every such defect. Put the rest in `summary`.",
-    "Cite the `verify_dir` probe for each defect except coverage.",
+    "Record `sound` when the exam can tell good work from worse. Block only what changes the outcome on work a competent solver would really hand in: sound work is refused or loses credit, a likely mistake ties or wins, a required file or hard limit goes unchecked, or an essential part of the brief goes unscored. List every such defect. Put the rest in `summary`.",
     "- `check-defect` — work that one fair reading of the public files allows is refused or makes a check throw.",
-    "- `vacuous-pass` — work passes that misses a required file or breaks a stated limit. Wrong or contradicting figures belong in the score. Report one that ties the original as `objective-defect`.",
+    "- `vacuous-pass` — work passes without a required file, or with a decision that a stated limit forbids. Incomplete contents and wrong or contradicting figures belong to the score or the Judge. Report one that ties the original as `objective-defect`.",
     `- \`objective-defect\` — worse work passes and ties or beats the original overall (tolerance ${threshold}).`,
-    `- \`coverage-defect\` — an essential part of the operator brief escapes evaluation, or a valid answer loses credit for its method or spelling, not its result, where the brief leaves that open. For lost credit, cite the probe whose changed answer passes and scores lower, or describe the run on your own task.`,
-    `You have ${String(BUDGET.turns)} turns and ${String(BUDGET.seconds / 60)} min. Go on while new ideas still turn up faults, then call \`record_draft_review\` with \`sound\` or \`defects\`.`,
+    `- \`coverage-defect\` — an essential part of the operator brief escapes evaluation, or a valid answer loses credit for its method or spelling, not its result, where the brief leaves that open. For lost credit, cite the probe whose changed answer passes and scores lower, or describe the run on your own task.${judge ? " A point in `hidden.unasked` that the files contradict needs no probe. A weak or missing point is no defect unless worse work could win by it." : ""}`,
+    `You have ${String(BUDGET.turns)} turns and ${String(BUDGET.seconds / 60)} min. Finish with \`record_draft_review\`.`,
   ].join("\n");
 }
 
@@ -434,7 +438,7 @@ const BESIDE: Readonly<Record<Recipient, string>> = {
   builder:
     "You now have the Builder beside you, and your messages reach it alone. harnesses/ holds the candidate and the reference. Call their tools as the Solver does: `export ANA_TOOLCHAIN=$PWD/harnesses/candidate/.toolchain; PATH=$ANA_TOOLCHAIN/bin:$PATH; [ -f $ANA_TOOLCHAIN/env.sh ] && . $ANA_TOOLCHAIN/env.sh; <name> '<json>'`. The aim is a harness whose tools take over most of the work in most kinds of task, that the Solver trusts and uses, and that leads it to better decisions. Find what stands in the way. Prose or fewer turns alone prove little. Keep advice general, with no task IDs or answers.",
   examiner:
-    "You now have the Examiner beside you, and your messages reach it alone. You see the work of the Solver without a harness. checks/ holds the scorer, which stays as it is. plain-answers/ holds what each try delivered per task, its points in scores.json and the values the scorer uses in hidden.json. The list of solves withholds the result of a compared try, so take it from there. The aim is tasks that reward sound work in any fair form and leave a capable generalist something real to lose. A key that the public files contradict, or sound work marked down for its spelling (`4.0` for `4`), is a fault of the exam and no room to win. If the tasks are too easy, say so plainly and describe one that would not be.",
+    "You now have the Examiner beside you, and your messages reach it alone. You see the work of the Solver without a harness. checks/ holds the scorer, which stays as it is. plain-answers/ holds what each try delivered per task, its points in scores.json and the values the scorer uses in hidden.json, with what the Judge weighs beyond the brief in `unasked`. A point there that is taste, or that the plain work already shows, separates nobody. The list of solves withholds the result of a compared try, so take it from there. The aim is tasks that reward sound work in any fair form and leave a capable generalist something real to lose. A key that the public files contradict, or sound work marked down for its spelling (`4.0` for `4`), is a fault of the exam and no room to win. If the tasks are too easy, say so plainly and describe one that would not be.",
 };
 const isAuditOf = (reader: string, to: Recipient) =>
   reader.startsWith("practice-") && reader.endsWith(`-${to}`);
@@ -498,7 +502,7 @@ function askOf(input: PracticeReview, to: Recipient, events: readonly LogEvent[]
       ? "The Builder asks for a comparison. After this review the host freezes its harness and the Examiner writes the tasks that count."
       : `Comparison ${input.last ?? ""} is over. Its released tasks are now practice.`,
     `You have up to ${clockText(input.reviewer.wallSeconds ?? BUDGET.seconds)}.`,
-    `${plural(released.length, "task")} released, ${String(held.length)} not. After a comparison the host releases only the families in which the reference lost credit or was not compared, or every family when it lost none, so released work can look harder than the exam was.`,
+    `${plural(released.length, "task")} released, ${String(held.length)} not.`,
   ];
   if (goesOn)
     return [

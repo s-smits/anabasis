@@ -1,26 +1,17 @@
 import { isScreenLosing, type JudgeWeights, type ObjectiveRule, type StepTest } from "../kernel/compare.ts";
 import { auditErrorOf, familiesOf, passed, ranUnder, rejected, solvesIn } from "../kernel/solves.ts";
-import {
-  append,
-  CALL_KINDS,
-  eventsOf,
-  type LogEvent,
-  readCompact,
-  REFERENCE_KINDS,
-  TRACE_KINDS,
-} from "../kernel/log.ts";
-import { type Cap, capHolds, lastReports, poolOf, publicDraw } from "../kernel/reports.ts";
+import { append, CALL_KINDS, eventsOf, type LogEvent, readCompact, TRACE_KINDS } from "../kernel/log.ts";
+import { type Cap, capHolds, poolOf, publicDraw } from "../kernel/reports.ts";
 import { billedFor } from "../kernel/meter.ts";
 import { checkCouldNotRun, type Ending, nonRetryableProvider } from "../kernel/solve.ts";
 import { taskSets, taskStates } from "../kernel/task.ts";
-import { asRecord, asStrings, isString, type JsonObject, keyIfDefined } from "../meta/json-shape.ts";
+import { asRecord, type JsonObject, keyIfDefined } from "../meta/json-shape.ts";
 import { asError, errorMessage } from "../meta/process.ts";
 import { sameJsonValue } from "../meta/digest.ts";
 import { plural } from "../meta/text.ts";
 import type { PairRequest } from "../audit/judge.ts";
 import type { AuditFinding } from "../audit/auditor.ts";
 import { judgePairCost, Refused } from "./admission.ts";
-import { gatedSince, tasksByEpoch } from "./climb.ts";
 import { BudgetExhausted, budgetLeft } from "./opening.ts";
 import {
   CHECK_DEFECT,
@@ -28,7 +19,6 @@ import {
   type ComparisonSpec,
   coverageOf,
   effectiveFixed,
-  executedTasks,
   fixedIn,
   judgingLeft,
   NO_LABELS,
@@ -95,8 +85,6 @@ interface Job {
   readonly under: Kept;
 }
 const SILENT = 3;
-const FAMILY_SHARE = 0.4;
-export const OVERLAP_LIMIT = 0.8;
 const TASK_STATE = "task.state";
 const DISPUTABLE: ReadonlySet<string> = new Set(["held", "released"]);
 const UNCOMPARED: ReadonlySet<string> = new Set([
@@ -114,71 +102,19 @@ const screenSplit = ({ screen, tasks }: Pick<ComparisonSpec, "screen" | "tasks">
     : null;
 
 export function scoredSet(events: readonly LogEvent[], target: number, contract: string) {
-  const scoredStarts = eventsOf(events, STARTED).filter(({ event: { data } }) => data.ladder !== true);
-  const since = new Set(gatedSince(events, scoredStarts.at(-1)?.index));
-  const bySession = new Map(lastReports(events).map((report) => [report.session, report.data]));
-  const drawn = scoredStarts.flatMap(({ event: { data } }) =>
-    executedTasks(data, isString(data.session) ? bySession.get(data.session) : undefined),
-  );
-  const held = new Set(poolOf(events).frontier);
-  const count = Math.min(target, held.size);
-  const rank = (version: string) =>
-    since.has(version) ? -1 : drawn.filter((each) => each === version).length;
-  const tiers = tasksByEpoch(events)
-    .toReversed()
-    .flatMap((epoch) => {
-      const byRank = Map.groupBy(
-        epoch.filter((v) => held.has(v)),
-        rank,
-      );
-      return [...byRank.keys()].toSorted((a, b) => a - b).map((k) => byRank.get(k) ?? []);
-    });
   const families = familiesOf(events);
-  const familyOf = (version: string) => families.get(version) ?? version;
-  const cap = new Set([...held].map(familyOf)).size >= 3 ? Math.ceil(count * FAMILY_SHARE) : count;
-  const order = tiers.flatMap((tier) => {
-    const groups = [...Map.groupBy(publicDraw(events, tier, contract), familyOf).values()];
-    const inTurn = groups.flatMap((group) => group.map((version, turn) => ({ version, turn })));
-    return inTurn.toSorted((a, b) => a.turn - b.turn).map(({ version }) => version);
-  });
-  const [picked, taken] = [new Set<string>(), new Map<string, number>()];
-  for (const capped of [true, false]) {
-    for (const version of order) {
-      const family = familyOf(version);
-      const had = taken.get(family) ?? 0;
-      if (picked.size < count && !picked.has(version) && (!capped || had < cap)) {
-        picked.add(version);
-        taken.set(family, had + 1);
-      }
-    }
-  }
-  return { tasks: [...picked] };
-}
-
-export function frontierOverlap(
-  events: readonly LogEvent[],
-  target: number,
-  contract: string,
-  reference: string,
-) {
-  const promotedAt = events.findLastIndex(({ kind }) => REFERENCE_KINDS.includes(kind));
-  const prior = lastReports(events).findLast(
-    ({ index, data }) =>
-      index > promotedAt &&
-      data.old === reference &&
-      data.fresh !== data.starter &&
-      data.reading !== "not-scored",
-  );
-  if (prior?.data.reading !== "no-step") return null;
-  const priorStart = eventsOf(events, STARTED).findLast(
-    ({ event: { data } }) => data.session === prior.session,
-  )?.event.data;
-  const retained = new Set(asStrings(priorStart?.retained));
-  const priorFrontier = new Set(executedTasks(priorStart, prior.data).filter((task) => !retained.has(task)));
-  const frontier = scoredSet(events, target, contract).tasks;
-  if (frontier.length === 0) return null;
-  const overlap = frontier.filter((task) => priorFrontier.has(task)).length;
-  return { ratio: overlap / frontier.length, overlap, total: frontier.length, priorSession: prior.session };
+  const inTurn = [
+    ...Map.groupBy(
+      publicDraw(events, poolOf(events).frontier, contract),
+      (version) => families.get(version) ?? version,
+    ).values(),
+  ].flatMap((family) => family.map((version, turn) => ({ version, turn })));
+  return {
+    tasks: inTurn
+      .toSorted((a, b) => a.turn - b.turn)
+      .slice(0, target)
+      .map(({ version }) => version),
+  };
 }
 
 function unsolvedJobs(
@@ -589,13 +525,7 @@ export async function checkpoint(request: CheckpointRequest): Promise<Report> {
     const screened = { ...fixed, tasks: split[0] };
     const stage1 = compared(stage1Events, screened, NO_LABELS);
     const { scored } = stage1;
-    const scores =
-      scored === null
-        ? []
-        : fixed.fresh === fixed.starter
-          ? scored.differences.map((one) => -one)
-          : scored.differences;
-    if (scored !== null && isScreenLosing(scores, fixed.test)) {
+    if (scored !== null && isScreenLosing(scored.differences, fixed.test)) {
       return finish(
         screened.tasks,
         stage1Events,

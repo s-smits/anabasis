@@ -625,6 +625,7 @@ describe("live-seat draft visibility", () => {
     writeFileSync(join(draftSeed, "seed.json"), JSON.stringify({ from: "src", events: 1 }));
     const draftLog = join(draftSeed, "log.jsonl");
     append(draftLog, "campaign.opened", {
+      freshIncumbent: true,
       project: "p",
       prompt: "Statistical diagnostics over multi-table datasets.",
       seedDir: sampleSeeds,

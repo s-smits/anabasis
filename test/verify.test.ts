@@ -141,6 +141,7 @@ export const objective = (req) => {
   if (mode === "string") return "light";
   if (mode === "throws") throw new Error("no scale");
   if (mode === "truth") return Math.abs(req.artifact.value - req.hidden.truth);
+  if (mode === "keys") return Object.keys(req.hidden).length;
   if (mode === "cell") return existsSync("mark-value") ? 1 : 0;
   if (mode === "tool") return req.runtime.tools.run({ toolId: "double", stdin: "4" }).then((ran) => Number(ran.stdout));
   return req.artifact.value * req.publicTask.publicInput.density;
@@ -645,6 +646,12 @@ describe.skipIf(!osIsolationSupport().ok)("the objective", () => {
       kind: "pass",
       objective: 0,
     });
+  });
+
+  it("never shows a check what only the Judge weighs", async () => {
+    const built = { ...task("plain", { mode: "keys" }), hidden: { truth: 10 } };
+    for (const hidden of [built.hidden, { ...built.hidden, unasked: ["one point", "another"] }])
+      expect(await measured({ ...built, hidden }, { value: 7 })).toEqual({ kind: "pass", objective: 1 });
   });
 
   it("is at fault under its own name when it gives no finite number or throws", async () => {

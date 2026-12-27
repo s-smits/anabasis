@@ -684,9 +684,6 @@ export const comparisonFloor = (level: number): number => minUnanimousTasks(leve
 export const poweredFloor = (level: number, target: number): number =>
   Math.max(comparisonFloor(level), Math.min(target, MIN_POWERED_TASKS));
 
-export const isUnderpoweredPool = (tasks: number, target?: number): boolean =>
-  tasks > 0 && tasks < MIN_POWERED_TASKS && (target === undefined || tasks < target);
-
 export const validityConsistency = (valid: readonly boolean[]): "all" | "partial" | "none" =>
   valid.every(Boolean) ? "all" : valid.includes(true) ? "partial" : "none";
 

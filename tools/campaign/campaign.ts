@@ -371,7 +371,6 @@ export async function openCampaign(args: CampaignArgs) {
     conditionOf,
     setting,
     reviewers: (reader: AuditorConfig) => {
-      const prompt = openingOf(readCompact(written, TRACE_KINDS))?.prompt ?? undefined;
       const sandbox = (c: string) => ({ repoRoot: REPO, otherTrees: trees, engines: { checks: c, tools } });
       return {
         practiceReviewer: {
@@ -395,7 +394,7 @@ export async function openCampaign(args: CampaignArgs) {
         pair: (task: TaskPackage, asked: PairRequest, kill: AbortSignal) =>
           judgePair(
             { ...reader, kill },
-            { log: written, task, contract, prompt, sandbox: sandbox(task.checks), ...asked },
+            { log: written, task, contract, sandbox: sandbox(task.checks), ...asked },
           ),
       };
     },
@@ -486,9 +485,12 @@ export function hostSession(seat: {
   };
 }
 
+let awake = false;
+
 export function stayAwake(): void {
-  if (runtimeProcess.platform === "darwin")
-    capturedSpawn(["caffeinate", "-s", "-w", String(runtimeProcess.pid)]).unref();
+  if (awake || runtimeProcess.platform !== "darwin") return;
+  capturedSpawn(["caffeinate", "-s", "-w", String(runtimeProcess.pid)]).unref();
+  awake = true;
 }
 
 export function projectOf(log: string, named: string | undefined, was: Opening | null): string {

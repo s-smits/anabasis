@@ -413,7 +413,15 @@ export function plainAnswers(log: string) {
   const keyOf = (contract: Contract, { publicInput }: Task) =>
     hashJsonValue({ contract: publicContractHash(contract), publicInput });
   return {
-    keep({ contract, tasks }: PublicExam, from: number, home?: string): string[] {
+    keep(
+      {
+        contract,
+        tasks,
+        reading,
+      }: PublicExam & { readonly reading: Awaited<ReturnType<typeof readChecker>> },
+      from: number,
+      home?: string,
+    ): string[] {
       const events = read(log, TRACE_KINDS);
       const { answers, lines } = referenceTrial(
         events,
@@ -436,7 +444,23 @@ export function plainAnswers(log: string) {
       if (home !== undefined)
         for (const [taskId, answered] of latest)
           writeSlot(join(home, PLAIN_ANSWERS, taskId), answered, isWorkspaceContract(contract));
-      return lines.size === 0 ? [] : tasks.map(({ taskId }) => lines.get(taskId) ?? `${taskId}: not tried`);
+      if (lines.size === 0) return [];
+      const ordinary = reading.runs.flatMap(({ taskId, baseline, verdicts: [first] }) => {
+        const score = objectiveOf(first);
+        return baseline === true && score !== null ? [{ taskId, score: measured(score) }] : [];
+      });
+      return [
+        ...tasks.map(({ taskId }) => {
+          const own = ordinary.filter((one) => one.taskId === taskId).map(({ score }) => score);
+          const line = lines.get(taskId) ?? `${taskId}: not tried`;
+          return own.length === 0 ? line : `${line}; your ordinary answer measured ${own.join(" and ")}`;
+        }),
+        ...(ordinary.length === 0
+          ? []
+          : [
+              "Where the solver beats your ordinary answer, take its approach as the next one and make the decision harder.",
+            ]),
+      ];
     },
     async remark(
       { contract, tasks, verify }: Pick<OpenExam, "contract" | "tasks" | "verify">,

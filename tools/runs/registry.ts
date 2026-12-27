@@ -15,7 +15,7 @@ import {
 } from "#src/meta/filesystem.ts";
 import { gitMaybe, gitText, mainTree, worktrees } from "#src/meta/git.ts";
 import { parseJsonAs } from "#src/meta/json-runtime.ts";
-import { asRecord, isString, type JsonValue } from "#src/meta/json-shape.ts";
+import { asRecord, asString, isString, type JsonValue } from "#src/meta/json-shape.ts";
 import { homedir } from "#src/meta/os.ts";
 import { capturedExecPath, errorMessage, runtimeProcess, warn } from "#src/meta/process.ts";
 import { basename, dirname, isAbsolute, join, resolve } from "#src/meta/path.ts";
@@ -259,20 +259,26 @@ export function keepBestOrigin<T extends { readonly name: string; readonly score
 
 export function promptOpeningOf(
   path: string,
-): { readonly opened: number; readonly promptHash: string } | null {
+): { readonly opened: number; readonly promptHash: string; readonly project: string | null } | null {
   if (!existsSync(path)) return null;
   const raw = readHeadSync(path, PROMPT_HEAD_BYTES).toString("utf8");
   const nl = raw.indexOf("\n");
   try {
     const first =
       nl !== -1
-        ? parseJsonAs<{ at?: string; kind?: string; data?: { prompt?: unknown } }>(raw.slice(0, nl))
+        ? parseJsonAs<{ at?: string; kind?: string; data?: { prompt?: unknown; project?: unknown } }>(
+            raw.slice(0, nl),
+          )
         : raw.slice(0, 128).includes('"kind":"campaign.opened"')
           ? readFirstOfKind(path, "campaign.opened")
           : null;
     if (first === null || first.kind !== "campaign.opened" || !isString(first.data?.prompt)) return null;
     const opened = Date.parse(first.at ?? "");
-    return { opened: Number.isNaN(opened) ? 0 : opened, promptHash: sha256(first.data.prompt) };
+    return {
+      opened: Number.isNaN(opened) ? 0 : opened,
+      promptHash: sha256(first.data.prompt),
+      project: asString(first.data.project),
+    };
   } catch {
     return null;
   }

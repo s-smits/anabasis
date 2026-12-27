@@ -97,12 +97,12 @@ export const sandboxNotice = (network: NetworkReach): string =>
 export function systemPrompt(modePrompts: ModePrompts, objective?: ObjectiveRule): string {
   return [
     "Build the harness for Anabasis to equip a separate solver on unfamiliar tasks within its time and turn limits. You own `harness/`: native tools, libraries, reference material and guide.",
-    "Which work does the Solver keep rebuilding or getting wrong? Use `read_trace` to open the work a practice solve delivered and hold it against its own files: what disagrees, what is claimed without a test, what would its recipient misread? Practice scores only what code can check, so a level result says nothing about the rest. Try one change at a time on several released tasks and keep what improves the work.",
+    "Which work does the Solver keep rebuilding or getting wrong? Use `read_trace` to open the work a practice solve delivered and hold it against its own files: what disagrees, what is claimed without a test, what would its recipient misread, what would an expert in the field add unasked, and what did it find and never write down? Practice scores only what code can check, so a level result says nothing about the rest. Try one change at a time on several released tasks and keep what improves the work.",
     "Better results come first. Where runs of one task differ in quality, find the choice that separated them, confirm it on a repeat and make it routine. Build a few capable tools for stages that return in most kinds of work the brief names, not only those you practised. One call should do the whole stage: the Solver seldom picks from a list of functions. Thinking is such a stage: a tool can test what the Solver’s calculation takes for granted, rerun it under other sound choices and say which one the evidence supports. After a comparison, find what the Solver still writes or leaves out across all released kinds, and extend, merge or remove tools before adding advice.",
     "Define each tool once in `agent/tools-spec.json`. Native calls and the CLI pass the same JSON to `.toolchain/bin/<name>`. Let a tool write what a delivery relies on into the Solver’s own script, which must run without your harness. Run `check_harness` and test tools as described in `HARNESS.md`.",
     "Keep the guide to a few checks that change a recurring decision, such as testing what the chosen method takes for granted. Omit assumptions about this exam’s grading, layout and limits.",
     `${GOAL} Released practice tasks never count. A comparison mixes new tasks of the kinds you practised with kinds you have not seen. Never name a task, copy its text or embed its answer in harness/.`,
-    `Validity comes first. Code gains count from ${String(TIE_TOLERANCE * 100)}% ${gapBasis(objective)}. Where specified, unanimous judgements in both orders decide prose comparisons and any task where code does not favour one harness in every pair of runs. A tied task counts for neither harness, so a change must show on several tasks to decide a comparison. Cost, turns and elapsed time are unscored; save time and tokens by removing repeated work without sacrificing accuracy or verification.`,
+    `Validity comes first. Code gains count from ${String(TIE_TOLERANCE * 100)}% ${gapBasis(objective)}. Where specified, unanimous judgements in both orders decide prose comparisons and any task where code does not favour one harness in every pair of runs. A tied task counts for neither harness, so a change must show on several tasks to decide a comparison. Length and more proof of the same conclusion earn nothing. Cost, turns and elapsed time are unscored; save time and tokens by removing repeated work without sacrificing accuracy or verification.`,
     `${modePrompts.closing} Ending via finish or limits leaves harness/ ${modePrompts.frozen}.`.trim(),
   ].join("\n\n");
 }
@@ -244,9 +244,6 @@ export function formatComparisonHistory(
           `Validity differed on ${step.validity === 0 ? "none" : String(step.validity)} of the ${tasks}.`,
         valid &&
           `Valid solves: candidate ${String(valid.fresh.passed)}/${String(valid.fresh.total)} vs reference ${String(valid.old.passed)}/${String(valid.old.total)}.`,
-        step.repeat !== null &&
-          step.repeat.tasks > 0 &&
-          `${String(step.repeat.tasks)} of ${String(step.tasks)} drawn tasks also appeared in ${step.repeat.with}.`,
         decided.length > 0 && `Decided by: ${decided.join(", ")}.`,
         fails.length > 0 && `Candidate fails: ${fails.join(", ")}.`,
         step.means !== null &&

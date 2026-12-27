@@ -163,11 +163,6 @@ export function epochSlices(
   return slices;
 }
 
-export const gatedSince = (events: readonly LogEvent[], from?: number): string[] =>
-  eventsOf(events.slice(from), "task.gate").flatMap(({ event: { data } }) =>
-    heldAtGate(data.outcome) ? [textOf(data.version)] : [],
-  );
-
 export const tasksByEpoch = (events: readonly LogEvent[]): string[][] =>
   epochSlices(events, null).map(({ tasks }) => tasks);
 

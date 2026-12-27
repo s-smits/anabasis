@@ -11,8 +11,7 @@ unclaimed.
 
 The Builder calls `compare` from its workspace. The host freezes the pair, asks the Examiner
 for new tasks and registers the held-out draw before any solves. The host releases the opening
-examples for practice and, after each comparison, every family of it that the reference
-did not solve with full credit.
+examples for practice and, after each comparison, every task of it.
 The same Builder conversation receives the result and continues across promotions.
 
 **The Practice Auditor reviews the campaign at two fixed places inside `compare`.** `compare` first
@@ -39,8 +38,8 @@ home. Rehearsals open each request afresh.
 
 **The move table enforces conditions rather than directing the model.** When the move table requires
 a different action from the one the Builder requested, the tool executes the required action and
-reports what it ran (`comparedOf`), preserving the three invariants in `AGENTS.md` section 4. The
-host promotes a winning candidate as soon as its comparison reports a step (`promoteOwed`), or waits
+reports what it ran (`comparisonOf`), preserving the three invariants in `AGENTS.md` section 4. The
+host promotes a winning candidate as soon as its comparison reports a step (`promoteMade`), or waits
 for `promote.ts` under `--hitl`.
 
 **Recorded moves.** Starting a move appends `campaign.move` to the log, tagged with the move table's

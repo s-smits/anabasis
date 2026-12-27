@@ -171,7 +171,7 @@ function scriptedJudge(): AuditorConfig {
     const [one = "", other = ""] = (rest.split("Criteria to judge:")[0] ?? "").split("Answer B:");
     const holistic = one === other ? "neither" : one < other ? "A" : "B";
     return fauxAssistantMessage(
-      fauxToolCall("record_vote", { holistic_reason: "scripted", holistic }),
+      fauxToolCall("record_vote", { comparison: "scripted", winner: holistic }),
       TOOL_USE,
     );
   };

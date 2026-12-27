@@ -28,7 +28,15 @@ import { decodeOutput, runSync } from "../meta/subprocess.ts";
 import { plural } from "../meta/text.ts";
 import { ending, text, tool } from "../tools/answer.ts";
 import { DIFFICULTY_SCALE } from "./difficulty.ts";
-import { budgetLine, FAIR, FULL_CREDIT, ORACLE_GROUNDING, type SolveBudget, TASK } from "./prompt.ts";
+import {
+  budgetLine,
+  FAIR,
+  FULL_CREDIT,
+  ORACLE_GROUNDING,
+  type SolveBudget,
+  TASK,
+  UNASKED,
+} from "./prompt.ts";
 import { fromHome } from "./shell.ts";
 
 interface DraftControl {
@@ -118,7 +126,7 @@ const RUBRIC_ITEM_JUDGE = Type.Object(
     id: Type.String({ pattern: "^[a-z][a-z0-9-]*$" }),
     kind: Type.Literal("judge"),
     criterion: nonEmpty(
-      "Name a difference that matters to the intended user and the evidence that makes it credible across task families.",
+      "Name what the recipient must be able to decide, do or rely on across task families. Asking for checks, uncertainty or traceability as such rewards show.",
     ),
   },
   { additionalProperties: false },
@@ -205,14 +213,14 @@ const draftParameters = (lane: RubricLane) => {
 type DraftArgs = Static<ReturnType<typeof draftParameters>>;
 
 const FLOOR = `${String(TIE_TOLERANCE * 100)}%`;
-const LANE_CHOICE = `By default, score the computed work and let a Judge decide where the scores do not separate two harnesses. Pair weighted \`code\` items with one unweighted \`judge\` item naming the evidence and its consequence.
+const LANE_CHOICE = `By default, score the computed work and let a Judge decide where the scores do not separate two harnesses. Pair weighted \`code\` items with one unweighted \`judge\` item.
 - Use the Judge without a scoring function only where a misleading conclusion or figure should outweigh a numerical lead.
 - Score by code alone only when the computed result is all the recipient needs. Numerical ties then stand.`;
 const LANE_CODE =
   'This campaign has no judging reviewer. Score only verifiable consequences of a choice. Leave open judgements unscored and never enforce one preferred explanation. Use smooth `[0, 1]` `code` rubric items (`direction: "higher"` in `scores`), or a single scalar `objective` when one natural measure governs.';
 
 export const trialText = (trial: readonly string[]): string =>
-  `The original reference tried these examples once each, from the public files alone. One run is weak evidence.\n${trial.map((line) => `- ${line}`).join("\n")}\n${FULL_CREDIT}\nIts answers are in \`plain-answers/<task>/\`. Open them before you change anything. After full credit, which decisions did the brief or its files make for the solver? Without a valid answer, is the work wrong, the brief unclear, or does the check ask for more than the public files do?`;
+  `The original reference tried these examples once each, from the public files alone. One run is weak evidence.\n${trial.map((line) => `- ${line}`).join("\n")}\n${FULL_CREDIT}\nIts answers are in \`plain-answers/<task>/\`. Open them before you change anything. Without a valid answer, is the work wrong, the brief unclear, or does the check ask for more than the public files do?`;
 
 const systemPromptOf = (lane: RubricLane): string =>
   [
@@ -223,7 +231,7 @@ const systemPromptOf = (lane: RubricLane): string =>
     `## Workspace & Contract
 - ${TASK}
 - Put each task's brief in \`INSTRUCTION.md\` with inputs under \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`{"from_file": "<path>"}\`). Use contrasting examples of the full job. A required working file cannot be replaced by a summary.
-- When one artefact settles quality, require only that artefact.
+${lane === "judged" ? `- ${UNASKED}\n` : ""}- When one artefact settles quality, require only that artefact.
 - Open required files and verify the data behind figures. Avoid pixel heuristics and regex grading of prose. Cite standards without restating procedures. ${FAIR}`,
     `## Ranking valid work
 - Choose how to rank valid answers; treat any grading formula in the brief as a proposal.

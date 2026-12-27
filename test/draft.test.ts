@@ -15,7 +15,7 @@ import { draftExpectsDeliverables } from "../tools/wri/rejections.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { type Draft, draftContentDigest, draftFaults, drafting } from "../src/examiner/draft.ts";
 import { DIFFICULTY_SCALE } from "../src/examiner/difficulty.ts";
-import { FULL_CREDIT, systemPrompt } from "../src/examiner/prompt.ts";
+import { FULL_CREDIT, systemPrompt, UNASKED } from "../src/examiner/prompt.ts";
 import { taskHistory } from "../src/examiner/record.ts";
 import { examine, type Session } from "../src/examiner/session.ts";
 import { authoredFaults, departure, frozenChecker } from "../src/kernel/acceptance.ts";
@@ -357,7 +357,8 @@ describe("draft shape and session gate", () => {
       expect(mode.opening.split("\n\n")).toHaveLength(4 + 2 * extra.length);
       expect(mode.opening).toContain(prompt);
       expect(mode.system).toContain("treat any grading formula in the brief as a proposal");
-      expect(mode.system.includes("score the computed work and let a Judge decide")).toBe(lane === "judged");
+      for (const text of ["score the computed work and let a Judge decide", UNASKED])
+        expect(mode.system.includes(text)).toBe(lane === "judged");
       const put = toolOf(mode);
       expect(/judge/iu.test(JSON.stringify(put.parameters))).toBe(lane === "judged");
       const check = (args: JsonObject): void => {
@@ -874,6 +875,24 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     const shown = join(dirname(campaignLog(ruled)), "examiner-home", "plain-answers");
     expect(readdirSync(shown).toSorted()).toEqual(["ex-001", "ex-002", "ex-003"]);
     expect(readFileSync(join(shown, "ex-002", HANDED), "utf8")).toContain("17");
+
+    const scored = `${STEM}-trial-scored`;
+    opened(scored, false, REVIEWER);
+    const answers = [answering("12"), answering("0018"), answering("x")];
+    const uneven = ["0012", "00018", "000024", "0000012"].map((given, at) => ({
+      task: at % 3,
+      ...control(given),
+    }));
+    await starting(scored, [{ ...MEASURED, baseline: uneven }], answers).run("d-1");
+    const [beside = ""] = callTexts(campaignLog(scored));
+    for (const line of [
+      "ex-001: valid; measured 2; 2 turns; your ordinary answer measured 4 and 7",
+      "ex-002: valid; measured 4; 2 turns; your ordinary answer measured 5",
+      "failed check-product; 2 turns; your ordinary answer measured 6",
+      "take its approach as the next one",
+    ])
+      expect(beside).toContain(line);
+    expect(told).not.toContain("ordinary answer");
 
     const poor = `${STEM}-trial-poor`;
     opened(poor, false, REVIEWER);

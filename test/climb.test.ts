@@ -139,7 +139,7 @@ describe("the climb", () => {
           const strength = strengthOf(reference);
           written += 1;
           const tasks = ABOVE.map((above, index) => ({
-            family: "fixture",
+            family: `written-${String(written)}`,
             public_input: { base: strength + above, n: written * 100 + index },
             hidden: null,
           }));
@@ -933,7 +933,7 @@ describe("a campaign against its bars", () => {
     expect(readOf(against(reference, "h9"), against(reference, "h8"))).toBe("h9");
     const drawUnjudged = drawLines(
       [
-        event("campaign.opened", { patience: 2, budget: { dollars: 81, reserve: 1 } }),
+        event("campaign.opened", { freshIncumbent: true, patience: 2, budget: { dollars: 81, reserve: 1 } }),
         ...unjudgedLog.slice(1),
       ],
       { target: 20, level: 0.02 },
@@ -955,7 +955,10 @@ describe("a campaign against its bars", () => {
     ];
     expect(planOf(judgedLog, { unprepared: false, level: 0.02 }).wanted.judged).toBe(true);
     const drawJudged = drawLines(
-      [event("campaign.opened", { patience: 2, budget: { dollars: 81, reserve: 1 } }), ...judgedLog.slice(1)],
+      [
+        event("campaign.opened", { freshIncumbent: true, patience: 2, budget: { dollars: 81, reserve: 1 } }),
+        ...judgedLog.slice(1),
+      ],
       { target: 20, level: 0.02 },
     ).join("\n");
     expect(drawJudged).toContain("next comparison at target 20: 20 frontier tasks");

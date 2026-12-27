@@ -35,7 +35,6 @@ import { runAccept } from "../tools/eval/accept.ts";
 import { harnessesOf } from "../tools/runs/registry.ts";
 import { nextRun, writeReceipt } from "../tools/runs/receipt.ts";
 import { scriptedSeats } from "../tools/runs/rehearse.ts";
-import { view } from "../tools/runs/view.ts";
 import {
   type FixtureTask,
   fixtureTasks,
@@ -43,6 +42,7 @@ import {
   layOutPack,
   OPENED_FROM,
   scriptedModel,
+  supplying,
 } from "./helpers/fixture-pack.ts";
 import { answered, HANDED, handed, pythonCheck } from "./helpers/examiner-seat.ts";
 import { anyOf, arrayWith, containing, objectWith } from "./helpers/matchers.ts";
@@ -191,18 +191,18 @@ describe("the campaign's executing Bun and opening guards", () => {
     });
     expect(() => opened(reviewerLog, termFlags(), "paid")).toThrow("--reviewer");
     const model = "claude/claude-opus-5-5";
-    expect(opened(reviewerLog, termFlags("--reviewer", model), "paid").seats.reviewer?.model).toBe(model);
+    expect(() => opened(reviewerLog, termFlags("--reviewer", model), "paid")).toThrow("--examiner");
+    const seated = (...more: string[]) => termFlags("--examiner", model, "--reviewer", ...more);
+    expect(opened(reviewerLog, seated(model), "paid").seats.reviewer?.model).toBe(model);
     expect(opened(reviewerLog, termFlags(), "paid").seats.reviewer?.model).toBe(model);
     const judgedLog = join(root, "terms", "judged", LOG_FILE);
     expect(() => termFlags("--reviewer", model, "--admit-judge")).toThrow("Unknown option");
     for (const reviewer of [model, "openrouter/anthropic/claude-fable-5-2", "anthropic/sonnet-5-5"]) {
-      expect(opened(judgedLog, termFlags("--reviewer", reviewer), "paid").judged).toBe(true);
+      expect(opened(judgedLog, seated(reviewer), "paid").judged).toBe(true);
     }
-    expect(opened(judgedLog, termFlags("--reviewer", "openrouter/auto"), "paid").judged).toBe(false);
-    expect(opened(judgedLog, termFlags("--reviewer", "codex/gpt-6.1-sol"), "paid").judged).toBe(true);
-    expect(opened(judgedLog, termFlags("--reviewer", "codex/gpt-6.1-sol", "--hitl"), "paid").judged).toBe(
-      false,
-    );
+    expect(opened(judgedLog, seated("openrouter/auto"), "paid").judged).toBe(false);
+    expect(opened(judgedLog, seated("codex/gpt-6.1-sol"), "paid").judged).toBe(true);
+    expect(opened(judgedLog, seated("codex/gpt-6.1-sol", "--hitl"), "paid").judged).toBe(false);
 
     const name = `${STEM}-hb-budget`;
     names.push(name);
@@ -313,7 +313,7 @@ describe("the campaign's executing Bun and opening guards", () => {
         },
       },
     });
-    expect(() => opened(judgedFreezeLog, termFlags("--reviewer", "openrouter/auto"), "paid")).not.toThrow();
+    expect(() => opened(judgedFreezeLog, seated("openrouter/auto"), "paid")).not.toThrow();
     append(judgedFreezeLog, "contract.frozen", { contract: "c", checks: "k" });
     expect(() => opened(judgedFreezeLog, termFlags("--reviewer", "openrouter/auto"), "paid")).toThrow(
       /unknown vendor/u,
@@ -365,22 +365,7 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
     const name = `${STEM}-climb`;
     const flags = [...seeded(name, TASKS, false), "--practice", "2", "--target", "8", "--patience", "1"];
     const strayed: string[] = [];
-    const written = [41, 42, 43, 44, 45, 46, 47, 48, 49, 50].map((base) => ({
-      family: `written-${String(base)}`,
-      public_input: { base },
-      hidden: null,
-    }));
-    const seats: Seats = {
-      seated: answering(strayed),
-      examine: (request) =>
-        examine({
-          ...request,
-          ...scripted([
-            ["update_taskset", { add: written }],
-            ["finish", { note: "Ten more." }],
-          ]),
-        }),
-    };
+    const seats: Seats = { seated: answering(strayed), examine: supplying(8) };
     let loaded = true;
     const host = {
       load: () => {
@@ -529,18 +514,6 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
     const restored = join(root, "handover-reverted");
     const reverted = await closeCommand([...pack, "--to", restored]);
     expect(first?.starter).toBe(reverted.harness);
-    const output = spyOn(console, "log");
-    const hop = runtimeProcess.env.ANA_HOP;
-    try {
-      runtimeProcess.env.ANA_HOP = "1";
-      await view([name]);
-      const summary = output.mock.calls.flat().join("\n");
-      expect(summary).toContain("1 revert");
-    } finally {
-      output.mockRestore();
-      if (hop === undefined) delete runtimeProcess.env.ANA_HOP;
-      else runtimeProcess.env.ANA_HOP = hop;
-    }
     expect(readFileSync(join(restored, "REPORT.md"), "utf8")).toContain(
       "The current reference is the Starter Built Harness",
     );
@@ -574,6 +547,7 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
             ["draft_exam", exam],
           ]),
         }),
+      examine: supplying(5, { instruction: `Write six times the base to ${HANDED}.` }),
     };
     await expect(harnessBuilder(["--name", name], seats)).rejects.toThrow(
       "give the prompt the campaign opens from",
@@ -608,7 +582,7 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
     await expect(
       harnessBuilder([...flags, "--prompt", "Another exam", "--moves", "0"], seats),
     ).rejects.toThrow("another prompt");
-    const next = await harnessBuilder(["--name", name, "--no-hitl", "--moves", "3"], seats);
+    const next = await harnessBuilder(["--name", name, "--no-hitl", "--moves", "4"], seats);
     expect(of(name, "comparison.started")).toMatchObject([{ solves: 3 }]);
     expect(of(name, "comparison.started")[0]?.tasks).toHaveLength(5);
     expect(of(name, "comparison.reported")).toMatchObject([
@@ -1009,7 +983,10 @@ describe.concurrent("a campaign's recovery from throws and pauses", () => {
       GRADED_SMALL,
       [],
     );
-    const bounded = await harnessBuilder([...openFlags, "--moves", "3"], { seated: tiedSeated });
+    const bounded = await harnessBuilder([...openFlags, "--moves", "4"], {
+      seated: tiedSeated,
+      examine: supplying(5),
+    });
     expect(bounded).toMatchObject({ move: "build" });
     expect(of(openName, "build.finished")).toEqual([]);
     expect(of(openName, "campaign.ended")).toEqual([]);

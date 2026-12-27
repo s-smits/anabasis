@@ -26,9 +26,7 @@ import { reportLine } from "../tools/runs/summary.ts";
 import {
   checkpoint,
   type CheckpointRequest,
-  frontierOverlap,
   type Judging,
-  OVERLAP_LIMIT,
   refuseTerms,
   scoredSet,
   settleReading,
@@ -1805,44 +1803,7 @@ describe("the scored set", () => {
     expect(drawn([...climbed, ev(TASK_STATE, { version: "v8", state: "released" })], 4)).toEqual(["v7"]);
   });
 
-  it("takes tasks held out since the last comparison first, then least-drawn held tasks by hash, ignoring outcomes and ladder starts", () => {
-    const first = drawn(heldOut(held), 4);
-    const undrawn = held.filter((version) => !first.includes(version));
-    const started = ev(COMPARISON_STARTED, { session: "g-1", tasks: first });
-    const ladder = ev(COMPARISON_STARTED, { session: "l-1", ladder: true, tasks: held });
-    const written = ["v7", "v8", "v9"];
-    const events = [...heldOut(held), started, ladder, ...heldOut(written)];
-    const next = drawn(events, 4);
-    expect(next.slice(0, 3).toSorted()).toEqual(written);
-    const fourth = next[3];
-    expect(fourth).toBeDefined();
-    expect(undrawn).toContain(fourth ?? "");
-    expect(first).not.toContain(fourth ?? "");
-    const withOutcome = [
-      ...events,
-      ev(COMPARISON_REPORTED, {
-        session: "g-1",
-        reading: NO_STEP,
-        versions: first,
-        scored: { wins: 1, losses: 1, ties: 2 },
-      }),
-    ];
-    expect(drawn(withOutcome, 4)).toEqual(next);
-    const secondEvents = [...events, ev(COMPARISON_STARTED, { session: "g-2", tasks: next })];
-    const afterTwo = drawn(secondEvents, 4);
-    expect(afterTwo[0]).toBe(undrawn.find((version) => version !== fourth));
-    const s1 = drawn(heldOut(held), 4);
-    const e1 = [...heldOut(held), ev(COMPARISON_STARTED, { session: "g-1", tasks: s1 })];
-    const s2 = drawn(e1, 4);
-    const s3 = drawn([...e1, ev(COMPARISON_STARTED, { session: "g-2", tasks: s2 })], 4);
-    const twice = new Set(s1.filter((version) => s2.includes(version)));
-    expect(s3.toSorted()).toEqual(held.filter((version) => !twice.has(version)).toSorted());
-    expect(
-      drawn([...secondEvents, ev(COMPARISON_STARTED, { session: "g-3", tasks: afterTwo })], 9).toSorted(),
-    ).toEqual(drawn(heldOut([...held, ...written]), 9).toSorted());
-  });
-
-  it("takes the families in turn, one at most two in five of the set where three or more are held, unless the others cannot fill it", () => {
+  it("takes the families in turn", () => {
     const family = (name: string, count: number) =>
       heldOut(
         Array.from({ length: count }, (_, n) => `${name}${String(n)}`),
@@ -1865,66 +1826,6 @@ describe("the scored set", () => {
     expect(drawn([...family("c", 2), ...family("b", 2), ...family("a", 6)], 5).toSorted()).toEqual(
       drawn(many, 5).toSorted(),
     );
-  });
-
-  it("measures projected frontier overlap against the immediately preceding candidate no-step comparison in the epoch", () => {
-    const base = heldOut(held);
-    expect(frontierOverlap(base, 5, "contract-a", "S")).toBeNull();
-    const picked = scoredSet(base, 5, "contract-a");
-    const started = ev(COMPARISON_STARTED, {
-      session: "g-1",
-      old: "S",
-      fresh: "h1",
-      starter: "S",
-      tasks: picked.tasks,
-    });
-    const reported = (over: JsonObject = {}) =>
-      ev(COMPARISON_REPORTED, {
-        session: "g-1",
-        old: "S",
-        fresh: "h1",
-        starter: "S",
-        reading: NO_STEP,
-        versions: picked.tasks,
-        ...over,
-      });
-    const samePool = [...base, started, reported()];
-    expect(frontierOverlap(samePool, 5, "contract-a", "S")).toEqual({
-      ratio: 0.8,
-      overlap: 4,
-      total: 5,
-      priorSession: "g-1",
-    });
-    expect(frontierOverlap([...heldOut(picked.tasks), started, reported()], 5, "contract-a", "S")).toEqual({
-      ratio: 1,
-      overlap: 5,
-      total: 5,
-      priorSession: "g-1",
-    });
-    expect(frontierOverlap(samePool, 1, "contract-a", "S")).toMatchObject({ total: 1 });
-    const withTwoFresh = frontierOverlap([...samePool, ...heldOut(["n1", "n2"])], 5, "contract-a", "S");
-    expect(withTwoFresh).toMatchObject({ overlap: 2, total: 5, priorSession: "g-1" });
-    expect(withTwoFresh?.ratio).toBeLessThan(OVERLAP_LIMIT);
-    expect(
-      frontierOverlap([...samePool, ...heldOut(["n1", "n2", "n3", "n4", "n5"])], 5, "contract-a", "S"),
-    ).toMatchObject({ ratio: 0, overlap: 0, total: 5 });
-    expect(
-      frontierOverlap([...base, started, reported({ old: "h1", fresh: "S" })], 5, "contract-a", "h1"),
-    ).toBeNull();
-    expect(
-      frontierOverlap([...base, started, reported({ reading: "step" })], 5, "contract-a", "S"),
-    ).toBeNull();
-    expect(
-      frontierOverlap([...samePool, ev("harness.promoted", { harness: "h1" })], 5, "contract-a", "h1"),
-    ).toBeNull();
-    const now = (harness: string) => ev("harness.promoted", { harness });
-    for (const between of [
-      [...base, started, reported(), now("h1"), now("S")],
-      [...base, started, now("h1"), reported(), now("S")],
-      [...samePool, ...held.map((version) => ev(TASK_STATE, { version, state: "released" }))],
-    ]) {
-      expect(frontierOverlap(between, 5, "contract-a", "S")).toBeNull();
-    }
   });
 });
 

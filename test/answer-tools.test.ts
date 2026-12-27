@@ -18,6 +18,7 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import {
+  capturedBuffers,
   DELIVERABLES,
   fileRowBytes,
   keepAnswerFiles,
@@ -260,6 +261,11 @@ describe("submit", () => {
         textFiles([{ path: "a.xlsx", entries: [sheet, { path, text: "" }, { path: "a.xml", text: "" }] }]),
       ).toThrow("invalid answer file path");
     }
+    const deep = (bytes: number) => [
+      { path: `${"a".repeat(130)}/${"b".repeat(bytes - 131)}`, bytes: Buffer.of() },
+    ];
+    expect(capturedBuffers(deep(255))).toHaveLength(1);
+    expect(() => capturedBuffers(deep(256))).toThrow("invalid answer file path");
   });
 
   it("keeps a control's archive as bytes any zip reader opens, and reads its members back", () => {

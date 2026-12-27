@@ -3,7 +3,7 @@ import { antigravityVendor, servedByAntigravity } from "#src/agent/backends/anti
 import { servedByClaude } from "#src/agent/backends/claude.ts";
 import { admitComparison, admitSession, comparisonsOf, Refused, stopRule } from "#src/campaign/admission.ts";
 import { fixedIn, judgeWeightsFor, predicted, type Report } from "#src/campaign/comparison.ts";
-import { type AgentConfig, openingOf } from "#src/campaign/opening.ts";
+import { type AgentConfig, assertContinuable, openingOf } from "#src/campaign/opening.ts";
 import { checkpoint, type CheckpointRequest, refuseTerms, scoredSet } from "#src/campaign/round.ts";
 import { build, type BuildRequest, type Practised, sessionOnce } from "#src/builder/session.ts";
 import { publicView } from "#src/solver/prompt.ts";
@@ -23,14 +23,7 @@ import {
 import { codeObjective, hasJudge, publicContractHash } from "#src/kernel/contract.ts";
 import { eventsOf, type LogEvent, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { priceKey } from "#src/kernel/meter.ts";
-import {
-  type Cap,
-  capHolds,
-  freshIncumbent,
-  pendingDecision,
-  publicDraw,
-  referenceOf,
-} from "#src/kernel/reports.ts";
+import { type Cap, capHolds, pendingDecision, referenceOf } from "#src/kernel/reports.ts";
 import { solverLast } from "#src/kernel/solves.ts";
 import { type TaskPackage, taskSets } from "#src/kernel/task.ts";
 import { asRecord, keyIfDefined, numberOf, textOf } from "#src/meta/json-shape.ts";
@@ -179,7 +172,9 @@ export async function campaignFor(
   const seats = seated === solved ? "paid" : "scripted";
   const cap = capNamed(values, seats);
   const reviewer = refereeNamed(values, seats);
-  const setting = settingAsked(values, recordedSetting(readCompact(campaignLog(pack.name), TRACE_KINDS)));
+  const events = readCompact(campaignLog(pack.name), TRACE_KINDS);
+  assertContinuable(events);
+  const setting = settingAsked(values, recordedSetting(events));
   const campaign = await openCampaign({ ...pack, ...setting.named });
   if (seats === "paid") {
     const unrecorded = firstRecord(
@@ -261,20 +256,15 @@ export async function runCheckpoint(input: {
   }
   const starterKept = await starter(campaign);
   const trace = read(campaign.log, TRACE_KINDS);
-  const isStarterRead = candidate.digest === starterKept.digest;
   const fixed = fixedIn(trace, id);
-  const freshOnly = freshIncumbent(trace);
   const tasks = fixed?.tasks ?? scoredSet(trace, setting.target, publicContractHash(campaign.contract)).tasks;
-  if (fixed === null && freshOnly)
+  if (fixed === null)
     refuseUnpaired(
       trace,
       { level: input.level, target: setting.target, tasks: tasks.length },
       { old: old.digest, fresh: candidate.digest, starter: starterKept.digest },
     );
-  const screen =
-    (freshOnly || !isStarterRead) && tasks.length >= SCREEN_MIN_TASKS && setting.solves >= 2
-      ? SCREEN_TASKS
-      : undefined;
+  const screen = tasks.length >= SCREEN_MIN_TASKS && setting.solves >= 2 ? SCREEN_TASKS : undefined;
   const briefObj = codeObjective(campaign.contract.objective);
   const judgeWeights = judgeWeightsFor(campaign.contract.objective);
   const test =
@@ -285,7 +275,7 @@ export async function runCheckpoint(input: {
     old,
     fresh: candidate,
     starter: starterKept,
-    tasks: fixed?.tasks ?? (screen === undefined || freshOnly ? tasks : publicDraw(trace, tasks, id)),
+    tasks,
     solves: setting.solves,
     level: input.level,
     ...keyIfDefined("test", test),
@@ -327,11 +317,6 @@ export async function runCheckpoint(input: {
     },
     seats: seats.paid ? "paid" : "scripted",
     own: () => {
-      if (old.digest === candidate.digest) {
-        throw new Error(
-          `--reference ${reference} and --new ${fresh} name one harness, ${old.digest}: there is nothing to compare${fresh === "latest" ? " until a Builder session has left a harness" : ""}. A harness is read against itself beside every comparison`,
-        );
-      }
       refuseTerms(request, { log: campaign.log, id });
     },
   });
@@ -421,7 +406,7 @@ export async function runSession(input: {
   console.log(
     kept === null
       ? `session ${session} left the harness it started from: there is nothing of it to compare`
-      : `session ${session} left harness ${kept.digest}: tools/campaign/checkpoint.ts --new latest compares it`,
+      : `session ${session} left harness ${kept.digest}`,
   );
   return kept;
 }

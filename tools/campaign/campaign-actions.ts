@@ -12,7 +12,6 @@ import { type Bench, PRACTICE_FAULT, practiceFeedback, traceTool } from "#src/bu
 import {
   comparisonsOf,
   crashedRun,
-  heldOut,
   Refused,
   type ScheduledAction,
   short,
@@ -20,34 +19,31 @@ import {
 } from "#src/campaign/admission.ts";
 import { startOf } from "#src/campaign/comparison.ts";
 import { boundedPause, draftOf, type Opening, pendingSignals } from "#src/campaign/opening.ts";
-import { CRASHES_IN_A_ROW, nextAction, practiceDue } from "#src/campaign/scheduler.ts";
+import { CRASHES_IN_A_ROW, nextAction } from "#src/campaign/scheduler.ts";
 import { campaignOf, isTalliedComparison } from "#src/campaign/summary.ts";
 import { conversing, examine } from "#src/examiner/session.ts";
 import { openHarness } from "#src/harness/programs.ts";
-import { publicContractHash } from "#src/kernel/contract.ts";
 import {
   append,
   CALL_KINDS,
   countLogLines,
   eventsOf,
   type LogEvent,
-  read,
   readCompact,
   TRACE_KINDS,
 } from "#src/kernel/log.ts";
 import { billedParts } from "#src/kernel/meter.ts";
 import {
-  freshIncumbent,
+  freshPractice,
   maxStalledRoundsOf,
   pendingDecision,
   poolOf,
   promoted as promotedOf,
 } from "#src/kernel/reports.ts";
-import { isUnderpoweredPool, poweredFloor } from "#src/kernel/compare.ts";
 import { deliverablesSummary, ended as endedSolves, practiceRan, solvesIn } from "#src/kernel/solves.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { comparisonToolErrors, isHighToolErrorRate } from "#src/kernel/trace.ts";
-import { asString, isString, type JsonObject, keyIfDefined } from "#src/meta/json-shape.ts";
+import { asString, isString, keyIfDefined } from "#src/meta/json-shape.ts";
 import { errorMessage } from "#src/meta/process.ts";
 import { plural } from "#src/meta/text.ts";
 import { waitOut } from "#src/solver/run.ts";
@@ -61,17 +57,16 @@ import {
   comparisonOf,
   examinedLine,
   examinerRun,
-  headroomStatus,
   LED,
   minutesFrom,
   moved,
   nextId,
+  notComparable,
   opened,
   prepared,
   promoteMade,
   readAgainst,
   type Seats,
-  selectComparison,
   type Turn,
   turnOf,
   type Values,
@@ -116,6 +111,7 @@ async function examEnded(c: CampaignContext, b: Bench): Promise<void> {
   const { examining } = c;
   if (examining == null) return;
   examining.awaited = true;
+  halted(c, b);
   c.seats.onExamWait?.();
   await b.within(() => examining.done);
 }
@@ -205,7 +201,17 @@ function launchExamPass(c: CampaignContext, b: Bench, passTurn: Turn, passDec: S
     requireWitness: c.seats.examine === undefined,
     kill: b.request.kill === undefined ? b.halt.signal : AbortSignal.any([b.halt.signal, b.request.kill]),
     session: (req, wall) =>
-      examiner.session({ ...req, opened: resolve, messaging }, wall && { ...wall, sharedDir: b.sharedDir }),
+      examiner.session(
+        {
+          ...req,
+          opened: resolve,
+          turning: () => {
+            halted(c, b);
+          },
+          messaging,
+        },
+        wall && { ...wall, sharedDir: b.sharedDir },
+      ),
   })
     .then(async () => {
       for (const message of hints.splice(0)) {
@@ -277,15 +283,12 @@ export function releasePendingPractice(c: CampaignContext, cause: string, b?: Be
     const { events: ev, plan } = turn;
     if (isEndingMove(decided.move) || boundedPause(ev, c.began)) return false;
     const before = taskSets(ev).released.length;
-    const seed = publicContractHash(c.campaign.contract);
-    const due = (list: readonly LogEvent[]) =>
-      practiceDue(list, plan.practice, plan.wanted.level, plan.wanted.target, `${seed}:practice`);
-    const sel = due(ev) === null ? null : due(read(c.log, TRACE_KINDS));
-    if (sel === null) return false;
-    if ((await prepared(c, sel.to, sel.picked)) !== 0) throw new Error("the practice release was refused");
+    const practice = plan.practice ?? 0;
+    if (freshPractice(ev, practice).length === 0) return false;
+    if ((await prepared(c, practice)) !== 0) throw new Error("the practice release was refused");
     if (b !== undefined) await refreshCampaign(c, b);
     if (taskSets(readCompact(c.log, TRACE_KINDS)).released.length === before) return false;
-    const why = `${sel.said}, and ${cause}: the host releases the practice owed`;
+    const why = `no comparison can count these tasks any more, and ${cause}: the host releases them for practice`;
     c.used += 1;
     moved(c.log, { move: "prepare", code: "practice", why });
     return true;
@@ -294,87 +297,68 @@ export function releasePendingPractice(c: CampaignContext, cause: string, b?: Be
   c.releasing = release.then(settle, settle);
   return release;
 }
-async function comparedOf(
+async function candidateOf(
   c: CampaignContext,
   b: Bench,
-  { events, plan }: Turn,
-  decided: ScheduledAction,
+  events: readonly LogEvent[],
   signal?: AbortSignal,
-) {
-  if (decided.move === "compare" && (decided.id !== undefined || decided.code === "decision"))
-    return { move: decided, note: "" } as const;
-  if (decided.code === "decision")
-    return { refused: "The frozen candidate awaits newly written tasks.", needsTasks: true } as const;
-  let working: string;
+): Promise<{ readonly digest: string } | { readonly refused: string }> {
+  if (!hasExaminerSeat(c))
+    return { refused: "No Examiner is seated, and a comparison needs newly written tasks." };
   try {
-    working = (await snapshot(b, signal)).harness.digest;
+    const { digest } = (await snapshot(b, signal)).harness;
+    const refused = notComparable(events, digest, b.reference.harness.digest);
+    return refused === null ? { digest } : { refused };
   } catch (error) {
-    return { refused: `harness/ cannot be compared: ${errorMessage(error)}` } as const;
+    return { refused: `harness/ cannot be compared: ${errorMessage(error)}` };
   }
-  return selectComparison({
-    events,
-    plan,
-    decided,
-    working,
-    reference: b.reference.harness.digest,
-    contractHash: () => publicContractHash(c.campaign.contract),
-    hasExaminer: hasExaminerSeat(c),
-    examiningSession: c.examining?.session ?? null,
-  });
 }
 
-async function topUpForCompare(
+const live = (c: CampaignContext, b: Bench, signal: AbortSignal | undefined) =>
+  signal?.aborted !== true && c.failed === null && b.fatal === null;
+
+async function freezePair(
   c: CampaignContext,
   b: Bench,
   signal: AbortSignal | undefined,
   before: readonly LogEvent[],
 ) {
-  await b.practising;
-  const probe = async () => {
-    if (signal?.aborted === true || c.failed !== null || b.fatal !== null) return null;
-    const r = actionTurn(c);
-    if (r.decided.move === "end" || (r.decided.move === "compare" && r.decided.id !== undefined)) return null;
-    return { ...r, named: await comparedOf(c, b, r.turn, r.decided, signal) };
+  const candidate = async () => {
+    if (!live(c, b, signal)) return null;
+    const { turn, decided } = actionTurn(c);
+    if (decided.move === "end") return null;
+    const named = await candidateOf(c, b, turn.events, signal);
+    return "refused" in named ? null : { events: turn.events, digest: named.digest };
   };
-  if (freshIncumbent(before) && pendingDecision(before) === null) {
-    await examEnded(c, b);
-    const asked = await probe();
-    if (asked === null || !("move" in asked.named)) return;
-    await review(c, b, "before", asked.named.move.fresh);
-    const ch = await probe();
-    if (ch === null || !("move" in ch.named) || boundedPause(ch.turn.events, c.began)) return;
-    const notice = await practiceWaitNotice(before, ch.turn.events, b);
-    if (notice !== null) return notice;
+  await examEnded(c, b);
+  const asked = await candidate();
+  if (asked === null) return null;
+  await review(c, b, "before", asked.digest);
+  const now = await candidate();
+  if (now === null || boundedPause(now.events, c.began)) return null;
+  const notice = await practiceWaitNotice(before, now.events, b);
+  if (notice === null)
     append(c.log, "build.checkpoint", {
       session: b.request.id,
-      harness: ch.named.move.fresh,
+      harness: now.digest,
       incumbent: b.reference.harness.digest,
     });
-  } else if (c.examining != null) {
-    const ch = await probe();
-    if (
-      ch !== null &&
-      ("move" in ch.named ||
-        ch.named.needsTasks === true ||
-        ch.decided.move === "examine" ||
-        poolOf(ch.turn.events).frontier.length <
-          poweredFloor(ch.turn.plan.wanted.level, ch.turn.plan.wanted.target))
-    )
-      await examEnded(c, b);
-  }
-  while (c.used + 1 < c.maxMoves) {
-    const ch = await probe();
-    if (ch === null) return;
-    const { events } = ch.turn;
-    if (ch.named.needsTasks !== true && !pendingSignals(events).some(({ kind }) => kind === "tasks")) return;
-    if ((await startBackgroundExaminer(c, b, signal)) === null) return;
+  return notice;
+}
+
+async function supplyPair(c: CampaignContext, b: Bench, signal: AbortSignal | undefined) {
+  while (live(c, b, signal)) {
+    const { turn, decided } = actionTurn(c);
+    if (pendingDecision(turn.events) === null || boundedPause(turn.events, c.began)) return;
+    if (decided.move !== "examine" && (decided.move !== "compare" || decided.id !== undefined)) return;
+    if (c.examining == null) {
+      if (decided.move === "compare" || c.used + 1 >= c.maxMoves) return;
+      if ((await startBackgroundExaminer(c, b, signal)) === null) return;
+    }
     await examEnded(c, b);
-    const later = turnOf(c).events;
-    const ended = eventsOf(later, "exam.finished").findLast(({ index }) => index >= events.length)?.event
-      .data;
-    if (ended === undefined || ended.ended === "killed" || ended.ended === "stopped") return;
-    if (boundedPause(later, c.began)) return;
-    if (pendingDecision(later) === null && ended.ended !== "crashed" && !heldOut(ended)) return;
+    const last = eventsOf(turnOf(c).events, "exam.finished").at(-1);
+    if (last === undefined || last.index < turn.events.length) return;
+    if (last.event.data.ended === "killed" || last.event.data.ended === "stopped") return;
   }
 }
 
@@ -437,13 +421,7 @@ async function review(c: CampaignContext, b: Bench, place: "before" | "after", c
   );
 }
 
-async function settleCompare(
-  c: CampaignContext,
-  b: Bench,
-  id: string,
-  note: string,
-  signal: AbortSignal | undefined,
-) {
+async function settleCompare(c: CampaignContext, b: Bench, id: string, signal: AbortSignal | undefined) {
   const ev = readCompact(c.log, COMPARE_SKIP);
   const step = campaignOf(ev).steps.findLast((e) => e.id === id);
   const tallied = isTalliedComparison(step);
@@ -452,7 +430,7 @@ async function settleCompare(
     n === 0 ? "0/0" : `${String(e)}/${String(n)} (${String(Math.round((100 * e) / n))}%)`;
   const promoted = await applyPendingPromotions(c, b);
   let [examNote, practiceNote]: [string | null, string | null] = [null, null];
-  if ((await releasePendingPractice(c, `comparison ${id} reported`, b)) && freshIncumbent(ev))
+  if (await releasePendingPractice(c, `comparison ${id} reported`, b))
     practiceNote = "New practice tasks from this comparison are in shared/practice/.";
   await refreshCampaign(c, b);
   const pauseHit =
@@ -481,7 +459,6 @@ async function settleCompare(
         ? "Faulty checks stopped this comparison without a result. That says nothing about your harness. You may compare the same harness again on new tasks."
         : "The comparison has no tally yet."),
     errs,
-    note || null,
     ...promoted,
     practiceNote,
     builderAdvice(c.log) || null,
@@ -494,9 +471,14 @@ async function settleCompare(
 async function runCompare(c: CampaignContext, b: Bench, signal: AbortSignal | undefined) {
   const aborted = () => signal?.aborted === true;
   if (aborted()) return text(STOPPED);
-  const before = readCompact(c.log, TRACE_KINDS);
-  const notice = await b.within(() => topUpForCompare(c, b, signal, before));
-  if (notice !== undefined) return text(notice);
+  const notice = await b.within(async () => {
+    const before = readCompact(c.log, TRACE_KINDS);
+    await b.practising;
+    const said = pendingDecision(before) === null ? await freezePair(c, b, signal, before) : null;
+    if (said === null) await supplyPair(c, b, signal);
+    return said;
+  });
+  if (notice !== null) return text(notice);
   if (b.fatal !== null) return text(PRACTICE_FAULT);
   const done = Promise.withResolvers<void>();
   const prev = c.releasing;
@@ -513,34 +495,25 @@ async function runCompare(c: CampaignContext, b: Bench, signal: AbortSignal | un
       b.halt.abort();
       return text(PAUSE_POINT);
     };
-    if (atPause()) return halt();
+    if (atPause() || c.used >= c.maxMoves) return halt();
     const { turn, decided } = actionTurn(c);
     if (decided.move === "end") {
       b.halt.abort();
       return text(`The campaign is at its ${decided.ending} gate; no action may start.`);
     }
-    const waitMsg = freshIncumbent(turn.events) ? null : await practiceWaitNotice(before, turn.events, b);
-    if (waitMsg !== null) return text(waitMsg);
-    if (pendingSignals(turn.events).some(({ kind }) => kind === "tasks"))
-      return text("Other tasks are requested before another comparison, and none could be written.");
     let begun: number | null = null;
-    const begin = (made: JsonObject) => {
-      begun = countLogLines(c.log) + 1;
-      c.used += 1;
-      const named = decided.move === "compare";
-      moved(
-        c.log,
-        { move: "compare", code: named ? decided.code : LED, why: named ? decided.why : CHOSE },
-        made,
-      );
-    };
     return await within(async () => {
       try {
-        const named = await comparedOf(c, b, turn, decided, signal);
-        if ("refused" in named) return text(named.refused);
-        const built = comparisonOf(named.move, turn);
-        if (named.froze !== undefined)
-          append(c.log, "build.checkpoint", { session: b.request.id, harness: named.froze });
+        if (decided.move !== "compare") {
+          const named =
+            pendingDecision(turn.events) === null ? await candidateOf(c, b, turn.events, signal) : null;
+          return text(
+            named !== null && "refused" in named
+              ? named.refused
+              : "The frozen candidate awaits newly written tasks.",
+          );
+        }
+        const built = comparisonOf(decided, turn);
         await runCheckpoint({
           ...built,
           campaign: c.campaign,
@@ -548,13 +521,15 @@ async function runCompare(c: CampaignContext, b: Bench, signal: AbortSignal | un
           seated: c.held,
           kill: signal,
           admitted: () => {
-            begin({ ...built.moved, code: named.move.code, why: named.move.why });
+            begun = countLogLines(c.log) + 1;
+            c.used += 1;
+            moved(c.log, { move: "compare", code: decided.code, why: decided.why }, built.moved);
             if (atPause()) throw new Refused(PAUSE_POINT);
           },
         });
         done.resolve();
         await waitCrashed(c.log, host);
-        return text(await settleCompare(c, b, built.session, named.note, signal));
+        return text(await settleCompare(c, b, built.session, signal));
       } catch (error) {
         if (error instanceof Refused && atPause()) return halt();
         if (await waitOut(c.log, error, host?.sleep, new Date(), { build: b.request.id }))
@@ -583,7 +558,7 @@ export function builderAdvice(log: string): string {
 
 export function campaignTools(
   c: CampaignContext,
-  opening: "starts-examiner" | "starts-nothing" = "starts-nothing",
+  startsExaminer = false,
 ): NonNullable<BuildRequest["campaign"]> {
   return (b) => {
     let comparing = false;
@@ -608,7 +583,7 @@ export function campaignTools(
     return {
       start: async () => {
         await review(c, b, "after");
-        const start = opening === "starts-examiner" ? await startBackgroundExaminer(c, b, undefined) : null;
+        const start = startsExaminer ? await startBackgroundExaminer(c, b, undefined) : null;
         return [builderAdvice(c.log), start].filter(Boolean).join("\n\n");
       },
       tools: [compare],
@@ -630,7 +605,7 @@ export function campaignTools(
       unmeasured: async (digest) => {
         const ref = (await resolveCheckpoint(c.campaign, "--reference", PROMOTED)).digest;
         const { decided } = actionTurn(c);
-        if (decided.move === "end" || (decided.move === "examine" && decided.code === "no-room")) return null;
+        if (decided.move === "end") return null;
         const ev = readCompact(c.log, TRACE_KINDS);
         if (digest === ref)
           return promotedOf(ev) === digest
@@ -645,25 +620,18 @@ export function campaignTools(
 }
 
 export function formatCampaignStatus(
-  { events: ev, plan: { wanted, practice, left } }: Pick<Turn, "events" | "plan">,
+  { events: ev, plan: { left } }: Pick<Turn, "events" | "plan">,
   writing: string | undefined,
   now?: string,
   omitBudget = false,
 ): string {
   const pool = poolOf(ev);
   const tallies = formatComparisonHistory(campaignOf(ev).steps);
-  const fresh = freshIncumbent(ev);
-  const assess = !fresh && writing === undefined;
-  const headroom = assess ? headroomStatus(ev) : "open";
   const draft = draftOf(ev);
   const deliv =
     draft !== null && isString(draft.domain) && draft.answerFormat === undefined
       ? deliverablesSummary(ev, new Set(practiceRan(ev).map(({ id }) => id)))
       : null;
-  const firstFacts =
-    practice === null
-      ? ""
-      : ` Released for practice: ${String(pool.released)} of the ${plural(practice, "task")} the campaign names${pool.released > 0 && pool.released < practice ? `, and another only while more than ${String(poweredFloor(wanted.level, wanted.target))} tasks stay held out` : ""}.`;
   const last = comparisonsOf(ev).at(-1);
   const elapsed = (comparison: NonNullable<typeof last>) => {
     const { id, reported, at } = comparison;
@@ -673,10 +641,6 @@ export function formatCampaignStatus(
   const { count } = crashedRun(ev);
   return [
     `Campaign facts: ${plural(pool.held, "held-out task")}, ${plural(pool.released, "practice task")}.`,
-    assess && isUnderpoweredPool(pool.frontier.length, wanted.target)
-      ? `Scorable frontier pool is thin (${plural(pool.frontier.length, "task")}); Examiner tops it up automatically.`
-      : headroom !== "open" &&
-        `Last comparison ${headroom === "unsolvable" ? "recorded no valid reference answer" : "left too little scoring headroom for the reference"}; Examiner writes fresh tasks automatically.`,
     deliv !== null &&
       deliv.verdicts > 0 &&
       deliv.withFiles === 0 &&
@@ -685,7 +649,7 @@ export function formatCampaignStatus(
       !omitBudget &&
       `Campaign budget: ${left.dollars.toFixed(2)} dollars left; ${String(left.reserve)} reserved for a solve.`,
     tallies.length === 0
-      ? `No comparison has a tally yet.${fresh ? "" : firstFacts}`
+      ? "No comparison has a tally yet."
       : `${plural(tallies.length, "comparison")} with a tally; the last:\n${tallies.at(-1) ?? ""}`,
     examinedLine(ev, writing, now),
     last &&

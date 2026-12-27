@@ -59,16 +59,14 @@ An in-loop step still needs unseen work. Matched `runs bench` reads of `builtSol
 ## Improvement patience
 
 `stopRule` (`src/campaign/admission.ts`) counts eligible moves since the last promotion. A move is
-eligible when a Builder session's modified harness was evaluated against the reference in a
-comparison that tallied at least one task and left room, or when a session left the harness
-unchanged despite a failing practice solve. Starter comparisons and comparisons that scored no tasks
-or found no room do not increment the counter, and the stop rule never terminates a campaign that
-has won a promotion since the counted streak.
+eligible when a changed harness was read against the reference in a comparison that tallied at least
+one task and left room. Each harness counts once. Comparisons that scored no tasks or found no room
+do not count, and a promotion starts the count again.
 
 ## Tasks with no valid answer
 
-A held-out task with no valid answer stays in the draw and scores as a tie until the epoch's next
-promotion takes it out of the frontier; a person refuses one for good with
+A held-out task with no valid answer stays in its comparison and scores as a tie. A person refuses one
+for good with
 `tools/campaign/prepare.ts --infeasible <task id>`.
 
 ## Promotion

@@ -13,8 +13,6 @@ import {
   isSignificant,
   isSignificantTwoSided,
   isStepResult,
-  isUnderpoweredPool,
-  MIN_POWERED_TASKS,
   minDetectableWinRate,
   minSignificantTallies,
   minUnanimousTasks,
@@ -42,13 +40,7 @@ import { keyIfDefined } from "../src/meta/json-shape.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
-import {
-  headroomStatus,
-  MAX_STALLED_ROUNDS,
-  maxStalledRoundsOf,
-  poolOf,
-  releaseOrder,
-} from "../src/kernel/reports.ts";
+import { headroomStatus, MAX_STALLED_ROUNDS, maxStalledRoundsOf, poolOf } from "../src/kernel/reports.ts";
 import { logged } from "./helpers/logged.ts";
 
 const LEVELS = [0.02, 0.05, 0.1, 0.25];
@@ -774,15 +766,6 @@ describe("a comparison's size, said before it runs", () => {
       expect(validityConsistency(valid)).toBe(count === 3 ? "all" : count === 0 ? "none" : "partial");
     }
   });
-
-  it("flags an underpowered pool only between 1 and min(MIN_POWERED_TASKS, target) - 1", () => {
-    for (const target of [undefined, 10, MIN_POWERED_TASKS, 20]) {
-      const cap = target === undefined ? MIN_POWERED_TASKS : Math.min(MIN_POWERED_TASKS, target);
-      for (let tasks = 0; tasks <= 22; tasks += 1) {
-        expect(isUnderpoweredPool(tasks, target)).toBe(tasks > 0 && tasks < cap);
-      }
-    }
-  });
 });
 
 describe("the protocol's measured constants", () => {
@@ -857,7 +840,7 @@ describe("the protocol's measured constants", () => {
     ).toBe(1000);
   });
 
-  it("pins codeHeadroom unit ceiling, poolOf awaitingReview/feasible/bestScores, and pickPractice failed cap", () => {
+  it("pins codeHeadroom unit ceiling, poolOf awaitingReview/feasible/bestScores", () => {
     const unitPair: Paired = {
       task: "t1",
       old: [true],
@@ -977,45 +960,6 @@ describe("the protocol's measured constants", () => {
     expect([passedOnce({}), passedOnce({ s4: "wrong" })]).toEqual([
       [true, true],
       [false, false],
-    ]);
-
-    const tasks = ["f1", "f2", "f3", "f4", "p1", "p2"];
-    const practiceLog: LogEvent[] = [
-      ev("campaign.opened", { starter: "h0" }),
-      ...tasks.flatMap((t) => [condEv(t, "h0")[1], condEv(t, "h1")[1]]),
-      ...tasks.flatMap((version) => [
-        ev("task.proposed", { version, family: version }),
-        ev("task.gate", { version, gate: 1, outcome: "passed" }),
-        ev("task.state", { version, state: "held" }),
-      ]),
-      ev("comparison.started", { session: "g-1", old: "h0", fresh: "h1" }),
-      ...tasks.flatMap((t) => {
-        const ending = t.startsWith("f") ? { outcome: "fail", kind: "no-answer" } : { outcome: "pass" };
-        return [
-          ...solved(`o-${t}`, "g-1", t, hashJsonValue(conditionOf(t, "h0")), ending),
-          ...solved(`n-${t}`, "g-1", t, hashJsonValue(conditionOf(t, "h1")), ending),
-        ];
-      }),
-      reported("g-1", tasks),
-      ev("task.state", { version: "f1", state: "released" }),
-    ];
-    const picked = releaseOrder(practiceLog, tasks.slice(1), 3, "seed").map(([v]) => v);
-    expect([
-      picked.filter((v) => v.startsWith("f")).length,
-      picked.filter((v) => v.startsWith("p")).length,
-    ]).toEqual([1, 2]);
-    const oneFamilyLog: LogEvent[] = [
-      ev("campaign.opened", { starter: "h0" }),
-      ...["a1", "a2", "a3"].flatMap((version) => [
-        ev("task.proposed", { version, family: "solo" }),
-        ev("task.gate", { version, gate: 1, outcome: "passed" }),
-      ]),
-    ];
-    expect(releaseOrder(oneFamilyLog, ["a1", "a2", "a3"], 2, "seed")).toEqual([]);
-    expect(releaseOrder(oneFamilyLog, ["a1", "a2", "a3"], 3, "seed").map(([v]) => v)).toEqual([
-      "a1",
-      "a2",
-      "a3",
     ]);
   });
 

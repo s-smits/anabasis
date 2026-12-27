@@ -2199,7 +2199,7 @@ describe("the hours between two events", () => {
       }),
     ];
     expect(scoreRows(logEvents).join("\n")).toContain(
-      "cross-arm unanimous 1/2 (50.0%), larger wins by total bytes 1/1 (100.0%), by single .md bytes 1/1 (100.0%); new arm wins when its .md is longer 1/1 (100.0%), shorter 0/0",
+      "cross-arm unanimous 1/2 (50.0%) (1 for the new arm, 0 against), larger wins by total bytes 1/1 (100.0%), by single .md bytes 1/1 (100.0%); new arm wins when its .md is longer 1/1 (100.0%), shorter 0/0",
     );
     expect(pairRows(logEvents).join("\n")).toContain("== g-1 judge preferences (1 completed pairs");
     const sizes = logEvents.map(({ at, kind, data }) => {
@@ -2219,8 +2219,14 @@ describe("the hours between two events", () => {
         : e,
     );
     expect(scoreRows(split).join("\n")).toContain(
-      "cross-arm unanimous 0/2 (0.0%), larger wins by total bytes 0/0, by single .md bytes 0/0",
+      "cross-arm unanimous 0/2 (0.0%) (0 for the new arm, 0 against), larger wins by total bytes 0/0, by single .md bytes 0/0",
     );
+    const lost = logEvents.map((e) =>
+      e.kind === "referee.pair" && e.data.comparison === "g-1"
+        ? { ...e, data: { ...e.data, judge: -1, holistic: -1 } }
+        : e,
+    );
+    expect(scoreRows(lost).join("\n")).toContain("1/2 (50.0%) (0 for the new arm, 1 against)");
     const withSkipped: LogEvent[] = [
       ...logEvents,
       logged(t1, "referee.pair", {

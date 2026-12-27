@@ -13,8 +13,8 @@ Anabasis separates the exam side (held-out tasks, hidden values, check source, R
 1. **Coarse gain bands for practice objective feedback (`src/builder/tools.ts`, `bandOf`, `BAND_EDGES`)**
    Valid practice answers are reported to the Builder only as coarse relative-gain bands against the author's recorded answer (`TIE_TOLERANCE`, 10%, 50%, 90%), never as raw objective values. A numeric objective can depend on hidden task values; four significant digits across several practice solves provide ~13 bits per answer and permit solving for hidden parameters directly. Coarse bands reduce leakage to ~3 bits while still showing whether an edit closed on the author's answer. Full numeric precision remains in `log.jsonl`.
 
-2. **Reference-only practice pools and feasibility (`src/kernel/reports.ts`, `poolOf`, `releaseOrder`, `freshPractice`; `src/campaign/scheduler.ts`, `practiceDue`)**
-   Practice eligibility, `frontier`, `awaitingReview`, `releaseOrder` and `freshPractice` depend strictly on reference solves and author answers, never on candidate solves. Candidate outcomes therefore cannot change which tasks enter practice or how many tasks are released.
+2. **Reference-only practice pools and feasibility (`src/kernel/reports.ts`, `poolOf`)**
+   `frontier` and `awaitingReview` depend strictly on reference solves and author answers, never on candidate solves. After a comparison that was read, `freshPractice` releases every task of it. Candidate outcomes therefore cannot change which tasks enter practice or how many tasks are released.
 
 3. **Reference-only disputes during comparisons (`src/campaign/round.ts`, `floor`)**
    When a check fails to run during a comparison, only the reference arm's solve may dispute the task. Allowing a candidate solve to dispute a task would let candidate behaviour alter task counts observable on the build side.

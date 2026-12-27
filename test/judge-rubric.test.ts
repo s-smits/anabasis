@@ -241,17 +241,9 @@ describe("referee.pair extract telemetry", () => {
       ],
     });
     const reply = () =>
-      fauxAssistantMessage(
-        fauxToolCall("record_vote", {
-          cites: "A",
-          cites_reason: "r",
-          depth: "A",
-          depth_reason: "r",
-          holistic: "A",
-          holistic_reason: "r",
-        }),
-        { stopReason: "toolUse" },
-      );
+      fauxAssistantMessage(fauxToolCall("record_vote", { winner: "A", comparison: "r" }), {
+        stopReason: "toolUse",
+      });
     faux.setResponses(Array.from({ length: 8 }, () => reply));
     const models = createModels();
     models.setProvider(faux.provider);

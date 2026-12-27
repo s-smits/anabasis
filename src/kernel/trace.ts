@@ -76,12 +76,10 @@ interface Compaction extends Mark {
 export type Traced = Turn | Call | Compaction;
 
 const ARGUMENT_HEAD = 100;
-const BUILD_FINISHED = "build.finished";
 const SOLVE_STARTED = "solve.started";
 const REFEREE_FINDING = "referee.finding";
 const OWNER_KINDS: readonly EventKind[] = [
   "build.started",
-  BUILD_FINISHED,
   SOLVE_STARTED,
   REFEREE_FINDING,
   "referee.brief",
@@ -442,7 +440,6 @@ export function ownersOf(events: readonly LogEvent[]): Map<string, Owner> {
     event: { kind, data },
   } of eventsOf(events, OWNER_KINDS)) {
     if (kind === "build.started" && isString(data.session)) open = data.session;
-    else if (kind === BUILD_FINISHED && data.session === open) open = undefined;
     else if (kind === SOLVE_STARTED && isString(data.solve))
       owners.set(data.solve, {
         by: isString(data.comparison) ? data.comparison : open,

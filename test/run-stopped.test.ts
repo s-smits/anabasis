@@ -7,7 +7,7 @@ import { type EventKind, type LogEvent, read, TRACE_KINDS } from "#src/kernel/lo
 import type { JsonObject } from "#src/meta/json-shape.ts";
 import { decodeOutput, runSync } from "#src/meta/subprocess.ts";
 import { recordStop } from "../tools/runs/manage.ts";
-import { pulse } from "../tools/runs/pulse.ts";
+import { onStatus, pulse } from "../tools/runs/pulse.ts";
 import { liveHere, runState, stateOf, stillRunning } from "../tools/runs/receipt.ts";
 import type { Run } from "../tools/runs/registry.ts";
 import { indexOf } from "../tools/wri/folds.ts";
@@ -66,6 +66,20 @@ describe("whether a campaign may still write its log", () => {
     expect(stillRunning(run, [keeper(run.name)])).toBe(true);
     expect(stillRunning(run, [keeper("another-run")])).toBe(false);
   });
+});
+
+it("shows a closed campaign for a day and a closed test run never", () => {
+  const run = (name: string): Run => ({
+    name,
+    tree: "/t",
+    path: `/t/${name}/log.jsonl`,
+    end: "comparison.reported",
+  });
+  const day = 24 * 60 * 60_000;
+  expect(onStatus(run("jobstat-r1"), "closed", day)).toBe(true);
+  expect(onStatus(run("jobstat-r1"), "closed", day + 1)).toBe(false);
+  expect(onStatus(run("test-r1"), "closed", 0)).toBe(false);
+  expect(onStatus(run("test-r1"), "open", 0)).toBe(true);
 });
 
 describe("where a run stands, in one fold every reader shares", () => {

@@ -169,7 +169,6 @@ export function linuxBwrapSupport(runtime: LinuxBwrapRuntime): SandboxSupport {
 function bwrapEnvironmentArgs(environment: OptionalEnvValues): string[] {
   return Object.entries(environment)
     .filter((entry): entry is [string, string] => entry[1] !== undefined)
-    .toSorted(([left], [right]) => (left < right ? -1 : 1))
     .flatMap(([name, value]) => {
       if (name === "" || /[=\0]/u.test(name) || value.includes("\0")) {
         throw new Error("the explicit Bubblewrap environment is invalid");

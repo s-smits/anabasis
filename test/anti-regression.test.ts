@@ -13,7 +13,6 @@ import {
 } from "#skills/anti-regression/scripts/checks.ts";
 import { canonicalPath, rawLocalLogs } from "#skills/main/logs.ts";
 import { loadRuns, runFromEvents } from "#skills/main/runs.ts";
-import { domainAlerts } from "#skills/run-improvement-campaign/scripts/wri2p2.ts";
 import { BARE_HARNESS_DIGEST } from "#tools/runs/bench-store.ts";
 import { compared, fixedIn, NO_LABELS, UNSETTLED } from "#src/campaign/comparison.ts";
 import { ablationPause } from "#src/campaign/opening.ts";
@@ -428,7 +427,7 @@ describe("last-5 WRI syntheses wrapper", () => {
 });
 
 describe("resolution, active exposure, symlink containment, provenance, and population isolation", () => {
-  it("enforces receipt/log symlink containment, equal active exposure, provenance transfer filtering, same-origin dedup, and offline breakers", async () => {
+  it("enforces receipt/log symlink containment, equal active exposure, provenance transfer filtering, and same-origin dedup", async () => {
     const runsDir = join(root, "active-runs");
     lay(runsDir, { "README.txt": "ordinary file must not cause ENOTDIR\n" });
     const log = (name: string, opts: FixtureOpts) => makeCampaignLog(join(runsDir, name), opts);
@@ -594,81 +593,6 @@ describe("resolution, active exposure, symlink containment, provenance, and popu
       "0/700 (<= 0.5%)",
       "0/4000 (< 0.1%)",
     ]);
-
-    const liveDir = join(root, "offline-unfinished");
-    const lv = (name: string, o: Partial<FixtureOpts>) => ({
-      name,
-      tree: liveDir,
-      path: makeCampaignLog(join(liveDir, name), {
-        commit: HEAD_SHA,
-        project: "jobstat-fresh",
-        zeroPromo: true,
-        ...o,
-      }),
-      end: "comparison.reported" as const,
-    });
-    const doneOne = lv("jobstat-done-1", { extraZeroComps: 3 });
-    writeFileSync(doneOne.path, readFileSync(doneOne.path, "utf8").replace('"project":"jobstat-fresh",', ""));
-    const doneCopy = putFile(
-      join(liveDir, "jobstat-done-copy", "log.jsonl"),
-      readFileSync(doneOne.path, "utf8"),
-    );
-    const promoted = lv("jobstat-z-promoted", { zeroPromo: false, baseIso: "2026-12-09T00:00:00.000Z" });
-    const stalePre = putFile(
-      join(liveDir, "jobstat-a-stale", "log.jsonl"),
-      `${readFileSync(promoted.path, "utf8").split("\n").slice(0, 8).join("\n")}\n`,
-    );
-    const drifted = lv("jobstat-z-drifted", { baseIso: "2026-12-10T12:00:00.000Z" });
-    writeFileSync(
-      drifted.path,
-      readFileSync(drifted.path, "utf8").replace("buffer test prompt", "drifted prompt"),
-    );
-    const revertedDone = lv("jobstat-rev-done", { zeroPromo: false, reverted: true, extraZeroComps: 3 });
-    const preRevLines = readFileSync(revertedDone.path, "utf8").trim().split("\n");
-    const preRevCopy = putFile(
-      join(liveDir, "jobstat-a-prerev", "log.jsonl"),
-      `${preRevLines.slice(0, -2).join("\n")}\n`,
-    );
-    const revBreaker = domainAlerts(
-      [
-        doneOne,
-        revertedDone,
-        { name: "jobstat-a-prerev", tree: liveDir, path: preRevCopy, end: "comparison.reported" },
-      ],
-      new Set(["jobstat"]),
-      Date.parse("2026-12-11T00:00:00.000Z"),
-      null,
-      true,
-    );
-    expect(revBreaker.some((a) => a.startsWith("breaker · jobstat"))).toBe(true);
-    const breakerRows = [
-      lv("jobstat-live-1", { extraZeroComps: 2, unsettled: true, stoppedObservation: true }),
-      lv("jobstat-live-2", { extraZeroComps: 2, unsettled: true, stoppedObservation: true }),
-      doneOne,
-      { name: "jobstat-done-copy", tree: liveDir, path: doneCopy, end: "comparison.reported" as const },
-      lv("jobstat-conflict", { project: "truss-fresh", extraZeroComps: 3 }),
-    ];
-    expect(
-      domainAlerts(
-        breakerRows,
-        new Set(["jobstat", "truss"]),
-        Date.parse("2026-12-11T00:00:00.000Z"),
-        null,
-        true,
-      ).filter((a) => a.startsWith("breaker ·")),
-    ).toEqual([]);
-    const driftAlerts = domainAlerts(
-      [
-        promoted,
-        { name: "jobstat-a-stale", tree: liveDir, path: stalePre, end: "comparison.reported" },
-        drifted,
-      ],
-      new Set(["jobstat"]),
-      Date.parse("2026-12-11T00:00:00.000Z"),
-      null,
-      true,
-    );
-    expect(driftAlerts.some((a) => a.startsWith("prompt-drift · jobstat"))).toBe(true);
   });
 });
 

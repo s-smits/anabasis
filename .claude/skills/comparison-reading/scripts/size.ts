@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
 import { compareRequestOf, refusals, supplyOf } from "#src/campaign/admission.ts";
-import { tasksByEpoch } from "#src/campaign/climb.ts";
+import { comparedReusedTasks } from "#src/campaign/opening.ts";
 import { scoredSet } from "#src/campaign/round.ts";
 import { frozenChecker } from "#src/kernel/acceptance.ts";
 import {
@@ -19,13 +19,12 @@ import {
 } from "#src/kernel/compare.ts";
 import { familySizes } from "#src/kernel/solves.ts";
 import type { LogEvent } from "#src/kernel/log.ts";
-import { lastReports, poolOf } from "#src/kernel/reports.ts";
+import { poolOf } from "#src/kernel/reports.ts";
 import { keyIfNotNull } from "#src/meta/json-shape.ts";
 import { plural } from "#src/meta/text.ts";
 import { logEvents } from "#tools/runs/registry.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import { planOn } from "#tools/runs/view.ts";
-import { testedOf } from "#tools/wri/promotion.ts";
 
 const USAGE = `usage:
   bun .claude/skills/comparison-reading/scripts/size.ts [--level <n>] [--untied <n>] [--test wilcoxon|sign] [--scores <s,...> [--unbilled <s,...>]]
@@ -45,19 +44,14 @@ export function drawLines(
   events: readonly LogEvent[],
   values: { target?: number; level?: number } = {},
 ): string[] {
+  if (comparedReusedTasks(events))
+    return ["no next comparison: this campaign compared harnesses on reused tasks"];
   const plan = planOn(events);
   const level = values.level ?? plan.wanted.level;
   const target = values.target ?? plan.wanted.target;
   const contract = frozenChecker(events)?.contract ?? "";
   const pool = poolOf(events);
   const { tasks } = scoredSet(events, target, contract);
-  const epochs = tasksByEpoch(events);
-  const byEpoch = epochs
-    .map((epoch, at) => ({ nth: at + 1, drawn: epoch.filter((t) => tasks.includes(t)).length }))
-    .toReversed()
-    .filter(({ drawn }) => drawn > 0);
-  const before = lastReports(events).at(-1);
-  const tested = new Set(before === undefined ? [] : testedOf(before.data).of);
   const { sizes, unnamed } = familySizes(events, tasks);
   const taskLabel = plural(unnamed + sizes.reduce((sum, s) => sum + s, 0), "task");
   const [largest] = sizes;
@@ -70,12 +64,6 @@ export function drawLines(
     `held-out pool: ${String(pool.frontier.length)} frontier`,
     `next comparison at target ${String(target)}: ${plural(tasks.length, "frontier task")}`,
     `the set's grain, naming no family: ${grain}`,
-    ...(before === undefined
-      ? []
-      : [
-          `of those tasks, ${String(tasks.filter((t) => tested.has(t)).length)} of ${String(tasks.length)} scored in the comparison before (${before.session})`,
-        ]),
-    `frontier by epoch, newest first: ${byEpoch.map(({ nth, drawn }) => `epoch ${String(nth)} of ${String(epochs.length)}: ${String(drawn)}`).join(", ") || "none from task admission"}`,
     `admission at level ${String(level)}: a floor of ${String(comparisonFloor(level))} frontier tasks; ${refused.length === 0 ? "no refusal" : `refused ${refused.map(({ code }) => code).join(", ")}`}`,
     ...sizeLines(tasks.length, level),
   ];

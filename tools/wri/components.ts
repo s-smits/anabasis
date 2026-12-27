@@ -182,7 +182,7 @@ function groundingStats(events: readonly LogEvent[]) {
     totalChecks: checks.length,
     extendedCheckers: extensions,
     checksWithTools: checks.filter(({ tools }) => (tools?.length ?? 0) > 0).length,
-    objectiveTools: draft?.objectiveTools?.length ?? 0,
+    objectiveTools: new Set(draft?.objectiveTools).size,
     readRows: rows.length,
     draftStaged: rows.filter((row) => inst(row).startsWith(DRAFT_TOOL)).length,
     hostTools: rows.filter((row) => inst(row).startsWith(HOST_TOOL)).length,

@@ -598,7 +598,7 @@ export async function watch(args: readonly string[]): Promise<void> {
 }
 
 export const onStatus = (run: Run, writing: "open" | "closed", age: number): boolean =>
-  writing === "open" || (!unlaunchedSeed(run) && age <= RECENT_MS);
+  writing === "open" || (!run.name.startsWith("test-") && !unlaunchedSeed(run) && age <= RECENT_MS);
 
 export async function closedOnStatus(live: readonly { readonly name: string }[]): Promise<string[]> {
   const [running, now, names] = [processes(), Date.now(), new Set(live.map(({ name }) => name))];
@@ -629,7 +629,7 @@ export async function runsStatus(args: readonly string[]): Promise<void> {
     if (at === undefined) continue;
     const age = now - at;
     if (!values.all && !onStatus(run, open ? "open" : "closed", age)) {
-      if (!unlaunchedSeed(run)) quiet += 1;
+      if (age > RECENT_MS && !unlaunchedSeed(run)) quiet += 1;
       continue;
     }
     const log = logEvents(run.path);

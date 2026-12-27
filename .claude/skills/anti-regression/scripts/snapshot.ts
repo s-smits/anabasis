@@ -4,7 +4,7 @@ import { campaignName, canonicalPath, type Found, isInsideRoot, rawLocalLogs } f
 import { type Run as CampaignRun, loadRuns, runFromEvents } from "#skills/main/runs.ts";
 import { summed } from "#skills/main/stats.ts";
 import { releaseRows } from "#skills/promotion-tuner/scripts/table.ts";
-import { domainAlerts } from "#skills/run-improvement-campaign/scripts/wri2p2.ts";
+import { promptDrift } from "#skills/run-improvement-campaign/scripts/wri2p2.ts";
 import { openingOf } from "#src/campaign/opening.ts";
 import { LOG_FILE, read } from "#src/kernel/log.ts";
 import { DAY_MS } from "#src/meta/text.ts";
@@ -434,7 +434,7 @@ function attentionSection(input: SnapshotInput, syntheses: ReturnType<typeof rec
   const items: string[] = [
     ...(input.knownRuns.length === 0 || activeDomains.size === 0
       ? []
-      : domainAlerts(input.knownRuns, activeDomains, input.now, input.offline ? null : undefined, true)),
+      : promptDrift(input.knownRuns, activeDomains, true)),
     ...(input.wriRoot !== null && existsSync(input.wriRoot)
       ? pendingOutsideReads(outsideOf(input.wriRoot))
       : []),

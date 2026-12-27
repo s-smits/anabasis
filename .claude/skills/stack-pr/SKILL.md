@@ -83,6 +83,6 @@ Release notes (`gh release edit vX.Y.Z --notes-file <file>`): 550–800 words �
 | Folding or shrinking a multi-PR open stack before release | [consolidate-stack](../consolidate-stack/SKILL.md) (`analyze.ts`, `republish.ts`) |
 | Cleaning your working diff (`H1`–`H11`) or rewriting a compartment before push | [simplify](../simplify/SKILL.md) or [commit-r](../commit-r/SKILL.md) |
 | Checking preflight obligations, CI budget, and check placement | [repository-practice](../repository-practice/SKILL.md) (`preflight.ts`, `local-checks.md`) |
-| Running the optional pre-proof stack reach and mutation alignment pass | [test-code-alignment](../test-code-alignment/SKILL.md) (`reach.ts --diff origin/main`, `nightly.ts --diff origin/main`) |
+| Running the optional pre-proof stack reach and mutation alignment pass | [test-code-alignment](../test-code-alignment/SKILL.md) (`reach.ts` and `mutate.ts sweep`, both with `--diff origin/main`) |
 | Verifying dual-family `--proof` runs, unseen `after` reads, and A/A bar before `--merge --tag` | [campaign-checkup](../campaign-checkup/SKILL.md) + [comparison-reading](../comparison-reading/SKILL.md) + [run-improvement-campaign](../run-improvement-campaign/SKILL.md) |
 | Exporting "open PRs in md format" for an external review | [oracle-handover](../oracle-handover/SKILL.md) (`open-pulls.ts --diffs`) |

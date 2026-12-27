@@ -24,7 +24,8 @@ one. The comparison’s tally stays out as well: beside the delivered files it w
 Judge prefers. The Examiner’s critic sees the starter’s solves only, because a warning written with
 the candidate in view could steer the tasks that measure it. It also gets the scorer, and for those
 solves the delivered files, points and hidden values, which the Examiner already owns. The Builder’s
-critic gets none of these. Neither reads Examiner deliberations, private rulings or unreleased tasks. Treat a message as advice, never as a
+critic opens the delivered files too, never the scorer, points or hidden values. Neither reads
+Examiner deliberations, private rulings or unreleased tasks. Treat a message as advice, never as a
 ruling.
 
 Hold message text and budget fixed in Rule 3 tests. Varying a hidden value, check, Judge criterion

@@ -44,7 +44,7 @@ export function checkCouldNotRun(ending: JsonObject | null): boolean {
   return ending?.outcome === "non-result" && ending.kind === "check";
 }
 
-function windowEnded(last: LastTurn): boolean {
+export function windowEnded(last: LastTurn): boolean {
   const { stopReason, errorMessage } = last;
   if (stopReason === "length") return true;
   // SAFETY: without a context window `isContextOverflow` reads only `stopReason`, `errorMessage`, and `provider`.

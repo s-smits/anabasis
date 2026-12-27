@@ -19,7 +19,7 @@ import {
 import { sameServedModel } from "../kernel/trace.ts";
 import type { Task, Verifier } from "../kernel/verify.ts";
 import { clockText } from "../meta/text.ts";
-import { asRecord, asStrings, type JsonValue, keyIfDefined, numberOf } from "../meta/json-shape.ts";
+import { asRecord, asStrings, isString, type JsonValue, keyIfDefined, numberOf } from "../meta/json-shape.ts";
 import { availableParallelism, loadavg } from "../meta/os.ts";
 import { errorMessage } from "../meta/process.ts";
 import { join } from "../meta/path.ts";
@@ -118,6 +118,7 @@ const isEstimatedWait = ({ kind, data }: LogEvent): boolean =>
   kind === "campaign.waited" && data.for === "provider" && data.estimated === true;
 const answeredAgain = (event: LogEvent): boolean => {
   const { kind, data } = event;
+  const failedTurn = data.stopReason === "error" || isString(data.error);
   return (
     (kind === "campaign.waited" && data.for === "provider" && !isEstimatedWait(event)) ||
     kind === "campaign.ended" ||
@@ -125,8 +126,7 @@ const answeredAgain = (event: LogEvent): boolean => {
     kind === "comparison.reported" ||
     (kind === "referee.draft" && data.verdict !== "skipped") ||
     (kind === "solve.finished" && asRecord(data.ending)?.outcome !== "non-result") ||
-    numberOf(data.billed) > 0 ||
-    numberOf(asRecord(data.usage)?.totalTokens) > 0
+    (!failedTurn && (numberOf(data.billed) > 0 || numberOf(asRecord(data.usage)?.totalTokens) > 0))
   );
 };
 

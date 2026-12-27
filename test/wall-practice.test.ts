@@ -255,18 +255,19 @@ async function reviewed(
     4,
     retry ? "openai-codex" : "faux",
   );
-  const bench = { tasks: [], request: { log } };
+  const contract: Contract = {
+    rules: [],
+    scope: "test",
+    conventions: "",
+    objective: { quantity: "loss", direction: "lower" },
+  };
+  const bench = { tasks: [], request: { log, contract } };
   const review = async (signal = new AbortController().signal, last = "b-1") =>
     await auditPractice({
       log,
       repoRoot: join(import.meta.dir, ".."),
       sharedDir,
-      contract: {
-        rules: [],
-        scope: "test",
-        conventions: "",
-        objective: { quantity: "loss", direction: "lower" },
-      },
+      contract,
       place: before ? "before" : "after",
       last,
       old: REFERENCE,
@@ -504,18 +505,19 @@ describe("the Practice Auditor", () => {
         4,
         "faux",
       );
-      const bench = { tasks: [], request: { log } };
+      const contract: Contract = {
+        rules: [],
+        scope: "test",
+        conventions: "",
+        objective: { quantity: "quality", direction: "higher" },
+      };
+      const bench = { tasks: [], request: { log, contract } };
       try {
         await auditPractice({
           log,
           repoRoot: join(import.meta.dir, ".."),
           sharedDir,
-          contract: {
-            rules: [],
-            scope: "test",
-            conventions: "",
-            objective: { quantity: "quality", direction: "higher" },
-          },
+          contract,
           place: "before",
           last: "b-1",
           old: REFERENCE,
@@ -593,7 +595,13 @@ describe("the Practice Auditor", () => {
       4,
       "faux",
     );
-    const bench = { tasks: [], request: { log } };
+    const contract: Contract = {
+      rules: [],
+      scope: "test",
+      conventions: "",
+      objective: { quantity: "loss", direction: "lower" },
+    };
+    const bench = { tasks: [], request: { log, contract } };
     const callAudit = (
       fresh: string,
       opts: {
@@ -606,12 +614,7 @@ describe("the Practice Auditor", () => {
         log,
         repoRoot: join(import.meta.dir, ".."),
         sharedDir,
-        contract: {
-          rules: [],
-          scope: "test",
-          conventions: "",
-          objective: { quantity: "loss", direction: "lower" },
-        },
+        contract,
         place: opts.place ?? "before",
         last: opts.last === undefined ? "b-1" : opts.last,
         old: "h1",
@@ -2049,6 +2052,64 @@ describe("sealed practice splits and bidirectional Rule 3 wall invariants", () =
     expect(finalSplit.sealed.length).toBeLessThan(
       practiceSplit(first.events, first.seed, first.events.length - 4).sealed.length,
     );
+
+    const stillSealed = finalSplit.sealed[0] ?? "";
+    expect(stillSealed).not.toBe("");
+    const refCond = conditionOf(stillSealed, REFERENCE);
+    const candCond = conditionOf(stillSealed, OTHER);
+    const [refCid, candCid] = [hashJsonValue(refCond), hashJsonValue(candCond)];
+    const withExcluded: LogEvent[] = [
+      ...first.events,
+      {
+        at: "2026-12-27T00:00:00.000Z",
+        kind: "condition.recorded",
+        data: { id: refCid, condition: requireJsonValue(refCond) },
+      },
+      {
+        at: "2026-12-27T00:00:00.000Z",
+        kind: "condition.recorded",
+        data: { id: candCid, condition: requireJsonValue(candCond) },
+      },
+      {
+        at: "2026-12-27T00:00:00.000Z",
+        kind: "solve.started",
+        data: { solve: "s-ex-ref", condition: refCid },
+      },
+      {
+        at: "2026-12-27T00:00:00.000Z",
+        kind: "solve.finished",
+        data: { solve: "s-ex-ref", ending: { outcome: "pass" }, billed: 0.4 },
+      },
+      {
+        at: "2026-12-27T00:00:00.000Z",
+        kind: "solve.started",
+        data: { solve: "s-ex-cand", condition: candCid },
+      },
+      {
+        at: "2026-12-27T00:00:00.000Z",
+        kind: "solve.finished",
+        data: { solve: "s-ex-cand", ending: { outcome: "fail", kind: "rejected" }, billed: 0.4 },
+      },
+    ];
+    expect(practiceSplit(withExcluded, first.seed).sealed).toContain(stillSealed);
+    const withUnclear: LogEvent[] = [
+      ...withExcluded,
+      {
+        at: "2026-12-27T00:00:00.000Z",
+        kind: "referee.finding",
+        data: { solve: "s-ex-cand", ruling: "unclear" },
+      },
+    ];
+    expect(practiceSplit(withUnclear, first.seed).sealed).toContain(stillSealed);
+    const withSolverFail: LogEvent[] = [
+      ...withExcluded,
+      {
+        at: "2026-12-27T00:00:00.000Z",
+        kind: "referee.finding",
+        data: { solve: "s-ex-cand", ruling: "solver-fail" },
+      },
+    ];
+    expect(practiceSplit(withSolverFail, first.seed).open).toContain(stillSealed);
   });
 
   it("keeps work Practice Auditor blind to sealed released tasks and hidden marks while exam side sees all released tasks and stays blind to harness changes", async () => {

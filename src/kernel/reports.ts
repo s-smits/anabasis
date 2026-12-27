@@ -490,9 +490,15 @@ export function practiceSplit(
       }
     }
   }
+  const rulings = effectiveRulings(events, upTo);
   const harnessesByTask = new Map<string, Set<string>>();
   for (const solve of ended(practiceRan(events, upTo))) {
-    if (passed(solve) === null || !active.has(solve.under.task)) continue;
+    if (
+      passed(solve) === null ||
+      !active.has(solve.under.task) ||
+      isExcludedRejection(events, solve, rulings)
+    )
+      continue;
     const set = harnessesByTask.get(solve.under.task) ?? new Set<string>();
     set.add(solve.under.harness);
     harnessesByTask.set(solve.under.task, set);

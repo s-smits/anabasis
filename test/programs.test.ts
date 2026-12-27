@@ -279,11 +279,11 @@ describe("the programs a harness installed", () => {
       editable: true,
       registered: false,
       programs: ["svy-est"],
-      libraries: ["R/fit.R", "lib/anastat/__init__.py", "lib/anastat/survey.py"],
       envScript: true,
       docs: ["survey.md"],
       hasBuild: false,
       programIndex: [{ name: "svy-est", summary: null }],
+      thirdPartyBins: [],
       moduleIndex: [{ name: "anastat.survey", path: "lib/anastat/survey.py", summary: null, defs: [] }],
       otherLibraryDirs: [{ dir: "R/", count: 1 }],
     });
@@ -293,14 +293,18 @@ describe("the programs a harness installed", () => {
       parameters: { type: "object", properties: {} },
     };
     expect(
-      harnessCapabilities(state, { presets: ["bash"], tools: [withTool], toolTree: tree }).libraries,
-    ).toEqual(["R/fit.R", "lib/anastat/__init__.py", "lib/anastat/survey.py"]);
+      harnessCapabilities(state, { presets: ["bash"], tools: [withTool], toolTree: tree }).moduleIndex.map(
+        ({ path }) => path,
+      ),
+    ).toEqual(["lib/anastat/survey.py"]);
     expect(
-      harnessCapabilities(state, { presets: ["read"], tools: [withTool], toolTree: tree }).libraries,
-    ).toEqual(["R/fit.R", "lib/anastat/__init__.py", "lib/anastat/survey.py"]);
-    expect(harnessCapabilities(state, { presets: [], tools: [withTool], toolTree: tree }).libraries).toEqual(
-      [],
-    );
+      harnessCapabilities(state, { presets: ["read"], tools: [withTool], toolTree: tree }).moduleIndex.map(
+        ({ path }) => path,
+      ),
+    ).toEqual(["lib/anastat/survey.py"]);
+    expect(
+      harnessCapabilities(state, { presets: [], tools: [withTool], toolTree: tree }).moduleIndex,
+    ).toEqual([]);
     const plain = join(folder(), ".toolchain");
     mkdirSync(plain);
     for (const [presets, tools, toolTree, editable, registered] of [
@@ -318,10 +322,13 @@ describe("the programs a harness installed", () => {
     for (const absent of [null, join(state, "missing")]) {
       expect(harnessCapabilities(state, { ...harness, toolTree: absent })).toEqual({
         programs: [],
-        libraries: [],
         envScript: false,
         docs: [],
         hasBuild: false,
+        programIndex: [],
+        thirdPartyBins: [],
+        moduleIndex: [],
+        otherLibraryDirs: [],
       });
     }
   });

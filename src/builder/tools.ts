@@ -625,7 +625,7 @@ export function traceTool(bench: Bench, listed?: ReadonlySet<string>): AgentTool
       const versions = new Set(bench.tasks.map(({ version }) => version));
       const events = readCompact(bench.request.log, TRACE_KINDS);
       const sealedSet = new Set([
-        ...(bench.sealedTasks ?? []).map(({ version }) => version),
+        ...bench.sealedTasks.map(({ version }) => version),
         ...practiceSplit(events, sharedContractHash(bench.request.contract)).sealed,
       ]);
       const ran = (

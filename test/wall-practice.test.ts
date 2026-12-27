@@ -261,7 +261,7 @@ async function reviewed(
     conventions: "",
     objective: { quantity: "loss", direction: "lower" },
   };
-  const bench = { tasks: [], request: { log, contract } };
+  const bench = { tasks: [], sealedTasks: [], request: { log, contract } };
   const review = async (signal = new AbortController().signal, last = "b-1") =>
     await auditPractice({
       log,
@@ -511,7 +511,7 @@ describe("the Practice Auditor", () => {
         conventions: "",
         objective: { quantity: "quality", direction: "higher" },
       };
-      const bench = { tasks: [], request: { log, contract } };
+      const bench = { tasks: [], sealedTasks: [], request: { log, contract } };
       try {
         await auditPractice({
           log,
@@ -601,7 +601,7 @@ describe("the Practice Auditor", () => {
       conventions: "",
       objective: { quantity: "loss", direction: "lower" },
     };
-    const bench = { tasks: [], request: { log, contract } };
+    const bench = { tasks: [], sealedTasks: [], request: { log, contract } };
     const callAudit = (
       fresh: string,
       opts: {

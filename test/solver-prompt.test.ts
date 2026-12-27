@@ -31,10 +31,13 @@ const caps = (
   over: Partial<NonNullable<SolvePromptContext["capabilities"]>> = {},
 ): NonNullable<SolvePromptContext["capabilities"]> => ({
   programs: [],
-  libraries: [],
   envScript: false,
   docs: [],
   hasBuild: false,
+  programIndex: [],
+  thirdPartyBins: [],
+  moduleIndex: [],
+  otherLibraryDirs: [],
   ...over,
 });
 
@@ -78,7 +81,10 @@ describe("the solver's system prompt", () => {
     const prompt = systemPrompt({
       ...TOLD,
       limits: { shellDefaultSeconds: 30, shellMaxSeconds: 60 },
-      capabilities: caps({ programs: ["inspect_table"] }),
+      capabilities: caps({
+        programs: ["inspect_table"],
+        programIndex: [{ name: "inspect_table", summary: null }],
+      }),
     });
     expect(commandLimits(prompt)).toEqual([30, 60, 60]);
     for (const [wallSeconds, reserve] of [
@@ -96,7 +102,11 @@ describe("the solver's system prompt", () => {
 
     const libOnly = systemPrompt({
       ...TOLD,
-      capabilities: caps({ envScript: true, libraries: ["lib/anastat/survey.py", "R/fit.R"] }),
+      capabilities: caps({
+        envScript: true,
+        moduleIndex: [{ name: "anastat.survey", path: "lib/anastat/survey.py", summary: null, defs: [] }],
+        otherLibraryDirs: [{ dir: "R/", count: 1 }],
+      }),
     });
     expect(libOnly).toContain("`$ANA_TOOLCHAIN/env.sh` is sourced automatically");
     expect(libOnly).toContain("import by name in working scripts");

@@ -46,13 +46,14 @@ import {
   maxStalledRoundsOf,
   pendingDecision,
   poolOf,
+  practiceSplit,
   promoted as promotedOf,
 } from "#src/kernel/reports.ts";
 import { deliverablesSummary, ended as endedSolves, practiceRan, solvesIn } from "#src/kernel/solves.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { comparisonToolErrors, isHighToolErrorRate } from "#src/kernel/trace.ts";
 import { asString, isString, keyIfDefined } from "#src/meta/json-shape.ts";
-import { join } from "#src/meta/path.ts";
+import { dirname, join } from "#src/meta/path.ts";
 import { errorMessage } from "#src/meta/process.ts";
 import { plural } from "#src/meta/text.ts";
 import { endingWith, text, tool } from "#src/tools/answer.ts";
@@ -158,8 +159,8 @@ function halted(c: CampaignContext, b: Bench) {
 const statusOf = (c: CampaignContext, b: Bench, omit = false) =>
   formatCampaignStatus(halted(c, b).turn, c.examining?.session, undefined, omit);
 
-function syncExamShared(c: CampaignContext, b: Bench, events: readonly LogEvent[]): string {
-  const dir = join(b.staged, "exam-shared");
+function syncExamShared(c: CampaignContext, events: readonly LogEvent[]): string {
+  const dir = join(dirname(c.log), "exam-shared");
   if (c.examSharedTasks === undefined) publishShared(dir, c.campaign.contract, c.campaign.resources);
   const released = releasedPractice(events, packaged(c.campaign));
   layPractice({ sharedDir: dir, tasks: released }, c.examSharedTasks ?? []);
@@ -176,7 +177,7 @@ async function refreshCampaign(c: CampaignContext, b: Bench): Promise<void> {
     sharedContractHash(campaign.contract),
   );
   layPractice({ home: b.home, sharedDir: b.sharedDir, tasks }, b.tasks);
-  syncExamShared(c, b, events);
+  syncExamShared(c, events);
   b.tasks = tasks;
   b.sealedTasks = sealed;
   const { dir } = await resolveCheckpoint(campaign, "--reference", REFERENCE);
@@ -186,15 +187,29 @@ async function refreshCampaign(c: CampaignContext, b: Bench): Promise<void> {
 }
 
 async function practiceWaitNotice(before: readonly LogEvent[], after: readonly LogEvent[], b: Bench) {
-  const total = taskSets(after).released.length;
-  const rel = total - taskSets(before).released.length;
+  const hash = sharedContractHash(b.request.contract);
+  const prevReleased = new Set(taskSets(before).released);
+  const next = practiceSplit(after, hash);
+  const newOpen = next.open.filter((v) => !prevReleased.has(v)).length;
+  const newSealed = next.sealed.filter((v) => !prevReleased.has(v)).length;
+  const counts =
+    next.sealed.length > 0
+      ? `${String(next.open.length)} open, ${String(next.sealed.length)} sealed`
+      : `${String(next.open.length)} total`;
+  const releaseLine =
+    newOpen > 0 && newSealed > 0
+      ? `Examiner finished a batch and released ${plural(newOpen, "new practice task")} into shared/practice/ and sealed ${String(newSealed)} for practice({ fresh: true }) (${counts}).`
+      : newOpen > 0
+        ? `Examiner finished a batch and released ${plural(newOpen, "new practice task")} into shared/practice/ (${counts}).`
+        : newSealed > 0
+          ? `Examiner finished a batch and sealed ${plural(newSealed, "new practice task")} for practice({ fresh: true }) (${counts}).`
+          : false;
   const updates = [
     builderAdvice(b.request.log),
     ...(endedSolves(practiceRan(after)).length > endedSolves(practiceRan(before)).length
       ? ["In-flight practice solves finished while compare waited.", (await practiceFeedback(b, after)).line]
       : []),
-    rel > 0 &&
-      `Examiner finished a batch and released ${plural(rel, "new practice task")} into shared/practice/ (${String(total)} total).`,
+    releaseLine,
   ].filter(Boolean);
   return updates.length === 0
     ? null
@@ -235,7 +250,7 @@ function launchExamPass(c: CampaignContext, b: Bench, passTurn: Turn, passDec: S
             halted(c, b);
           },
         },
-        wall && { ...wall, sharedDir: syncExamShared(c, b, passTurn.events) },
+        wall && { ...wall, sharedDir: syncExamShared(c, passTurn.events) },
       ),
   }).then(() => refreshCampaign(c, b));
   return { session: id, work, onRecord, held: new Set(taskSets(passTurn.events).held) };
@@ -456,7 +471,7 @@ async function review(c: CampaignContext, b: Bench, place: "before" | "after", c
       contract,
       reviewer,
       sharedDir: b.sharedDir,
-      examSharedDir: syncExamShared(c, b, events),
+      examSharedDir: syncExamShared(c, events),
       trace: (solves) => traceTool(b, solves),
       signal: b.kill,
     }),
@@ -472,9 +487,13 @@ async function settleCompare(c: CampaignContext, b: Bench, id: string, signal: A
     n === 0 ? "0/0" : `${String(e)}/${String(n)} (${String(Math.round((100 * e) / n))}%)`;
   const promoted = await applyPendingPromotions(c, b);
   let [examNote, practiceNote]: [string | null, string | null] = [null, null];
-  if (await releasePendingPractice(c, `comparison ${id} reported`, b))
-    practiceNote = "New practice tasks from this comparison are in shared/practice/.";
+  const released = await releasePendingPractice(c, `comparison ${id} reported`, b);
   await refreshCampaign(c, b);
+  if (released)
+    practiceNote =
+      b.sealedTasks.length > 0
+        ? `New practice tasks from this comparison were released (${String(b.tasks.length)} open in shared/practice/, ${String(b.sealedTasks.length)} sealed for practice({ fresh: true })).`
+        : "New practice tasks from this comparison are in shared/practice/.";
   const pauseHit =
     checkAblationPause(c.log, c.values) !== null || boundedPause(readCompact(c.log, TRACE_KINDS), c.began);
   if (!pauseHit) await review(c, b, "after");

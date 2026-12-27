@@ -28,13 +28,21 @@ import { CLOSED, osIsolationSupport } from "./helpers/wall.ts";
 async function inSeat(
   repoRoot: string,
   use: (wall: CommandSandbox) => Promise<void>,
-  options: { otherTrees?: string[]; limits?: CommandSandbox["limits"] } = {},
+  options: {
+    otherTrees?: string[];
+    readAllowRoots?: readonly string[];
+    limits?: CommandSandbox["limits"];
+  } = {},
 ) {
   const dirs = solveDirs(`command-${crypto.randomUUID()}`);
   const release = await claimRoot(dirs.root);
   try {
     makeSolveDirs(dirs);
-    const base = solveIsolationPolicy({ repoRoot, otherTrees: options.otherTrees ?? [] });
+    const base = solveIsolationPolicy({
+      repoRoot,
+      otherTrees: options.otherTrees ?? [],
+      ...(options.readAllowRoots === undefined ? {} : { readAllowRoots: options.readAllowRoots }),
+    });
     if ("unsupported" in base) throw new Error(`this host cannot run the isolation: ${base.unsupported}`);
     await use({
       base,
@@ -227,6 +235,36 @@ describe.concurrent("a solve's walled commands", () => {
     } finally {
       rmSync(repoRoot, { recursive: true, force: true });
       rmSync(sibling, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it("keep campaign exam-shared sealed from Builder while Examiner can read it", async () => {
+    const repoRoot = toolchainTemp("ana-command-exam-shared-repo");
+    const examShared = join(repoRoot, ".ana", "d2", "camp", "exam-shared");
+    const sealedFile = join(examShared, "practice", "SEALED.json");
+    mkdirSync(join(examShared, "practice"), { recursive: true });
+    writeFileSync(sealedFile, '{"taskId":"SEALED","note":"sealed-canary"}');
+    try {
+      await inSeat(repoRoot, async (wall) => {
+        const denied = await run(
+          wall,
+          `cat ${JSON.stringify(sealedFile)} 2>/dev/null && echo leaked || echo sealed-refused`,
+        );
+        expect(denied.output).toBe("sealed-refused\n");
+        expect(denied.output).not.toContain("sealed-canary");
+        expect(existsSync(join(wall.dirs.staged, "exam-shared"))).toBe(false);
+      });
+      await inSeat(
+        repoRoot,
+        async (wall) => {
+          const allowed = await run(wall, `cat ${JSON.stringify(sealedFile)}`);
+          expect(allowed.exitCode).toBe(0);
+          expect(allowed.output).toContain("sealed-canary");
+        },
+        { readAllowRoots: [examShared] },
+      );
+    } finally {
+      rmSync(repoRoot, { recursive: true, force: true });
     }
   }, 60_000);
 

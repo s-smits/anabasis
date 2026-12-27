@@ -4756,6 +4756,7 @@ describe("harness file checks and practice task mentions", () => {
           "Programs run",
         ),
         modules: [],
+        unimportedOf: () => [],
         openTokenRatio: null,
       });
       for (const expected of one.expectHas) expect(out).toContain(expected);

@@ -1,6 +1,6 @@
 import { backends } from "#src/agent/backends/models.ts";
 import { reviewWritten } from "#src/audit/batch.ts";
-import { nextAction } from "#src/campaign/scheduler.ts";
+import { CRASHES_IN_A_ROW, nextAction } from "#src/campaign/scheduler.ts";
 import { decidedLine, type ScheduledAction } from "#src/campaign/admission.ts";
 import {
   AGENT_ROLES,
@@ -22,6 +22,7 @@ import {
   TRACE_KINDS,
 } from "#src/kernel/log.ts";
 import { endedData, endedOf, pendingDecision } from "#src/kernel/reports.ts";
+import { isBareProviderLimit, nonRetryableProvider, windowEnded } from "#src/kernel/solve.ts";
 import { cutSessions } from "#src/kernel/trace.ts";
 import { comparisonFloor, sizeLines } from "#src/kernel/compare.ts";
 import { existsSync, mkdirSync } from "#src/meta/filesystem.ts";
@@ -30,7 +31,7 @@ import { dirname, join } from "#src/meta/path.ts";
 import { asError, errorMessage, runtimeProcess } from "#src/meta/process.ts";
 import { loadSecretStdin } from "#src/meta/subprocess.ts";
 import { tavilySearchTools } from "#src/tools/answer.ts";
-import { waitOut } from "#src/solver/run.ts";
+import { rested, waitOut } from "#src/solver/run.ts";
 import { runAccept } from "../eval/accept.ts";
 import { runExamine } from "../eval/examine.ts";
 import { runDraft } from "../eval/draft.ts";
@@ -239,6 +240,46 @@ async function closeOut(
   }
 }
 
+function reopenableTurn(
+  events: readonly LogEvent[],
+  session: string,
+  began: number,
+  thrown: string,
+): { readonly error: string; readonly streak: number } | null {
+  const turns = eventsOf(events, "build.turn").filter(({ event }) => event.data.session === session);
+  const last = turns.at(-1);
+  if (last === undefined || last.index < began) return null;
+  const error = asString(last.event.data.error);
+  const bareExhausted =
+    error !== null &&
+    isBareProviderLimit(error) &&
+    events
+      .slice(began)
+      .some(
+        ({ kind, data }) => kind === "campaign.waited" && data.for === "provider" && data.estimated === true,
+      );
+  if (
+    last.event.data.stopReason !== "error" ||
+    error === null ||
+    error === "" ||
+    error !== thrown ||
+    bareExhausted ||
+    nonRetryableProvider(error) ||
+    windowEnded({ stopReason: "error", errorMessage: error })
+  )
+    return null;
+  const cleared = events.findLastIndex(
+    ({ kind, data }) => kind === ENDED || (kind === "campaign.waited" && data.for === "provider"),
+  );
+  const recent = turns.filter(({ index }) => index > cleared);
+  const good = recent.findLastIndex(
+    ({ event: { data } }) =>
+      data.stopReason !== "error" && data.stopReason !== "aborted" && asString(data.error) === null,
+  );
+  const streak = recent.length - good - 1;
+  return streak > 0 && streak < CRASHES_IN_A_ROW ? { error, streak } : null;
+}
+
 async function converse(
   context: CampaignContext,
   named: Exclude<ScheduledAction, { move: "end" }>,
@@ -247,6 +288,7 @@ async function converse(
   const turn = turnOf(context);
   const { cap, reviewer } = sharedOf(turn);
   const session = "b-1";
+  const began = readCompact(log, CALL_KINDS).length;
   await releasePendingPractice(context, "a Builder conversation opens");
   moved(
     log,
@@ -272,10 +314,21 @@ async function converse(
       campaignTools: campaignTools(context, named.move === "examine"),
     });
   } catch (error) {
-    const failed = readCompact(log, TRACE_KINDS).findLast(
+    const events = readCompact(log, CALL_KINDS);
+    const failed = events.findLast(
       ({ kind, data }) => (kind === "build.started" || kind === "build.finished") && data.session === session,
     );
     if ((failed?.data.ended === "crashed" || failed?.data.durable === true) && context.failed === null) {
+      const reopen =
+        failed.data.durable === true ? reopenableTurn(events, session, began, errorMessage(error)) : null;
+      if (reopen !== null) {
+        const sleep = seats.host?.sleep ?? (seats.seated === solved ? undefined : async () => {});
+        if (await waitOut(log, reopen.error, sleep, new Date(), { build: session })) return null;
+        if (!isBareProviderLimit(reopen.error)) {
+          await rested(reopen.error, reopen.streak - 1, undefined, sleep);
+          return null;
+        }
+      }
       const why = `Builder ${session} crashed: ${asString(failed.data.crash) ?? errorMessage(error)}`;
       return failedBuilder(why);
     }

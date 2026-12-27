@@ -170,6 +170,11 @@ const builderScript =
   (base: Seated, calls: readonly Step[]): Seated =>
   (campaign, given) => ({ ...base(campaign, given), builder: scripted(calls) });
 
+const builderSessions = (base: Seated, sessions: readonly (readonly Step[])[]): Seated => {
+  let next = 0;
+  return (campaign, given) => ({ ...base(campaign, given), builder: scripted(sessions[next++] ?? []) });
+};
+
 const said = (name: string, tool: string): string[] =>
   of(name, CALLED).flatMap((call) => (call.tool === tool && isString(call.text) ? [call.text] : []));
 
@@ -1714,7 +1719,7 @@ describe.concurrent("a campaign's endings", () => {
   it("refuses to replace a lost Builder conversation", async () => {
     const name = `${STEM}-lost-store`;
     const flags = await prepared(name);
-    await harnessBuilder(flags, { seated: builderScript(passing(), [CHANGE_GUIDE]) });
+    await harnessBuilder(flags, { seated: builderSessions(passing(), [[CHANGE_GUIDE]]) });
     const recorded = of(name, "build.turn");
     expect(recorded.length).toBeGreaterThan(0);
     const store = join(folderOf(name), "builder-pi");
@@ -1727,15 +1732,40 @@ describe.concurrent("a campaign's endings", () => {
     expect(of(name, FINISHED)).toEqual([]);
   });
 
-  it("ends on the first Builder crash or three consecutive Examiner crashes", async () => {
-    const crashing = `${STEM}-crashes`;
+  it("reopens a durable Builder after a transient model-turn crash, stops after three consecutive failed turns or non-retryable/host faults, and stops on three Examiner crashes", async () => {
+    const command = "cat harness/agent/BUILT_AGENTS.md && ! cat ../../log.jsonl && ! ls ../../builder-pi";
+    const recovered = `${STEM}-reopen-once`;
     expect(
-      await harnessBuilder(await prepared(crashing), { seated: builderScript(passing(), [CHANGE_GUIDE]) }),
+      await harnessBuilder(await prepared(recovered), {
+        seated: builderSessions(passing(), [[CHANGE_GUIDE], [["bash", { command }], ...IDLE]]),
+      }),
+    ).toMatchObject({ move: "end", ending: "finished" });
+    expect(of(recovered, "build.started")).toHaveLength(1);
+    expect(of(recovered, FINISHED)).toMatchObject([{ session: "b-1", ended: "finished" }]);
+    const callIds = of(recovered, CALLED).map(({ toolCallId }) => toolCallId);
+    expect(new Set(callIds).size).toBe(callIds.length);
+    expect(said(recovered, "bash").at(-1)).toContain("A live Builder change.");
+    expect(of(recovered, CALLED).findLast(({ tool }) => tool === "bash")?.isError).toBe(false);
+
+    const crashing = `${STEM}-crashes`;
+    const crashSlept: number[] = [];
+    expect(
+      await harnessBuilder(await prepared(crashing), {
+        seated: builderSessions(passing(), [[CHANGE_GUIDE]]),
+        host: {
+          ...HOST,
+          load: () => 0,
+          sleep: async (ms: number) => {
+            crashSlept.push(ms);
+          },
+        },
+      }),
     ).toMatchObject({ move: "end", ending: "environment" });
+    expect(crashSlept).toEqual([30_000, 60_000]);
     expect(of(crashing, FINISHED)).toEqual([]);
     expect(of(crashing, COMPARED)).toHaveLength(0);
+    expect(of(crashing, "build.turn").filter(({ error }) => isString(error))).toHaveLength(3);
     const flags = [...flagsFor(crashing), ...FLAGS];
-    const command = "cat harness/agent/BUILT_AGENTS.md && ! cat ../../log.jsonl && ! ls ../../builder-pi";
     const again = await harnessBuilder(flags, {
       seated: builderScript(passing(), [["bash", { command }], ...IDLE]),
     });
@@ -1744,6 +1774,69 @@ describe.concurrent("a campaign's endings", () => {
     expect(of(crashing, FINISHED)).toMatchObject([{ session: "b-1", ended: "finished" }]);
     expect(said(crashing, "bash").at(-1)).toContain("A live Builder change.");
     expect(of(crashing, CALLED).findLast(({ tool }) => tool === "bash")?.isError).toBe(false);
+
+    for (const [tag, msg] of [
+      ["fatal-turn", "the model is not supported"],
+      ["overflow-turn", "prompt is too long: 210000 tokens > 200000 maximum"],
+    ] as const) {
+      const stopName = `${STEM}-${tag}`;
+      expect(
+        await harnessBuilder(await prepared(stopName), {
+          seated: builderSessions(passing(), [[CHANGE_GUIDE, { error: msg }], IDLE]),
+        }),
+      ).toMatchObject({ move: "end", ending: "environment" });
+      expect(of(stopName, "build.turn").filter(({ error }) => isString(error))).toHaveLength(1);
+    }
+
+    const bareName = `${STEM}-bare-exhausted`;
+    const bareSlept: number[] = [];
+    const bareErr = { error: "Codex error: The usage limit has been reached" } as const;
+    expect(
+      await harnessBuilder(await prepared(bareName), {
+        seated: builderSessions(passing(), [[CHANGE_GUIDE, bareErr, bareErr, bareErr, bareErr], IDLE]),
+        host: {
+          ...HOST,
+          load: () => 0,
+          sleep: async (ms: number) => {
+            bareSlept.push(ms);
+          },
+        },
+      }),
+    ).toMatchObject({ move: "end", ending: "environment" });
+    expect(bareSlept).toEqual([5, 10, 20].map((m) => m * 60_000));
+    expect(of(bareName, "build.turn").filter(({ error }) => isString(error))).toHaveLength(1);
+
+    const faultName = `${STEM}-host-fault-after-turn`;
+    const faultFlags = await prepared(faultName);
+    const faulted = Promise.withResolvers<void>();
+    const faultBase = passing();
+    expect(
+      await harnessBuilder(faultFlags, {
+        seated: (campaign, given) => {
+          const by = faultBase(campaign, given);
+          return {
+            ...by,
+            builder: scripted([
+              CHANGE_GUIDE,
+              ["practice", { tasks: ["ex-001"] }],
+              {
+                wait: async () => {
+                  await faulted.promise;
+                  return { error: "overloaded" };
+                },
+              },
+            ]),
+            solve: async () => {
+              faulted.resolve();
+              throw new Error("host sandbox broke");
+            },
+          };
+        },
+      }),
+    ).toMatchObject({ move: "end", ending: "environment" });
+    expect(of(faultName, "build.turn").filter(({ error }) => isString(error))).toHaveLength(0);
+    expect(of(faultName, "campaign.move").filter(({ move }) => move === "build")).toHaveLength(1);
+    expect(of(faultName, "campaign.ended")[0]?.why).toContain("host sandbox broke");
 
     const halted = `${STEM}-halted`;
     expect(

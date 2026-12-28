@@ -909,6 +909,34 @@ describe("a task the reference passed every attempt on", () => {
       expect([memo("a/1/<files>"), memo("a/2/<files>")]).toEqual(["g-1 h1 0", "g-1 h1 1"]);
       expect(laidText("a/scores.json")).toMatch(/"computed": 0\.4[^]*"computed": 0\.9/u);
 
+      const fresh = { ...trial, task: "v-new" };
+      log.add("condition.recorded", { id: hashJsonValue(fresh), condition: requireJsonValue(fresh) });
+      log.add("task.proposed", { version: "v-new", taskId: "x-new", family: "x-new" });
+      for (const text of ["c-6", "c-7"]) {
+        log.add("solve.started", { solve: text, task: "x-new", condition: hashJsonValue(fresh) });
+        const files = keepAnswerFiles(s.log, textFiles([{ path: "out/memo.md", text }]));
+        log.add("verdict", {
+          solve: text,
+          task: "x-new",
+          kind: "pass",
+          answer: null,
+          objective: 1,
+          files: files.map((file) => ({ ...file })),
+        });
+        log.add("solve.finished", { solve: text, ending: { outcome: "pass" } });
+        const marks = [{ point: 1, met: false, place: text }];
+        log.add("referee.marks", { solve: text, share: 0.5, marks });
+        record();
+        mode.ask(asked);
+        expect([laid(), memo("x-new/1/<files>")]).toEqual([
+          ["x-new/1/out/memo.md", "x-new/scores.json"],
+          text,
+        ]);
+        expect(parseJsonAs<JsonObject[]>(laidText("x-new/scores.json"))).toMatchObject([
+          { points: { share: 0.5, marks } },
+        ]);
+      }
+
       solved("g-2", "b", "h1", [0.7, 0.7]);
       solved("g-2", "b", "h-next", [1, 1]);
       log.solved("g-2", "a", "h1", [false, true]);
@@ -1177,6 +1205,12 @@ describe("a task the reference passed every attempt on", () => {
     expect(next).toContain("Named families seen once in this draw: 2/2");
     expect(next).toContain(FULL_CREDIT);
     expect(next).not.toContain(">80%");
+    const asks = (refused: string[]) =>
+      wakeMessage({ ...highView, latestComparison: null, refused }, { wallSeconds: 600, turns: 10, puts: 5 });
+    expect([asks(["No room: x-1"]), asks([])].map((said) => said.includes(FULL_CREDIT))).toEqual([
+      true,
+      false,
+    ]);
   });
 });
 

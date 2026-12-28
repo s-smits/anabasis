@@ -1187,7 +1187,7 @@ describe("one Examiner conversation across the host's asks", () => {
     expect(opening).toContain("## Frozen Contract");
     expect(woken).toContain("## Frozen Contract");
     expect(told).toContain("The reference harness was promoted on the step of comparison c-1");
-    expect(told).toContain("New request. There are no new outcomes since the previous request.");
+    expect(told).toContain("New request. No comparison has ended since the previous one.");
     for (const unsaid of ["17", "harder", "wanted"]) expect(told).not.toContain(unsaid);
   });
 

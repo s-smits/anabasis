@@ -29,7 +29,7 @@ import { compareCodeUnits, hashJsonValue } from "../meta/digest.ts";
 import { decodeOutput, runSync } from "../meta/subprocess.ts";
 import { plural } from "../meta/text.ts";
 import { ending, text, tool } from "../tools/answer.ts";
-import { COMMISSION } from "./commission.ts";
+import { COMMISSION, RULED_OUT } from "./commission.ts";
 import { ASKED, budgetLine, FAIR, ORACLE_GROUNDING, POINTED, type SolveBudget, TASK } from "./prompt.ts";
 import { fromHome } from "./shell.ts";
 
@@ -472,7 +472,7 @@ export function drafting(
               ? " Drop any code item that only repeats figures the points read, and any point beside the decision that plain work already meets."
               : " Drop any point beside the decision that plain work already meets.";
           return text(
-            `${trialText(trial)}${noteBlock}\nWhere this try already scores nearly full, no harness can show that it works better: give the recipient a bigger decision, with more units under one limit, a scarcer resource or a more lopsided payoff${codeClause}.${judgeClause} Revise the exam where this shows a problem, or put the same draft again to go on to the review. This one is not counted.`,
+            `${trialText(trial)}${noteBlock}\nWhere this try already scores nearly full, no harness can show that it works better: ${RULED_OUT}${codeClause}.${judgeClause} Revise the exam where this shows a problem, or put the same draft again to go on to the review. This one is not counted.`,
           );
         }
         if (unformed.length === 0) tries += 1;

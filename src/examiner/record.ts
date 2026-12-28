@@ -375,20 +375,27 @@ function triesIn(events: readonly LogEvent[]) {
 export function plainWork(events: readonly LogEvent[]) {
   const report = lastReports(events, "all").findLast(({ data }) => data.scored !== null);
   const tryOf = triesIn(events);
-  const names = new Map(proposalsOf(events).map(({ version, taskId }) => [version, taskId]));
-  if (report === undefined) {
-    const kept = new Set(names.values());
+  const proposals = proposalsOf(events);
+  const names = new Map(proposals.map(({ version, taskId }) => [version, taskId]));
+  const current = new Map(proposals.map(({ version, taskId }) => [taskId, version]));
+  const tried = calibrationsOf(events).filter(
+    (solve) =>
+      solve.started > (report?.index ?? -1) &&
+      passed(solve) !== null &&
+      current.has(textOf(solve.start.task)),
+  );
+  const newest = tried.at(-1);
+  if (newest !== undefined) {
     const last = new Map(
-      calibrationsOf(events)
-        .filter((solve) => passed(solve) !== null && kept.has(textOf(solve.start.task)))
-        .map(({ id, start }) => [textOf(start.task), tryOf(id)] as const),
+      tried.map(({ id, start, under }) => {
+        const [taskId, one] = [textOf(start.task), tryOf(id)];
+        const outdated = one.marked !== undefined && current.get(taskId) !== under.task;
+        return [taskId, outdated ? { ...one, marked: { ...one.marked, marks: [] } } : one] as const;
+      }),
     );
-    const tasks = [...last].map(([taskId, one]) => ({
-      taskId,
-      tries: [{ ...one, marked: one.marked && { ...one.marked, marks: [] } }],
-    }));
-    return tasks.length === 0 ? null : { session: "opening", tasks };
+    return { session: newest.id, tasks: [...last].map(([taskId, one]) => ({ taskId, tries: [one] })) };
   }
+  if (report === undefined) return null;
   const tasks = pairsReported(events, report).flatMap(({ task, solves }) => {
     const taskId = names.get(task);
     const tries = (solves?.old ?? []).map(tryOf);

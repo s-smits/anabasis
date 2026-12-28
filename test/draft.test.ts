@@ -293,7 +293,7 @@ describe("draft shape and session gate", () => {
     const [firstTask, ...restTasks] = SOUND.tasks;
     if (firstTask === undefined) throw new Error("missing first example task");
     const unbriefed = (task: Draft["tasks"][number]) => ({ ...task, publicInput: { base: 7 } });
-    const badCases: readonly [Draft, string, ("judged" | "code-only")?][] = [
+    const badCases: readonly [Draft, string][] = [
       [
         { ...PY_HIDDEN_DRAFT, tasks: PY_HIDDEN_DRAFT.tasks.map((t, i) => (i === 0 ? unbriefed(t) : t)) },
         "example 0 has no assignment",
@@ -339,7 +339,6 @@ describe("draft shape and session gate", () => {
       [{ ...RUBRIC_DRAFT, objective: { ...RUBRIC_OBJECTIVE, items: [judgeItem] } }, "declare code items"],
       [judgedBy("objective = lambda request, runtime: 1\n"), "rather than `def objective`"],
       [{ ...SOUND, objective: { ...OBJECTIVE, items: [judgeItem] } }, 'requires direction "higher"'],
-      [mixedDraft, "first-party judging reviewer", "code-only"],
       [{ ...mixedDraft, tasks: RUBRIC_DRAFT.tasks }, "example 0: `hidden.points` holds 0 points"],
     ];
     const broken = draftFaults({
@@ -350,19 +349,17 @@ describe("draft shape and session gate", () => {
     });
     expect(broken).toHaveLength(1);
     expect(broken[0]).toContain("did not parse");
-    for (const [bad, needle, lane] of badCases) expect(draftFaults(bad, lane).join("\n")).toContain(needle);
+    for (const [bad, needle] of badCases) expect(draftFaults(bad).join("\n")).toContain(needle);
     expect(draftFaults({ ...MEASURED, baseline: [{ task: 0, ...control("00012") }] })).toEqual([]);
   });
 
-  it("admits a single weighted code item and rejects an empty rubric on either lane", async () => {
-    for (const lane of ["code-only", "judged"] as const) {
-      const extra = lane === "judged" ? ["one line"] : [];
+  it("shows the Examiner earlier findings and trials where there are any, and rejects an empty rubric", async () => {
+    for (const extra of [[], ["one line"]]) {
       const prompt = "Rank every answer by the number of pages.";
       const mode = drafting(
         {
           ...seat("draft", []).request,
           prompt,
-          lane,
           trial: () => extra,
           previousFindings: () => extra,
           reading: async () => ({ faults: ["unclear"], notes: extra }),
@@ -373,9 +370,8 @@ describe("draft shape and session gate", () => {
       expect(mode.opening).toContain(prompt);
       expect(mode.system).toContain("treat any grading formula in the brief as a proposal");
       for (const text of ["Both suit a plan that comes with its reasons", ASKED, POINTED])
-        expect(mode.system.includes(text)).toBe(lane === "judged");
+        expect(mode.system).toContain(text);
       const put = toolOf(mode);
-      expect(/judge/iu.test(JSON.stringify(put.parameters))).toBe(lane === "judged");
       const check = (args: JsonObject): void => {
         validateToolArguments(put, { type: "toolCall", id: "draft", name: put.name, arguments: args });
       };
@@ -418,7 +414,6 @@ describe("draft shape and session gate", () => {
       expect(judgeWeightsFor(frozen)).toEqual({ code: mixed ? 1 : 0, judge: 1, marks: true });
       expect(objectiveLine(frozen).includes("for half of the total")).toBe(mixed);
       expect(JSON.stringify(publicObjective(frozen))).not.toContain(judgeItem.criterion);
-      expect(draftFaults(draft, "code-only").join(" ")).toContain("first-party judging reviewer");
     }
   });
 
@@ -1570,7 +1565,6 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
         prompt: "Review filings and write a memo and CSV summary.",
         budget: { modelTurns: 50, minutes: 30, solves: 2 },
         limits: { wallSeconds: 600, turns: 10, puts: 3 },
-        lane: "judged",
         reading: async (draft) => {
           saved.draft = draft;
           const got = await draftReading(dirname(log), draft, 2);

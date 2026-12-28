@@ -200,8 +200,8 @@ describe("plain workspaces and the native Python verifier", () => {
   });
 
   it("runs native Python evaluator.py in the sandboxed verifier cell with acceptance Rules 1-7 and tamper-resistant transport", async () => {
-    expect(draftFaults(WORKSPACE_DRAFT, "code-only")).toEqual([]);
-    const badSyntax = draftFaults({ ...WORKSPACE_DRAFT, evaluator: "def check_output(:\n" }, "code-only");
+    expect(draftFaults(WORKSPACE_DRAFT)).toEqual([]);
+    const badSyntax = draftFaults({ ...WORKSPACE_DRAFT, evaluator: "def check_output(:\n" });
     expect(badSyntax.some((fault) => fault.includes("did not parse"))).toBe(true);
     const root = mkdtempSync(join(tmpdir(), "ana-py-eval-"));
     try {
@@ -1102,7 +1102,6 @@ CHECKS = {"check-paths": check_paths}
           prompt: "Test prompt",
           limits: { wallSeconds: 60, turns: 4, puts: 1 },
           budget: { modelTurns: 10, minutes: 5, solves: 1 },
-          lane: "judged",
           reading: async () => ({ faults: [], notes: [] }),
         },
         (work) => work(),

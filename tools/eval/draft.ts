@@ -50,7 +50,7 @@ import {
   readPack,
   sweepResources,
 } from "../campaign/exam.ts";
-import { rubricLaneOf } from "../campaign/round.ts";
+import { assertKnownReviewer } from "../campaign/round.ts";
 import { keepReading } from "./accept.ts";
 
 export type DraftAuditor = (reader: AuditorConfig, target: DraftAuditCase) => Promise<DraftAuditFinding>;
@@ -64,7 +64,6 @@ interface DraftReview {
   readonly log: string;
   readonly auditor: DraftAuditor | null;
   readonly reader: AuditorConfig | null;
-  readonly lane: ReturnType<typeof rubricLaneOf>;
 }
 
 const MAX_TRIALS = 1;
@@ -167,7 +166,6 @@ function draftAuditGate(
         session: given.session,
         pass: attempts + 1,
         prompt: given.prompt,
-        canJudge: given.lane === "judged",
         contract,
         checks,
         verify,
@@ -330,6 +328,7 @@ export async function runDraft(input: {
     );
   const recordedReviewer = opening?.seats.reviewer ?? null;
   const reviewerModel = input.reviewer?.model ?? recordedReviewer?.model;
+  if (reviewerModel !== undefined) assertKnownReviewer(reviewerModel);
   const auditReader: AuditorConfig | null =
     reviewerModel === undefined
       ? null
@@ -342,7 +341,7 @@ export async function runDraft(input: {
   const setting = input.setting ?? settingAsked({}, recordedSetting(events));
   const { wallSeconds, modelTurns } = setting.named.limits;
   const auditor = input.audit === undefined ? (session === examine ? reviewDraft : null) : input.audit;
-  const review = { log, prompt, auditor, reader: auditReader, lane: rubricLaneOf(reviewerModel) };
+  const review = { log, prompt, auditor, reader: auditReader };
   const recovered = await recoverStandingDraft({ ...review, events, jobs });
   if (recovered !== null) return recovered;
   const solves = session === examine && (setting.named.solver ?? opening?.solver ?? null) !== null;
@@ -377,7 +376,6 @@ export async function runDraft(input: {
       previousFindings: () =>
         persistedDraftDefects(readCompact(log, TRACE_KINDS)).latest.map((f) => formatDraftFinding(f)),
       trial: () => priorTrialLines(log, id),
-      lane: review.lane,
       budget: { modelTurns: modelTurns ?? null, minutes: wallSeconds / 60, solves: setting.solves },
       reading,
       model,

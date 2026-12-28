@@ -1199,7 +1199,6 @@ describe("external web search preflight", () => {
           id: "d-ext",
           mode: "draft",
           prompt: "Draft a task.",
-          lane: "code-only",
           budget: { modelTurns: 10, minutes: 5, solves: 1 },
           reading: async () => ({ faults: [], notes: [] }),
           model: request.model,

@@ -133,8 +133,8 @@ describe("simulation CLI seams", () => {
       })}\n`,
     );
     try {
-      for (const reviewer of ["claude/claude-sonnet-5-5", "openai-codex/gpt-6-luna"]) {
-        const accepted = await draftCommand(
+      const drafted = async (reviewer: string) =>
+        await draftCommand(
           [
             "--name",
             name,
@@ -146,8 +146,9 @@ describe("simulation CLI seams", () => {
           async () => ({ ended: "finished", puts: 0, held: [], refused: [] }),
           null,
         );
-        expect(accepted.ended).toBe("finished");
-      }
+      for (const reviewer of ["claude/claude-sonnet-5-5", "openai-codex/gpt-6-luna"])
+        expect((await drafted(reviewer)).ended).toBe("finished");
+      await expect(drafted("openrouter/auto")).rejects.toThrow("unknown vendor");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

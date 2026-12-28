@@ -314,6 +314,10 @@ describe("notComparable, readAgainst, and formatCampaignStatus", () => {
         "scripted",
       );
       expect(first.budget).toBeNull();
+      const reviewed = { project: "r", prompt: "p1", solver: "claude-opus-4-6", reviewer: "claude-opus-4-6" };
+      const judged = (extra: Record<string, boolean>) =>
+        opened(join(dir, "reviewed.jsonl"), vals({ ...reviewed, ...extra }), "scripted").judged;
+      expect([first.judged, judged({}), judged({ hitl: true })]).toEqual([false, true, false]);
       expect(first.externalWebSearch).toBeUndefined();
       expect(opened(log, vals({ "external-web-search": true }), "scripted").externalWebSearch).toBe(true);
       expect(opened(log, vals({}), "scripted").externalWebSearch).toBe(true);

@@ -199,7 +199,7 @@ describe("the campaign's executing Bun and opening guards", () => {
     for (const reviewer of [model, "openrouter/anthropic/claude-fable-5-2", "anthropic/sonnet-5-5"]) {
       expect(opened(judgedLog, seated(reviewer), "paid").judged).toBe(true);
     }
-    expect(opened(judgedLog, seated("openrouter/auto"), "paid").judged).toBe(false);
+    expect(() => opened(judgedLog, seated("openrouter/auto"), "paid")).toThrow("unknown vendor");
     expect(opened(judgedLog, seated("codex/gpt-6.1-sol"), "paid").judged).toBe(true);
     expect(opened(judgedLog, seated("codex/gpt-6.1-sol", "--hitl"), "paid").judged).toBe(false);
 
@@ -296,28 +296,6 @@ describe("the campaign's executing Bun and opening guards", () => {
         }),
       ).rejects.toThrow("the moves to make are a number");
     }
-
-    const judgedFreezeLog = join(root, "terms", "judged-freeze", LOG_FILE);
-    mkdirSync(join(root, "terms", "judged-freeze"), { recursive: true });
-    append(judgedFreezeLog, "exam.drafted", {
-      session: "d-1",
-      draft: {
-        objective: {
-          quantity: "quality",
-          direction: "higher",
-          scale: "unit",
-          items: [
-            { id: "clarity", weight: 1, kind: "judge", criterion: "Clear structure and complete steps." },
-          ],
-        },
-      },
-    });
-    expect(() => opened(judgedFreezeLog, seated("openrouter/auto"), "paid")).not.toThrow();
-    append(judgedFreezeLog, "contract.frozen", { contract: "c", checks: "k" });
-    expect(() => opened(judgedFreezeLog, termFlags("--reviewer", "openrouter/auto"), "paid")).toThrow(
-      /unknown vendor/u,
-    );
-    expect(() => opened(judgedFreezeLog, termFlags("--reviewer", model), "paid")).not.toThrow();
   });
 
   it("ends open build, exam, and draft sessions as killed before its first move, and never twice", async () => {
@@ -610,7 +588,7 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
   });
 
   it.serial(
-    "gates judged drafting on verified first-party reviewer capability, and compares harnesses by points alone",
+    "drafts judged exams for a reviewer of either family, and compares harnesses by points alone",
     async () => {
       const { exam, examples } = draftedOf(SMALL);
       const judgedExam = {
@@ -636,30 +614,12 @@ describe.concurrent("end-to-end campaign lifecycles, settlement, and handover", 
         "Multiplying a base by six, as a fixture.",
         ..."--practice 2 --target 5 --level 0.125".split(" "),
       ];
-      const unknownReviewer = [...sameFamily, "--reviewer", "openrouter/auto"];
       const crossFamily = [...sameFamily, "--reviewer", "openai-codex/gpt-6.1-sol"];
       const makeSeats = (...drafts: JsonObject[]): Seats => ({
         seated: scriptedSeats({ held: { old: "none", fresh: "pass" }, starter: "none" }, examples, []),
         draft: (request) =>
           examine({ ...request, ...scripted(drafts.map((draft) => ["draft_exam", draft] as const)) }),
       });
-
-      const unknownMendName = `${STEM}-unknown-reviewer-mend`;
-      names.push(unknownMendName);
-      await harnessBuilder(
-        ["--name", unknownMendName, ...unknownReviewer, "--moves", "1"],
-        makeSeats(judgedExam, exam),
-      );
-      expect(
-        of(unknownMendName, "draft.call").some(
-          ({ isError, text }) => isError === true && isString(text) && text.includes('expected "code"'),
-        ),
-      ).toBe(true);
-      expect(of(unknownMendName, "draft.finished")).toMatchObject([
-        { session: "d-1", stands: true, tries: 1 },
-      ]);
-      expect(of(unknownMendName, "contract.frozen")).toHaveLength(1);
-      expect(of(unknownMendName, "checker.read").at(-1)?.faults).toEqual([]);
 
       const sameFamilyJudgeName = `${STEM}-same-family-judge`;
       names.push(sameFamilyJudgeName);

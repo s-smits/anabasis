@@ -571,6 +571,16 @@ describe("plain workspaces and the native Python verifier", () => {
     });
     expect(mixed).toContain("you read each point, whether it was met and why");
     expect(mixed).toContain("The score is the mean of code and points");
+    const starts = [validityOnly, codeOnly, judgeOnly, mixed].map((said) => [
+      said.includes("first where its work fell short"),
+      said.includes("Build the largest of those first"),
+      said.includes("reruns under other assumptions"),
+    ]);
+    const [written, marked] = [
+      [false, true, true],
+      [true, false, false],
+    ];
+    expect(starts).toEqual([written, written, marked, marked]);
   });
 });
 

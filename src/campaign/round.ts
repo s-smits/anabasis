@@ -619,8 +619,6 @@ function begin(request: CheckpointRequest): ComparisonSpec {
     ...keyIfDefined("prediction", request.prediction),
     ...keyIfDefined("screen", request.screen),
     ...keyIfDefined("test", request.judge?.weights.marks === true ? "sign" : undefined),
-    priced: true,
-    margin: true,
     ...keyIfDefined("thrift", thrift ? true : undefined),
     ...keyIfDefined(
       "thriftLoss",

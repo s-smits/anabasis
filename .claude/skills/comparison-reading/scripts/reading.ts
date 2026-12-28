@@ -28,7 +28,7 @@ import {
   numberOf,
   textOf,
 } from "#src/meta/json-shape.ts";
-import { percent } from "#src/meta/text.ts";
+import { costText, percent } from "#src/meta/text.ts";
 import { logAcross } from "#tools/runs/snapshots.ts";
 import { formatSideGap, sideGap } from "#tools/wri/pairs.ts";
 import { equalMost, equalNeed, shortOf, spareOf } from "#tools/wri/promotion.ts";
@@ -89,6 +89,10 @@ function rowOf(session: string, data: JsonObject, level: number | null, start?: 
     vetoed: scoredVetoed,
     thrifty: scoredThrifty,
     screened: data.screened === true,
+    cost: costText({
+      old: asNumber(asRecord(data.billed)?.old),
+      fresh: asNumber(asRecord(data.billed)?.fresh),
+    }),
     solves: each,
     scored:
       tested === null
@@ -259,6 +263,7 @@ function rowLines(row: Row, called: Called): string[] {
           `  p read for the reference ${pOf(reverse)}; at ${String(level)}, ${marginText}; on equal margins ${String(need.losses)} ${need.losses === 1 ? "loss" : "losses"} need ${need.wins === null ? "more wins than any tally holds" : `${String(need.wins)} wins`}, and ${most}`,
         ]),
     `  ${cap.dollars === null ? "no cap recorded" : `cap ${dollars(cap.dollars)}${cap.reserve === null ? "" : ` (reserve ${dollars(cap.reserve)} per solve)`}`}; ${cap.solves === null ? "test rollouts not recorded" : `test (${String(cap.solves)} rollouts per arm at ${dollars(cap.rate)} per prior solve) estimated at ${dollars(cap.cost)}`}; capped ${cap.capped === null ? NOT_RECORDED : cap.capped ? "yes" : "no"}`,
+    ...(row.cost === null ? [] : [`  ${row.cost}`]),
     ...(zone === null
       ? []
       : [

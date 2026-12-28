@@ -17,6 +17,10 @@ export const shortList = (items: readonly string[], limit: number, between = ", 
 
 export const share = (part: number, whole: number): string => `${String(part)} of ${String(whole)}`;
 
+export const costText = ({ old, fresh }: Readonly<Record<"old" | "fresh", number | null>>): string | null =>
+  old === null || fresh === null || old <= 0
+    ? null
+    : `a solve cost ${(fresh / old).toFixed(2)} times the reference's (new $${fresh.toFixed(2)}, ref $${old.toFixed(2)})`;
 export const tallyText = ({ wins, losses, ties }: Readonly<Record<"wins" | "losses" | "ties", number>>) =>
   `${String(wins)} won, ${String(losses)} lost, ${String(ties)} tied`;
 

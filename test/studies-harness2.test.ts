@@ -1099,28 +1099,24 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       expect(bare.prompt).not.toContain("<harness_capabilities>");
       expect(bare.prompt).not.toContain("built on other tasks of related kinds");
       expect(bare.prompt).not.toContain("This task has no input.json, public/ folder, or answer.json");
-      const codexDefault = dryRun(
-        "codex-default-off",
-        bareTree,
-        { solver: "openai-codex/gpt-6.3-astra", effort: "high" },
-        { TAVILY_API_KEY: "test-tavily-token" },
-      ).result;
-      expect(codexDefault.tools).toStrictEqual(["read", "bash", "edit", "write", "submit"]);
-      const codexWithSearch = dryRun(
-        "codex-tavily",
-        bareTree,
-        { solver: "openai-codex/gpt-6.3-astra", effort: "high", externalWebSearch: true },
-        { TAVILY_API_KEY: "test-tavily-token" },
-      ).result;
-      expect(codexWithSearch.tools).toStrictEqual(["read", "bash", "edit", "write", "web_search", "submit"]);
-      const codexMissingKey = dryRun(
-        "codex-no-tavily",
-        bareTree,
-        { solver: "openai-codex/gpt-6.3-astra", effort: "high", externalWebSearch: true },
-        { TAVILY_API_KEY: "" },
-      ).result;
-      expect(codexMissingKey.ending).toBe("crash");
-      expect(codexMissingKey.crash).toContain("TAVILY_API_KEY");
+      const searching = (label: string, solver: string, key: string, externalWebSearch = true) =>
+        dryRun(label, bareTree, { solver, effort: "high", externalWebSearch }, { TAVILY_API_KEY: key })
+          .result;
+      const codex = searching("codex-own-search", "openai-codex/gpt-6.3-astra", "");
+      expect(codex.ending).toBe("dry-run");
+      expect(codex.tools).toStrictEqual(["read", "bash", "edit", "write", "submit"]);
+      expect(codex.prompt).toContain("`web_search` searches the web");
+      expect(bare.prompt).toContain("`WebSearch` searches the web");
+      const [other, token] = ["google/gemini-4-neon", "test-tavily-token"];
+      const unasked = searching("tavily-default-off", other, token, false);
+      expect(unasked.tools).toStrictEqual(["read", "bash", "edit", "write", "submit"]);
+      expect(unasked.prompt).not.toContain("searches the web");
+      const tavily = searching("tavily-on", other, token);
+      expect(tavily.tools).toStrictEqual(["read", "bash", "edit", "write", "web_search", "submit"]);
+      expect(tavily.prompt).toContain("`web_search` searches the web");
+      const missingKey = searching("tavily-no-key", other, "");
+      expect(missingKey.ending).toBe("crash");
+      expect(missingKey.crash).toContain("TAVILY_API_KEY");
       const claudeWithFlag = dryRun(
         "claude-ext-flag",
         bareTree,

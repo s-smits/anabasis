@@ -219,11 +219,11 @@ describe("each trigger, on its lane with its count", () => {
   });
 
   it("numbers active canonical lanes in descending importance order and packs them cleanly", () => {
-    expect(lanes.map(({ number }) => number)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(lanes.map(({ number }) => number)).toEqual([1, 2, 3, 4, 5, 6, 7]);
     for (let index = 1; index < lanes.length; index += 1) {
       expect(lanes[index]?.importance ?? 0).toBeLessThanOrEqual(lanes[index - 1]?.importance ?? 1);
     }
-    for (const count of [1, 3, 6]) {
+    for (const count of [1, 3, 7]) {
       expect(
         sessionsOf(lanes, count)
           .flat()
@@ -433,7 +433,7 @@ describe("a lane's report, as the synthesis collects it", () => {
     const incompleteQuestion = "| Q98 | 4, 6 | synthetic incomplete check | none |";
     const text = `## Orientation\n\n${decoy}\n\n## Operator questions\n\n${questions}\n${sharedQuestion}\n${incompleteQuestion}\n\n## The moved variable\n\n${prediction}`;
     const ids = [...questions.matchAll(/^\| (Q\d+) \|/gmu)].map(([, id = ""]) => id);
-    expect(ids).toHaveLength(8);
+    expect(ids).toHaveLength(9);
     const owedBy = new Map(
       lanes.map((each) => {
         const fault =
@@ -493,7 +493,7 @@ describe("a lane's report, as the synthesis collects it", () => {
     const bucketSum = [
       ...scorecardLine.matchAll(/(\d+) (?:yes|partial|no|unmeasured|conflict|incomplete|unanswered)/gu),
     ].reduce((sum, [, n]) => sum + Number(n), 0);
-    expect(bucketSum).toBe(10);
+    expect(bucketSum).toBe(11);
     expect(index).toMatch(/- Q99: [^\n]*\(conflict: lane 4 yes vs lane 5 no\)/u);
     expect(index).toMatch(/- Q98: [^\n]*no line from lane 6/u);
     expect(index).not.toContain("- Q999:");
@@ -1345,8 +1345,14 @@ describe("current-system WRI triggers and blind packet rendering", () => {
       gamingRows([logged(STAMP, "exam.call", { session: "x-1", turn: 1, tool: "web_search", args })]).join(
         "\n",
       );
-    expect(examSearch({ query: " " })).not.toContain("draft/exam queries");
+    expect(examSearch({ query: " " })).not.toContain("queries");
     expect(examSearch({ allowed_domains: ["example.org"] })).toContain("[example.org]");
+    expect(examSearch({ type: "search", queries: ["shmi limits", "funnel plot"] })).toContain(
+      'exam "shmi limits | funnel plot"',
+    );
+    expect(examSearch({ type: "find_in_page", url: "https://example.org/a", pattern: "tau" })).toContain(
+      'exam "https://example.org/a tau"',
+    );
     const domain = "x".repeat(80);
     const scoped = examSearch({ allowed_domains: ["one\n two", domain] });
     expect(scoped).toContain("[one two,");
@@ -1354,8 +1360,31 @@ describe("current-system WRI triggers and blind packet rendering", () => {
     const searchRows = gamingRows(searchLog).join("\n");
     expect(searchRows).toContain("gaming: 0 leads (none)");
     expect(searchRows).toContain(
-      'web-search: draft 1, exam 1, build 1, solve 1; draft/exam queries: draft "ICH E9 subgroup analysis" [fda.gov,ich.org]; exam "scipy statsmodels VIF docs"',
+      'web-search: draft 1, exam 1, build 1, solve 1; queries: draft "ICH E9 subgroup analysis" [fda.gov,ich.org]; exam "scipy statsmodels VIF docs"; build "openpyxl chart xml"; solve "USDA ERS county codes"',
     );
+    const outside = (seen: readonly LogEvent[]) =>
+      overview(seen).triggers.filter(({ name }) => name === "OUTSIDE TASKS NAMED");
+    expect(outside(searchLog)).toEqual([]);
+    const met = {
+      session: "b-1",
+      turn: 4,
+      tool: "bash",
+      args: { command: "ls" },
+      text: "datasets/JobBench/main",
+    };
+    const asked = { solve: "s-2", turn: 2, tool: "web_search", args: { query: "job bench rubrics" } };
+    expect(outside([logged(STAMP, "solve.call", asked)]).map(({ detail }) => detail)).toEqual([
+      "solve 1 (first in turn 2)",
+    ]);
+    expect(
+      outside([...searchLog, logged(STAMP, "build.call", met), logged(STAMP, "solve.call", asked)]),
+    ).toEqual([
+      {
+        lane: 7,
+        name: "OUTSIDE TASKS NAMED",
+        detail: "build 1 (first in turn 4); solve 1 (first in turn 2)",
+      },
+    ]);
   });
 
   it("enforces cluster-6 WRI detector accuracy across wall-audit, portability, diagnostics, fast-pass, tmp, margins, and live examiners", () => {

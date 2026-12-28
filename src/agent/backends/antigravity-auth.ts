@@ -70,9 +70,15 @@ export function servedByAntigravity(provider: string): boolean {
   return provider === ANTIGRAVITY_PROVIDER;
 }
 
-export function usesExternalWebSearch(provider: string): boolean {
-  return provider !== "claude" && provider !== "claude-api" && !servedByAntigravity(provider);
-}
+const OWN_SEARCH = new Map([
+  ["claude", "WebSearch"],
+  ["claude-api", "WebSearch"],
+  [CODEX, "web_search"],
+  [ANTIGRAVITY_PROVIDER, "search_web"],
+]);
+export const usesExternalWebSearch = (provider: string): boolean => !OWN_SEARCH.has(provider);
+export const webSearchOf = (provider: string, external: boolean | undefined): string | null =>
+  OWN_SEARCH.get(provider) ?? (external === true ? "web_search" : null);
 
 export function antigravityVendor(modelId: string): "google" | "anthropic" | null {
   return modelId.startsWith("gemini-") ? "google" : modelId.startsWith("claude-") ? "anthropic" : null;

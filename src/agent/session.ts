@@ -26,14 +26,8 @@ import { openNodeJsonlStorage } from "@earendil-works/pi-durable/storage/jsonl/n
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { servedByAntigravity } from "./backends/antigravity-auth.ts";
 import { antigravityOptionsOf, runAntigravitySeat } from "./backends/antigravity.ts";
-import {
-  CLAUDE_COMPACTED,
-  CLAUDE_NATIVE_TOOL,
-  claudeLedger,
-  claudeSpendNow,
-  servedByClaude,
-} from "./backends/claude.ts";
-import { finishAgentRun } from "./backends/common.ts";
+import { CLAUDE_COMPACTED, claudeLedger, claudeSpendNow, servedByClaude } from "./backends/claude.ts";
+import { finishAgentRun, NATIVE_TOOL } from "./backends/common.ts";
 import { compactionPolicy, compactionTrace, retryPolicy } from "./backends/models.ts";
 import { append } from "../kernel/log.ts";
 import { durableSpend, excess, type Ledger, plus, sessionMeter, type Spent } from "../kernel/meter.ts";
@@ -164,7 +158,7 @@ export function traceSink(
         ...keysIf(retried.length > 0, () => ({ retried: [...retried] })),
       });
       for (const { type, details } of diagnostics ?? []) {
-        if (type !== CLAUDE_NATIVE_TOOL) continue;
+        if (type !== NATIVE_TOOL) continue;
         const row = asRecord(details);
         if (row === null || !isString(row.tool)) continue;
         append(log, traceKind(of, "call"), {

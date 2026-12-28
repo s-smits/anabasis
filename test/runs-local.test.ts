@@ -1,6 +1,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { webSearchOf } from "../src/agent/backends/antigravity-auth.ts";
 import { antigravityOptionsOf } from "../src/agent/backends/antigravity.ts";
 import { backends, retryPolicy } from "../src/agent/backends/models.ts";
 import { freezePrices } from "../src/kernel/meter.ts";
@@ -412,7 +413,7 @@ describe("runs local CLI exposure and behaviour", () => {
     try {
       const search = (query: string, domains: readonly string[] = [], token = "test-tavily-token") => {
         runtimeProcess.env.TAVILY_API_KEY = token;
-        const [searchTool] = tavilySearchTools("openai-codex", true, domains, endpoint);
+        const [searchTool] = tavilySearchTools("openrouter", true, domains, endpoint);
         if (searchTool === undefined) throw new Error("expected web_search tool");
         return searchTool.execute({ query }, api, BACKGROUND_CONTEXT);
       };
@@ -442,28 +443,32 @@ describe("runs local CLI exposure and behaviour", () => {
       for (const value of ["One", "Two", "Three"]) expect(partial).toContain(value);
       for (const query of ["malformed", "invalid", "missing", "scalar"])
         expect((await search(query)).isError).toBe(true);
-      expect(sweepOptions().antigravity?.webSearch).toBeUndefined();
       expect(antigravityOptionsOf(backends(sweepOptions())).webSearch).toBeUndefined();
-      expect(
-        antigravityOptionsOf(backends({ claude: sweepOptions().claude, antigravity: { webSearch: false } }))
-          .webSearch,
-      ).toBe(false);
+      expect(antigravityOptionsOf(backends({ ...sweepOptions(), webSearch: false })).webSearch).toBe(false);
 
       runtimeProcess.env.TAVILY_API_KEY = "test-tavily-token";
-      expect(tavilySearchTools("openai-codex")).toEqual([]);
-      expect(tavilySearchTools("openrouter")).toEqual([]);
-      expect(tavilySearchTools("openai-codex", true).map((t) => t.name)).toEqual(["web_search"]);
-      expect(tavilySearchTools("openrouter", true).map((t) => t.name)).toEqual(["web_search"]);
-      expect(tavilySearchTools("google", true).map((t) => t.name)).toEqual(["web_search"]);
-      expect(tavilySearchTools("claude", true)).toEqual([]);
-      expect(tavilySearchTools("antigravity", true)).toEqual([]);
-      runtimeProcess.env.TAVILY_API_KEY = "   ";
-      expect(() => tavilySearchTools("openai-codex", true)).toThrow(/TAVILY_API_KEY/u);
-      delete runtimeProcess.env.TAVILY_API_KEY;
-      expect(tavilySearchTools("openai-codex")).toEqual([]);
-      expect(tavilySearchTools("claude", true)).toEqual([]);
-      expect(tavilySearchTools("antigravity", true)).toEqual([]);
-      expect(() => tavilySearchTools("openai-codex", true)).toThrow(/TAVILY_API_KEY/u);
+      const own = {
+        claude: "WebSearch",
+        "claude-api": "WebSearch",
+        "openai-codex": "web_search",
+        antigravity: "search_web",
+      };
+      for (const provider of ["openrouter", "google"]) {
+        expect(tavilySearchTools(provider)).toEqual([]);
+        expect(webSearchOf(provider, undefined)).toBeNull();
+        expect(tavilySearchTools(provider, true).map((t) => t.name)).toEqual(["web_search"]);
+        expect(webSearchOf(provider, true)).toBe("web_search");
+      }
+      for (const key of ["   ", undefined]) {
+        if (key === undefined) delete runtimeProcess.env.TAVILY_API_KEY;
+        else runtimeProcess.env.TAVILY_API_KEY = key;
+        expect(tavilySearchTools("openrouter")).toEqual([]);
+        expect(() => tavilySearchTools("openrouter", true)).toThrow(/TAVILY_API_KEY/u);
+        for (const [provider, name] of Object.entries(own)) {
+          expect(tavilySearchTools(provider, true)).toEqual([]);
+          expect(webSearchOf(provider, undefined)).toBe(name);
+        }
+      }
     } finally {
       if (prevTavily === undefined) delete runtimeProcess.env.TAVILY_API_KEY;
       else runtimeProcess.env.TAVILY_API_KEY = prevTavily;

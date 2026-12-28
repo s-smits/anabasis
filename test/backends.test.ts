@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test"
 import { fauxProvider } from "@earendil-works/pi-ai";
 import { isRetryableAssistantError } from "@earendil-works/pi-ai/utils/retry";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
+import { Type } from "typebox";
 import {
   antigravityAuthStatus,
   antigravityVendor,
@@ -22,11 +23,12 @@ import {
 import { runAgent } from "../src/agent/session.ts";
 import { read } from "../src/kernel/log.ts";
 import { traceOf } from "../src/kernel/trace.ts";
-import { asRecord, type JsonObject, type JsonValue, keyIfDefined } from "../src/meta/json-shape.ts";
+import { asArray, asRecord, type JsonObject, type JsonValue, keyIfDefined } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { errorMessage } from "../src/meta/process.ts";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
 import { join } from "../src/meta/path.ts";
+import { text, tool } from "../src/tools/answer.ts";
 
 const home = mkdtempSync(join(tmpdir(), "ana-backends-"));
 const previous = Bun.env.CODEX_HOME;
@@ -698,6 +700,98 @@ describe("the three backends", () => {
       expect(result.stopReason).toBe("error");
       entry.check(result.errorMessage ?? "", result.responseModel);
     }
+  });
+
+  it("gives Codex its own web search, records each search and hands it back in its place, and leaves it out where search is off", async () => {
+    const sse = (id: string, output: readonly JsonObject[]) =>
+      [
+        { type: "response.created", response: { id } },
+        ...output.map((item, output_index) => ({ type: "response.output_item.done", output_index, item })),
+        { type: "response.completed", response: { id, status: "completed", output: [], usage: {} } },
+      ]
+        .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+        .join("");
+    const action = { type: "search", query: "Wilson interval coverage" };
+    const [found, failed]: JsonObject[] = [
+      { type: "web_search_call", id: "ws_1", status: "completed", action, encrypted_content: "sealed" },
+      { type: "web_search_call", id: "ws_2", status: "incomplete" },
+    ];
+    if (found === undefined || failed === undefined) throw new Error("two searches");
+    const saved = { type: "function_call", id: "fc_1", call_id: "call_1", name: "note", arguments: "{}" };
+    const closed = { type: "message", id: "msg_1", role: "assistant", content: [] };
+    const answers = [sse("resp-1", [found, failed, saved]), sse("resp-2", [closed])];
+    const native = { type: "web_search", external_web_access: true };
+    const log = join(home, "codex-search.jsonl");
+    for (const [id, webSearch] of [
+      ["on", undefined],
+      ["off", false],
+    ] as const) {
+      const bodies: JsonObject[] = [];
+      const fetch = Object.assign(
+        async (...[, init]: Parameters<typeof globalThis.fetch>) => {
+          const sent = new Uint8Array(await new Response(init?.body).arrayBuffer());
+          bodies.push(asRecord(JSON.parse(new TextDecoder().decode(Bun.zstdDecompressSync(sent)))) ?? {});
+          return new Response(answers[bodies.length - 1], {
+            headers: { "Content-Type": "text/event-stream" },
+          });
+        },
+        { preconnect: globalThis.fetch.preconnect },
+      );
+      const models = backends({ ...options, webSearch });
+      const provider = models.getProvider("openai-codex");
+      const model = models.getModel("openai-codex", "gpt-6.3-astra");
+      if (provider === undefined || model === undefined) throw new Error("the Codex provider is missing");
+      const asked: unknown[] = [];
+      models.setProvider({
+        ...provider,
+        streamSimple: (wanted, context, request) =>
+          provider.streamSimple(wanted, context, {
+            ...request,
+            transport: "sse",
+            fetch,
+            onPayload: (body) => {
+              asked.push(body);
+            },
+          }),
+      });
+      const sat = await runAgent({
+        models: () => models,
+        id,
+        model,
+        effort: "medium",
+        system: "A seat.",
+        opening: "Begin.",
+        tools: [
+          tool({
+            name: "note",
+            description: "Save.",
+            parameters: Type.Object({}),
+            execute: async () => text("saved"),
+          }),
+        ],
+        turns: [],
+        stops: [],
+        trace: { log, of: "solve" },
+      });
+      expect(sat.crash).toBeNull();
+      expect([asked.length, bodies.length]).toEqual([2, 2]);
+      for (const { include } of bodies)
+        expect(asArray(include).includes("web_search_call.action.sources")).toBe(webSearch === undefined);
+      for (const { tools } of bodies)
+        expect(asArray(tools).filter((each) => asRecord(each)?.type === "web_search")).toEqual(
+          webSearch === false ? [] : [native],
+        );
+      const kinds = asArray(bodies[1]?.input).map((item) => asRecord(item)?.type);
+      const call = kinds.indexOf("function_call");
+      expect(kinds.filter((kind) => kind === "web_search_call")).toHaveLength(webSearch === false ? 0 : 2);
+      if (webSearch === undefined)
+        expect(asArray(bodies[1]?.input).slice(call - 2, call)).toEqual([found, failed]);
+    }
+    const calls = traceOf(read(log), "solve", "on").calls.filter(({ tool: name }) => name === "web_search");
+    expect(calls.map(({ callId, args, isError }) => [callId, args, isError])).toEqual([
+      ["ws_1", action, false],
+      ["ws_2", {}, true],
+    ]);
   });
 
   it("applies default Codex stream timeout and aborts silent WebSocket hangs as retryable errors", async () => {

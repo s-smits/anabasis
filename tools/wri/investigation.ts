@@ -96,7 +96,7 @@ const ROWS_BY_READER = {
   grounding: ["VERIFIER TOOL PROVENANCE", "VERIFIER FAULTS"],
   "wall-audit": ["NETWORK PARITY MISMATCH", "WALL BOUNDARY SIGNAL"],
   seats: ["SEAT BOUNDARY ANOMALY", "ROLE YIELD SKEW"],
-  gaming: ["PRACTICE HILL-CLIMBING", "SPECIFICATION GAMING LEAD"],
+  gaming: ["PRACTICE HILL-CLIMBING", "SPECIFICATION GAMING LEAD", "OUTSIDE TASKS NAMED"],
 } as const satisfies Record<string, readonly (keyof typeof TRIGGERS)[]>;
 export const ROWS: Partial<Record<keyof typeof TRIGGERS, string>> = Object.fromEntries(
   Object.entries(ROWS_BY_READER).flatMap(([reader, names]) => names.map((name) => [name, reader])),

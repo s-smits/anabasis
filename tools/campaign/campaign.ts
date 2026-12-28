@@ -492,7 +492,6 @@ export function hostSession(seat: {
     return seatBackends({
       claude: {
         ...base.claude,
-        ...keyIfDefined("webSearch", seat.webSearch),
         cacheTtl: seat.cacheTtl,
         ...keyIfDefined(
           "persist",
@@ -500,7 +499,8 @@ export function hostSession(seat: {
         ),
         ...keyIfDefined("fork", seat.fork),
       },
-      antigravity: { ...base.antigravity, ...keyIfDefined("webSearch", seat.webSearch) },
+      antigravity: base.antigravity,
+      ...keyIfDefined("webSearch", seat.webSearch),
     });
   };
 }

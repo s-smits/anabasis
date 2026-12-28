@@ -8,7 +8,8 @@ import {
   fauxToolCall,
 } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { CLAUDE_COMPACTED, CLAUDE_NATIVE_TOOL } from "../src/agent/backends/claude.ts";
+import { CLAUDE_COMPACTED } from "../src/agent/backends/claude.ts";
+import { NATIVE_TOOL } from "../src/agent/backends/common.ts";
 import { crashedRun } from "../src/campaign/admission.ts";
 import { campaignOf } from "../src/campaign/summary.ts";
 import {
@@ -3048,7 +3049,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
         ...check(),
         diagnostics: [
           { type: CLAUDE_COMPACTED, timestamp: Date.now(), details: { tokensBefore: 1000, seconds: 1 } },
-          { type: CLAUDE_NATIVE_TOOL, timestamp: Date.now(), details: {} },
+          { type: NATIVE_TOOL, timestamp: Date.now(), details: {} },
         ],
       },
       fauxAssistantMessage("Taking stock."),

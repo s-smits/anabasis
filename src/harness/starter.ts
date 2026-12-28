@@ -136,7 +136,7 @@ print(f"Saved rota to {out}: {over} hours over the limits ({listed}). {note}")
 
 export const HARNESS_ACCOUNT = `# The Built Harness
 
-Everything under \`harness/\` is yours, and it is there on every task! Each solve starts fresh with the task, your harness and fixed host limits. The host supplies the solver model, \`submit\` and any enabled web search.
+Everything under \`harness/\` is yours, and it is there on every task! Each solve starts fresh with the task, your harness and fixed host limits. The host supplies the solver model, \`submit\` and, where the model has one, a web search: the Solver can look up a standard, method or published figure during a solve, and so can you while you build.
 
 ## A toolkit that grows
 

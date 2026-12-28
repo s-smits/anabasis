@@ -364,7 +364,7 @@ const FLAG_SPECS = {
   ],
   "external-web-search": [
     OPT_BOOL,
-    "Tavily web_search for non-Claude/Antigravity seats (needs TAVILY_API_KEY); kept once set",
+    "Tavily web_search for models with no search of their own (needs TAVILY_API_KEY); kept once set",
   ],
 } as const;
 

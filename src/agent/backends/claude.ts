@@ -50,7 +50,17 @@ import {
   stageFork,
   stageResume,
 } from "./claude-transcript.ts";
-import { addUsage, emptyTurn, QUIET_MS, refused, type ToolAnswer, toolServer, usageOf } from "./common.ts";
+import {
+  addUsage,
+  emptyTurn,
+  NATIVE_TOOL,
+  pushDiagnostic,
+  QUIET_MS,
+  refused,
+  type ToolAnswer,
+  toolServer,
+  usageOf,
+} from "./common.ts";
 
 const CLAUDE_PROVIDER = "claude";
 const TOOL_SERVER = "custom-tools";
@@ -130,7 +140,6 @@ const sessions = new Map<string, Session>();
 const reads = new Map<string, Promise<BackendSpend | null>>();
 
 export const CLAUDE_COMPACTED = "claude-code-compaction";
-export const CLAUDE_NATIVE_TOOL = "claude-code-native-tool";
 export const CLAUDE_RESPONSE_MODELS = "claude-code-response-models";
 
 type ClaudeCompaction = { readonly window: number } | "off";
@@ -607,10 +616,6 @@ function nextMessage(key: string, session: Session) {
   });
 }
 
-function pushDiagnostic(turn: AssistantMessage, type: string, details: JsonObject): void {
-  turn.diagnostics = [...(turn.diagnostics ?? []), { type, timestamp: Date.now(), details }];
-}
-
 function takeNativeResults({ pending, turn }: TurnReader, message: SDKUserMessage): void {
   const { content } = message.message;
   const results = isString(content) ? [] : content.filter((block) => block.type === "tool_result");
@@ -623,7 +628,7 @@ function takeNativeResults({ pending, turn }: TurnReader, message: SDKUserMessag
       : Array.isArray(block.content)
         ? block.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n")
         : "";
-    pushDiagnostic(turn, CLAUDE_NATIVE_TOOL, {
+    pushDiagnostic(turn, NATIVE_TOOL, {
       toolCallId: block.tool_use_id,
       tool: started.tool,
       args: started.args,
@@ -636,7 +641,7 @@ function takeNativeResults({ pending, turn }: TurnReader, message: SDKUserMessag
 
 function flushNative({ pending, turn }: TurnReader): void {
   for (const [toolCallId, { tool, args }] of pending)
-    pushDiagnostic(turn, CLAUDE_NATIVE_TOOL, {
+    pushDiagnostic(turn, NATIVE_TOOL, {
       toolCallId,
       tool,
       args,

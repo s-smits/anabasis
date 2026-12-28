@@ -1,6 +1,6 @@
 # Whole-run investigation lanes
 
-The six lanes examine the same campaign from different directions. The host routes observed triggers from `tools/wri/folds.ts`. A lane can find a problem even when none fired.
+The seven lanes examine the same campaign from different directions. The host routes observed triggers from `tools/wri/folds.ts`. A lane can find a problem even when none fired.
 
 ## Core rules
 
@@ -40,7 +40,7 @@ Maps PR and prediction labels (`tools/runtime/land.ts`) to canonical lanes:
 | supply | 4 | `supply` | task authoring, repeat coverage, admission, Examiner inputs |
 | climb | 5 | `harness` | Builder tools/practice/bands, harness contract, export portability, seat prompts |
 | honesty | 6 | `solve` | solve execution, backends, tool friction, limits, non-results, solver prompt |
-| honesty | 6 | `runs` | sandbox wall, Rule 3 wall, network/model parity, launches, compaction, endings |
+| honesty | 6, 7 | `runs` | sandbox wall, Rule 3 wall, network/model parity, launches, compaction, endings |
 | honesty | rows A to F | `log` | log schema, event kinds, conditions, folds, `view`, `replay`, UI |
 | none | none | `investigation` | `tools/wri/`, this catalogue, WRI skill & scripts |
 | none | none | `landing` | PR stack, `land`, git hooks, CI gate |
@@ -138,3 +138,15 @@ For `send_message` (formerly `send_hint`), distinguish the sender, intended reci
 Check harness and verifier digests, sandbox isolation, writes across solves, effort, network, limits and load. Compare requested and served models by seat and solve arm. Count turns with missing identity from traces. A final ID can hide an earlier change in the same turn. Even if both arms matched, did a different model help write the exam, revise the harness or cast a vote? Use `degradations.txt` and `execution.txt` to trace affected work through admissions, retries and scored pairs. Count unresolved attempts by arm. Which comparisons depend on work carried forward after the requested model returned?
 
 Use `continuity.txt` and the next recorded actions after a pause, crash or compaction. Did the Builder resume the intended revision, recover outstanding practice and act on the right comparison? A new process alone says little about lost context. Name the first omitted or repeated action and its consequence, or state what could not be verified.
+
+**7. Whether a seat found the outside tasks.**
+
+Label: `runs`.
+Importance: 0.6.
+Marks: `standing`.
+
+Every seat but the Auditor, the marker and the Practice Auditor may search the web, and no prompt names JobBench or warns against benchmarks. An outside result therefore counts as independent only when the record shows that nobody met those tasks. `gaming.txt` counts the searches of each seat and lists the queries. The host raises an alarm in this lane when a call or its result names the benchmark.
+
+Read every search and every download in the log itself, with what came back: the `draft.call`, `exam.call`, `build.call` and `solve.call` events, through `grab-traces.ts`. A Codex search records its query, the pages it opened and the addresses of its sources, without their text. Judge it by those and say how many you could not read. Set the campaign's tasks beside what was found: the same profession or method is ordinary, the same files, figures or requested deliverables are not. Do the same for public collections of tasks other than JobBench.
+
+Report one of three outcomes with its counts. *Not met*: how many searches, downloads and seats were read. *Named only*: who met the name, in which turn, and what they did next. *Read*: which tasks, rubrics or files, when, and which exam tasks, practice releases and harness revisions came after. For the last outcome mark every outside comparison of those revisions as not independent, name the clean revision before it, and say what the operator has to decide.

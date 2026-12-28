@@ -76,6 +76,6 @@ Say what should be preserved. Prefer the smallest change at the responsible owne
 
 ## 5. Operator questions
 
-Include the `Scorecard:` tally and `id | status | answer | lanes | evidence` for Q1–Q8. Distinguish a negative result from an unmeasured one.
+Include the `Scorecard:` tally and `id | status | answer | lanes | evidence` for Q1–Q9. Distinguish a negative result from an unmeasured one.
 
 Never quote protected material or pass findings to campaign seats. Write only `{synthesis}`. Reply with its path and one summary line per finding.

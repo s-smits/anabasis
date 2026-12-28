@@ -35,6 +35,7 @@ import { harnessCapabilities, openHarness } from "#src/harness/programs.ts";
 import { materializeToolchain } from "#src/harness/setup.ts";
 import { NUDGE, promptEnvelope, sandboxEnvironment } from "#src/solver/prompt.ts";
 import { startDeadline, timed } from "#src/solver/run.ts";
+import { webSearchOf } from "#src/agent/backends/antigravity-auth.ts";
 import { type AgentTool, runAgent } from "#src/agent/session.ts";
 import { assertDisjointFromDenyRoots, assertExactHarnessEntries } from "./bundle.ts";
 import { shellQuote, toolchainSearchDirs, toolTreeEnv } from "#src/sandbox/isolation.ts";
@@ -212,11 +213,12 @@ async function rollout(ask: Asked, root: string) {
     guide: harness.guide,
     capabilities: ask.sandbox ? capabilities : { ...capabilities, editable: false },
     addendum: duty(ask, harness.guide),
-    environment: sandboxEnvironment(
-      sandbox === null
+    environment: sandboxEnvironment({
+      search: webSearchOf(model.provider, ask.externalWebSearch),
+      ...(sandbox === null
         ? { sandboxed: false }
-        : { limits: LIMITS, wallSeconds: ask.wallSeconds, network: await networkReach(sandbox) },
-    ),
+        : { limits: LIMITS, wallSeconds: ask.wallSeconds, network: await networkReach(sandbox) }),
+    }),
   });
   const prefix = path.length === 0 ? undefined : `export PATH=${shellQuote(path.join(":"))}:"$PATH"`;
   if (ask.dryRun) {

@@ -8,7 +8,6 @@ import { asArray, isString, numberOf, textOf } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
 import { fixedIn, judgingLeft, NO_LABELS, rejections, solvesUnder } from "./comparison.ts";
 import { awaitingPromotion, draftRecord, openingOf } from "./opening.ts";
-import { ROOM, sessionsWithoutRoom } from "./room.ts";
 import {
   campaignState,
   crashedRun,
@@ -68,25 +67,34 @@ export function nextAction(events: readonly LogEvent[], plan: Plan): ScheduledAc
   throw new Error("the decision table's last row names a move for every log");
 }
 
-function idleSessions({ events }: CampaignState): number {
+function idleSessions({ events }: CampaignState) {
   const since = pendingDecision(events)?.after ?? -1;
-  const usable = new Set<unknown>([...poolOf(events).frontier, ...taskSets(events).released]);
+  const sets = taskSets(events);
+  const [held, usable] = [
+    new Set<unknown>(sets.held),
+    new Set<unknown>([...poolOf(events).frontier, ...sets.released]),
+  ];
   for (const { event } of eventsOf(events, "referee.repair").toReversed())
     if (usable.has(event.data.to)) usable.add(event.data.from);
-  let idle = 0;
+  let [idle, returned] = [0, false];
   for (const { index, event } of eventsOf(events, "exam.finished")) {
     if (index <= since) continue;
-    if (asArray(event.data.held).some((version) => usable.has(version))) idle = 0;
-    else if (heldOut(event.data) || !sessionInterrupted(event)) idle += 1;
+    if (asArray(event.data.held).some((version) => usable.has(version))) [idle, returned] = [0, false];
+    else if (heldOut(event.data) || !sessionInterrupted(event)) {
+      idle += 1;
+      returned ||= asArray(event.data.held).some((version) => !held.has(version));
+    }
   }
-  return idle;
+  return { idle, returned };
 }
 
 function examine(state: CampaignState, why: string): Move {
-  const idle = idleSessions(state);
-  return idle < state.plan.patience
-    ? { move: "examine", why }
-    : end("exam", `${plural(idle, "Examiner session")} in a row added no evaluation tasks: ${why}`);
+  const { idle, returned } = idleSessions(state);
+  if (idle < state.plan.patience) return { move: "examine", why };
+  return end(
+    returned ? "no-room" : "exam",
+    `${plural(idle, "Examiner session")} in a row added no evaluation tasks${returned ? ", and what they wrote went back" : ""}: ${why}`,
+  );
 }
 
 function stop({ events, plan, signals }: CampaignState): Move | null {
@@ -276,15 +284,8 @@ function decision(state: CampaignState): Move | null {
   const asked = requestedTasks(state);
   if (asked !== null) return asked;
   const missing = shortBy(state);
-  if (missing > 0 && state.supply.held < poweredFloor(state.plan.wanted.level, state.plan.wanted.target)) {
-    const spent = sessionsWithoutRoom(state.events);
-    if (spent >= ROOM.sessions)
-      return end(
-        "no-room",
-        `${plural(spent, "Examiner session")} for one candidate left only ${plural(state.supply.held, "new task")}: the plain agent already does the others well, or its gap there was the task's own fault`,
-      );
+  if (missing > 0 && state.supply.held < poweredFloor(state.plan.wanted.level, state.plan.wanted.target))
     return examine(state, `write ${plural(missing, "new task")} for the frozen candidate and incumbent`);
-  }
   return {
     move: "compare",
     fresh: pair.fresh,

@@ -253,7 +253,7 @@ function launchExamPass(c: CampaignContext, b: Bench, passTurn: Turn, passDec: S
         wall && { ...wall, sharedDir: syncExamShared(c, passTurn.events) },
       ),
   }).then(() => refreshCampaign(c, b));
-  return { session: id, work, onRecord, held: new Set(taskSets(passTurn.events).held) };
+  return { session: id, work, onRecord };
 }
 
 const anySignal = (...signals: readonly (AbortSignal | undefined)[]): AbortSignal | undefined => {
@@ -268,7 +268,7 @@ async function startBackgroundExaminer(c: CampaignContext, b: Bench, signal: Abo
   const beforeCount = countLogLines(c.log);
   const startKill = anySignal(signal, b.halt.signal, b.request.kill);
   const loopKill = anySignal(b.halt.signal, b.request.kill);
-  let pass = launchExamPass(c, b, turn, decided);
+  const pass = launchExamPass(c, b, turn, decided);
   try {
     await Promise.race([pass.work, pass.onRecord]);
   } catch (error) {
@@ -283,24 +283,9 @@ async function startBackgroundExaminer(c: CampaignContext, b: Bench, signal: Abo
   }
   const done = (async () => {
     try {
-      for (;;) {
-        await pass.work;
-        halted(c, b);
-        await waitCrashed(c.log, c.seats.host, loopKill);
-        if (spent(c, b)) break;
-        const cur = actionTurn(c);
-        const ev = cur.turn.events;
-        const prev = pass.held;
-        if (
-          cur.decided.move !== "examine" ||
-          pendingDecision(ev) === null ||
-          boundedPause(ev, c.began) ||
-          taskSets(ev).held.every((v) => prev.has(v))
-        )
-          break;
-        pass = launchExamPass(c, b, cur.turn, cur.decided);
-        if (c.examining) c.examining.session = pass.session;
-      }
+      await pass.work;
+      halted(c, b);
+      await waitCrashed(c.log, c.seats.host, loopKill);
       await releasePendingPractice(c, `Examiner session ${pass.session} beside the conversation ended`, b);
     } catch (error) {
       if (
@@ -405,11 +390,8 @@ async function supplyPair(c: CampaignContext, b: Bench, signal: AbortSignal | un
     if (pendingDecision(turn.events) === null || boundedPause(turn.events, c.began)) return;
     if (decided.move !== "examine" && (decided.move !== "compare" || decided.id !== undefined)) return;
     if (c.examining == null) {
-      if (decided.move === "compare") {
-        if (await attacked(c, b)) continue;
-        return;
-      }
-      if (c.used + 1 >= c.maxMoves) return;
+      if (await attacked(c, b)) continue;
+      if (decided.move === "compare" || spent(c, b) || c.used + 1 >= c.maxMoves) return;
       if ((await startBackgroundExaminer(c, b, signal)) === null) return;
     }
     await examEnded(c, b);

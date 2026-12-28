@@ -148,6 +148,18 @@ async function make(decided: Made, turn: Turn, ctx: Making): Promise<void> {
     await promoteMade(log, decided);
     return;
   }
+  const pair = pendingDecision(events);
+  if (
+    pair !== null &&
+    (decided.move === "examine" || (decided.move === "compare" && decided.id === undefined))
+  ) {
+    const campaign = await open();
+    const { reviewer } = sharedOf(turn);
+    const held = turn.held(campaign, { builder: undefined, reference: pair.old });
+    const tryTask = trialOf(campaign, held, reviewer);
+    const reviewTasks = taskReviewOf(campaign, reviewer, held.practiceReviewer);
+    if (await readyNewTasks(campaign, setting, { tryTask, reviewTasks })) return;
+  }
   if (decided.move === "examine") {
     const id = nextId(events, "x");
     const { examiner, tasks } = examinerRun(turn, id, "write");
@@ -173,17 +185,9 @@ async function make(decided: Made, turn: Turn, ctx: Making): Promise<void> {
     return;
   }
   const built = comparisonOf(decided, turn);
-  const { reference, reviewer } = built;
-  const campaign = await open();
-  if (decided.id === undefined) {
-    const held = turn.held(campaign, { builder: undefined, reference });
-    const tryTask = trialOf(campaign, held, reviewer);
-    const reviewTasks = taskReviewOf(campaign, reviewer, held.practiceReviewer);
-    if (await readyNewTasks(campaign, setting, { tryTask, reviewTasks })) return;
-  }
   begin(built.moved);
   if (atPause(ctx)) return;
-  await runCheckpoint({ ...built, campaign, setting, seated: turn.held });
+  await runCheckpoint({ ...built, campaign: await open(), setting, seated: turn.held });
 }
 
 function examLines(
@@ -427,7 +431,8 @@ async function runMade(decided: Made, turn: Turn, ctx: Making): Promise<Made["mo
   const { log, from } = ctx;
   try {
     await make(decided, turn, ctx);
-    if (countLogLines(log) <= from + 1 && !atPause(ctx)) {
+    const added = readCompact(log, null).slice(from);
+    if (added.every(({ kind }) => kind === "campaign.move") && !atPause(ctx)) {
       throw new Error(`the move changed nothing in ${log}: made again it would change nothing again`);
     }
   } catch (error) {

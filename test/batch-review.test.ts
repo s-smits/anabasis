@@ -89,7 +89,6 @@ function plainTry(log: string, version: string, id: string, share: number | null
 async function review(
   ids: readonly string[],
   steps: readonly Step[],
-  mayReturn = true,
   options: {
     readonly idle?: number;
     readonly walled?: boolean;
@@ -156,7 +155,6 @@ async function review(
       ...(walled ? { sandbox: { repoRoot: resolve(import.meta.dir, ".."), network: false } } : {}),
     },
     versions,
-    mayReturn,
   );
   const events = read(log);
   return { log, versions, before, said, tools, events, batch: events.at(-1)?.data ?? {} };
@@ -233,12 +231,10 @@ describe("the Auditor's review of new tasks", () => {
       [
         ["bash", { command: "ls case/*/plain; cat case/t-1/plain/span.txt" }],
         ["finish_review", { report }],
-        ["set_aside", { task: "t-3", why: "Dull." }],
         ["set_aside", { task: "t-2", why: "Its key contradicts the drawing." }],
         ruled("t-1"),
         ruled("t-1", "t-3", "t-4"),
       ],
-      false,
       { shares, walled: true },
     );
     expect(said[0]).toContain("t-1: valid");
@@ -248,8 +244,7 @@ describe("the Auditor's review of new tasks", () => {
     expect(said[1]).toContain("case/t-4/plain");
     expect(said[1]).not.toContain("case/t-3/plain");
     expect(said[2]).toContain("what the plain agent got wrong in t-1, t-2, t-4");
-    expect(said[3]).toContain("t-3 counts next");
-    expect(said[5]).toContain("what the plain agent got wrong in t-4");
+    expect(said[4]).toContain("what the plain agent got wrong in t-4");
     expect(tools.has("set_aside")).toBe(true);
     expect(batch).toMatchObject({ returned: 1, plainErrors: { "t-1": error, "t-4": error }, to: "examiner" });
     expect(batch?.message).toMatch(
@@ -272,7 +267,7 @@ describe("the Auditor's review of new tasks", () => {
       [named, 0.5, [repaired]],
       [named, 0.95, []],
     ] as const) {
-      const { log, events, batch } = await review(["t-1"], [...mend, end], true, { shares });
+      const { log, events, batch } = await review(["t-1"], [...mend, end], { shares });
       expect(batch).toMatchObject({ reviewed: [], repaired: 1, returned: 0 });
       expect(taskSets(events).held).toEqual([repaired]);
       expect(toReview(log, CONTRACT.objective)).toEqual([]);
@@ -283,42 +278,30 @@ describe("the Auditor's review of new tasks", () => {
     const back = await review(
       ["t-1"],
       [...mend, ["set_aside", { task: "t-1", why: "Two sound specialists differ." }], FINISH],
-      false,
       second,
     );
     expect(back.said[0]).toContain("repaired before: keep it or set it aside");
     expect(back.said[2]).toContain("t-1 was repaired before, and the plain agent still fell short");
     expect(back.batch).toMatchObject({ reviewed: [], repaired: 0, returned: 1 });
-    const kept = await review(["t-1"], [named], false, second);
+    const kept = await review(["t-1"], [named], second);
     expect(kept.batch).toMatchObject({ reviewed: kept.versions, returned: 0 });
     const blank = [{ task: "t-1", error: "  " }];
     const empty = await review(
       ["t-1"],
       [["finish_review", { report: "Holds.", plainErrors: blank }], FINISH],
-      true,
       { shares },
     );
     expect(empty.said[1]).toContain("what the plain agent got wrong in t-1");
   });
 
   it("returns a task whose gap nobody explained before the review ran out", async () => {
-    const { events, batch, versions } = await review(["t-1"], [], true, {
-      idle: 200,
-      shares: { "t-1": 0.4 },
-    });
+    const { events, batch, versions } = await review(["t-1"], [], { idle: 200, shares: { "t-1": 0.4 } });
     expect(batch).toMatchObject({ reviewed: [], returned: 1 });
     expect(textOf(batch.message)).toContain("Nobody could show what the plain agent got wrong");
     expect(taskSets(events).held).toEqual([]);
-    const solved = await review(["t-1"], [], true, { idle: 200, shares: { "t-1": 0.95 } });
+    const solved = await review(["t-1"], [], { idle: 200, shares: { "t-1": 0.95 } });
     expect(solved.batch).toMatchObject({ reviewed: [], returned: 1 });
     expect(versions).toEqual(solved.versions);
-  });
-
-  it("offers no return once the Examiner has replaced tasks", async () => {
-    const { tools, events, batch, versions } = await review(["t-1"], [FINISH], false);
-    expect([tools.has("repair_task"), tools.has("set_aside")]).toEqual([true, false]);
-    expect(batch).toMatchObject({ reviewed: versions, repaired: 0, returned: 0 });
-    expect(taskSets(events).held).toEqual(versions);
   });
 
   it("refuses repair_task when case/<task>/task.json is replaced with a symlink outside the workspace", async () => {
@@ -329,7 +312,6 @@ describe("the Auditor's review of new tasks", () => {
         ["repair_task", { task: "t-1", why: "Symlink escape attempt." }],
         FINISH,
       ],
-      false,
       { walled: true },
     );
     expect(said[2]).toContain("links outside the audit workspace");
@@ -345,16 +327,16 @@ describe("the Auditor's review of new tasks", () => {
 
     const better = { span: 12, points: pointsOf(7) };
     const repair: Step = ["repair_task", { task: "t-1", why: "Added the missing consequence." }];
-    const cut = await review(["t-1", "t-2"], [edited("t-1", better), repair], true, { idle: 200 });
+    const cut = await review(["t-1", "t-2"], [edited("t-1", better), repair], { idle: 200 });
     expect(cut.batch).toMatchObject({ reviewed: [], repaired: 1 });
     expect(toReview(cut.log, CONTRACT.objective)).toEqual(cut.versions.slice(1));
-    const mended = await review(["t-1"], [edited("t-1", better), repair], true, { idle: 200 });
+    const mended = await review(["t-1"], [edited("t-1", better), repair], { idle: 200 });
     expect(mended.batch).toMatchObject({ reviewed: [], repaired: 1, returned: 0 });
     expect(taskSets(mended.events).held).toEqual([taskVersion(pack(taskOf("t-1", better)))]);
-    const alone = await review(["t-1"], [], true, { idle: 200 });
+    const alone = await review(["t-1"], [], { idle: 200 });
     expect(alone.batch).toMatchObject({ reviewed: [], returned: 1 });
     expect(textOf(alone.batch.message)).toContain("before anybody had finished attacking this task");
-    const lowBudget = await review(["t-1"], [], true, { budget: { dollars: 2, reserve: 3 } });
+    const lowBudget = await review(["t-1"], [], { budget: { dollars: 2, reserve: 3 } });
     expect(lowBudget.events.slice(lowBudget.before)).toEqual([]);
     expect(toReview(lowBudget.log, CONTRACT.objective)).toEqual(lowBudget.versions);
 
@@ -383,13 +365,13 @@ describe("the Auditor's review of new tasks", () => {
     });
     expect(taskSets(repairedThenLost.events).held).toEqual(repairedThenLost.versions);
 
-    const asked: boolean[] = [];
-    const third = async (open: readonly string[], mayReturn: boolean) => {
-      asked.push(mayReturn);
-      append(log, "referee.batch", { reviewed: asked.length >= 3 ? [...open] : [], returned: 0 });
+    let asked = 0;
+    const third = async (open: readonly string[]) => {
+      asked += 1;
+      append(log, "referee.batch", { reviewed: asked >= 3 ? [...open] : [], returned: 0 });
     };
     expect(await reviewWritten({ log, objective: CONTRACT.objective }, third)).toBe(true);
-    expect(asked).toEqual([true, true, true, true]);
+    expect(asked).toBe(4);
     expect([
       await reviewWritten({ log, objective: CONTRACT.objective }, third),
       await reviewWritten({ log, objective: CONTRACT.objective }, undefined),
@@ -401,50 +383,14 @@ describe("the Auditor's review of new tasks", () => {
       task: { ...taskOf("t-3") },
     });
     append(log, "task.gate", { version: "v-new", gate: 1, outcome: "passed" });
-    const never = async (_: readonly string[], mayReturn: boolean) => {
-      asked.push(mayReturn);
+    const never = async () => {
+      asked += 1;
     };
-    const unread = async (mayReturn: boolean) => {
-      await expect(reviewWritten({ log, objective: CONTRACT.objective }, never)).rejects.toThrow(
-        "could not read 1 new task in 3 tries",
-      );
-      expect(asked.splice(0)).toEqual([mayReturn, mayReturn, mayReturn]);
-    };
-    asked.splice(0);
-    await unread(true);
-    append(log, "referee.batch", { reviewed: [], returned: 1 });
-    await unread(true);
-    append(log, "exam.finished", { session: "x-2" });
-    await unread(true);
-    append(log, "referee.batch", { reviewed: ["v-new"], returned: 0 });
-    append(log, "task.proposed", {
-      version: "v-later",
-      taskId: "t-4",
-      session: "x-2",
-      task: { ...taskOf("t-4") },
-    });
-    append(log, "task.gate", { version: "v-later", gate: 1, outcome: "passed" });
-    await unread(false);
-    append(log, "build.checkpoint", { session: "b-2", harness: "h-2" });
-    await unread(true);
-    append(log, "referee.batch", { reviewed: ["v-later"], returned: 0 });
-    for (const [version, taskId, session] of [
-      ["v-old", "t-5", "x-1"],
-      ["v-late", "t-6", "x-2"],
-    ] as const) {
-      append(log, "task.proposed", { version, taskId, session, task: { ...taskOf(taskId) } });
-      append(log, "task.gate", { version, gate: 1, outcome: "passed" });
-      if (version === "v-old") append(log, "referee.batch", { reviewed: [], returned: 1 });
-    }
-    const groups: (readonly [readonly string[], boolean])[] = [];
-    await reviewWritten({ log, objective: CONTRACT.objective }, async (open, mayReturn) => {
-      groups.push([open, mayReturn]);
-      append(log, "referee.batch", { reviewed: [...open], returned: 0 });
-    });
-    expect(groups).toEqual([
-      [["v-old"], true],
-      [["v-late"], false],
-    ]);
+    asked = 0;
+    await expect(reviewWritten({ log, objective: CONTRACT.objective }, never)).rejects.toThrow(
+      "could not read 1 new task in 3 tries",
+    );
+    expect(asked).toBe(3);
 
     const tightLog = join(mkdtempSync(join(root, "tight-")), "log.jsonl");
     append(tightLog, "campaign.opened", { budget: { dollars: 10, reserve: 4 } });

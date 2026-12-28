@@ -6,7 +6,16 @@ import { availableParallelism, systemType } from "#src/meta/os.ts";
 import { join } from "#src/meta/path.ts";
 import { capturedExecPath } from "#src/meta/process.ts";
 import { ownName } from "../tools/runs/host-config.ts";
-import { frameOf, loadwatch, minuteLoads, movedBy, readingOf, windowOf } from "../tools/runs/load.ts";
+import {
+  averaged,
+  frameOf,
+  loadwatch,
+  memoryOf,
+  minuteLoads,
+  movedBy,
+  readingOf,
+  windowOf,
+} from "../tools/runs/load.ts";
 import { fakeHosts } from "./helpers/fake-hosts.ts";
 
 const fixtures: string[] = [];
@@ -60,6 +69,7 @@ test("readingOf parses the live block and frameOf draws every host state", () =>
         {
           label: "x",
           state: { cores: 8, loads: [1, 1, 1], system: "Linux", busy: 5, battery: { percent: 80, powered } },
+          memory: null,
         },
       ],
       5,
@@ -88,7 +98,11 @@ test("readingOf parses the live block and frameOf draws every host state", () =>
   const frame = plain(
     frameOf(
       [
-        { label: "busy", state: { cores: 4, loads: [6, 2, 1], system: "Linux", busy: 95, battery: null } },
+        {
+          label: "busy",
+          state: { cores: 4, loads: [6, 2, 1], system: "Linux", busy: 95, battery: null },
+          memory: null,
+        },
         {
           label: "charged",
           state: {
@@ -98,9 +112,10 @@ test("readingOf parses the live block and frameOf draws every host state", () =>
             busy: 5,
             battery: { percent: 35, powered: true },
           },
+          memory: memoryOf("mem 6442450944 8589934592 2147483648\n"),
         },
-        { label: "waiting", state: "connecting" },
-        { label: "gone", state: "unreachable" },
+        { label: "waiting", state: "connecting", memory: null },
+        { label: "gone", state: "unreachable", memory: null },
       ],
       5,
       new Date(2026, 0, 1, 12, 34, 56),
@@ -112,6 +127,54 @@ test("readingOf parses the live block and frameOf draws every host state", () =>
   expect(frame).toMatch(/cpu now {2}█{38}·{2} {2}95%/u);
   expect(frame).toContain("100%  (6.00) +2 waiting");
   expect(frame).toContain(" 50%  (2.00)");
+  expect(frame).toMatch(/memory {3}█{30}·{10} {2}75% {2}\(6\.0\/8 GB\) 2\.0 ø6\.0$/mu);
+  expect(frame.match(/memory {3}·{40} {5}–/gu)).toHaveLength(3);
+  const gib = 1024 ** 3;
+  const memoryRow = (gpu: number | null) =>
+    frameOf(
+      [
+        {
+          label: "x",
+          state: { cores: 8, loads: [1, 1, 1], system: "Darwin", busy: 5, battery: null },
+          memory: {
+            used: 20 * gib,
+            total: 40 * gib,
+            gpu: gpu === null ? null : gpu * gib,
+            average: 20 * gib,
+          },
+        },
+      ],
+      5,
+    ).find((line) => line.includes("memory  "));
+  for (const [gpu, tail] of [
+    [null, 0],
+    [0, 0],
+    [8, 8],
+    [30, 20],
+  ] as const) {
+    expect(memoryRow(gpu)).toContain(
+      `\u001B[32m${"█".repeat(20 - tail)}\u001B[35m${"█".repeat(tail)}\u001B[0m`,
+    );
+    expect(Bun.stripANSI(memoryRow(gpu) ?? "")).toEndWith(
+      `(20.0/40 GB)${tail === 0 ? "" : ` ${String(gpu)}.0`} ø20.0`,
+    );
+  }
+  expect(["mem  8589934592", "mem 1", "mem x 8"].map(memoryOf)).toEqual([null, null, null]);
+  expect(memoryOf("mem 1 8 \n")).toEqual({ used: 1, total: 8, gpu: null, average: 1 });
+  const minute = 60_000;
+  let past: Parameters<typeof averaged>[0] = [];
+  const averages = [
+    [0, 10],
+    [5, 20],
+    [14, 30],
+    [15, 40],
+    [40, 7],
+  ].map(([at = 0, used = 0]) => {
+    const next = averaged(past, { used, total: 40, gpu: null, average: used }, at * minute);
+    past = next.past;
+    return next.memory.average;
+  });
+  expect(averages).toEqual([10, 15, 20, 30, 7]);
   expect(frame).toContain("waiting              connecting…");
   expect(frame).toContain("gone                 UNREACHABLE");
   expect(frame).not.toContain("★");

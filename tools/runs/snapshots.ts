@@ -143,7 +143,10 @@ const packagedOf = (printed: string): Set<string> =>
 function deliverableEntryRow(full: string, rel: string, name: string, prefix: string): string[] {
   const stat = lstatSync(full, { throwIfNoEntry: false });
   if (stat === undefined) return [];
-  if (stat.isDirectory()) return [`d:${rel}`, ...deliverableDigestRows(full, rel)];
+  if (stat.isDirectory()) {
+    const children = deliverableDigestRows(full, rel);
+    return children.length === 0 ? [] : [`d:${rel}`, ...children];
+  }
   try {
     if (stat.isSymbolicLink()) return [`l:${rel}:${readlinkSync(full)}`];
     if (!stat.isFile()) return [];
@@ -552,6 +555,10 @@ export async function takeRetired(
         console.log(
           `${host.name} ${run.name}: stays there, ${String(differing.length)} paths differ from the copy here, the first ${differing[0] ?? ""}`,
         );
+        continue;
+      }
+      if (depth === "record" && run.record !== undefined && recordDigest(held) !== run.record) {
+        console.log(`${host.name} ${run.name}: stays there, its record digest differs from the copy here`);
         continue;
       }
       console.log(

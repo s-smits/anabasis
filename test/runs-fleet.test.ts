@@ -8,6 +8,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "../src/meta/filesystem.ts";
@@ -15,6 +16,7 @@ import { join } from "../src/meta/path.ts";
 import { held } from "../src/meta/subprocess.ts";
 import { keyIfDefined } from "../src/meta/json-shape.ts";
 import { SYNCED_PROGRAMS_ONLY_MARKER } from "../tools/runs/bench-contract.ts";
+import { recordDigest } from "../tools/runs/snapshots.ts";
 import { fakeHosts } from "./helpers/fake-hosts.ts";
 import { waitFor } from "./helpers/processes.ts";
 import { lay } from "./helpers/lay.ts";
@@ -357,7 +359,6 @@ console.log(JSON.stringify({ afterRecord, keptAfterWhole, modulesAfterWhole, rep
     writeFileSync(join(nested, "a.txt"), "v1");
     writeFileSync(join(remoteDir, "states", "deliverables", "in-staging"), "temp");
     writeFileSync(join(nested, ".env"), "SECRET=1");
-    const { recordDigest } = await import("../tools/runs/snapshots.ts");
     const rsyncs = () => made.recorded().filter((call) => call.tool === "rsync").length;
     const syncRecord =
       'import { syncRuns } from "REPOSITORY/tools/runs/snapshots.ts"; await syncRuns(["distant"], { match: "exact", depth: "record" });';
@@ -531,31 +532,71 @@ describe.concurrent("the daily retire's host step", () => {
     ]);
     expect([existsSync(there("over")), existsSync(here("here", "over", LOG_FILE))]).toEqual([false, true]);
   });
-  it("record-only take-over ignores non-record artifacts and empty states, blocks on record drift, and --whole copies folders", async () => {
+  it("record-only take-over preserves records, skips empty dirs and non-record artifacts, blocks on deliverable or symlink drift, and --whole copies folders", async () => {
     const { made, there, here, listed } = ablation();
     const clean = listed("clean", there);
+    const bare = listed("bare", there);
     const drift = listed("drift", there);
+    const linked = listed("linked", there);
     const full = listed("full", there);
+    writeFileSync(there("clean", "launch-run-1.json"), '{"at":"2026-12-28T00:00:00Z","pid":1,"flags":[]}');
+    writeFileSync(there("clean", "seed.json"), '{"domain":"fixture"}');
+    mkdirSync(there("clean", "states/deliverables/empty"), { recursive: true });
+    writeFileSync(there("clean", "states/deliverables/out.txt"), "kept");
     mkdirSync(there("clean", "states/tree-0"), { recursive: true });
     writeFileSync(there("clean", "states/tree-0/big.bin"), "artifact");
     mkdirSync(there("clean", "examiner-home"), { recursive: true });
     writeFileSync(there("clean", "examiner-home/scratch.txt"), "artifact");
+    mkdirSync(there("bare", "states/tree-0"), { recursive: true });
+    writeFileSync(there("bare", "states/tree-0/big.bin"), "artifact");
     mkdirSync(there("drift", "states/deliverables"), { recursive: true });
     writeFileSync(there("drift", "states/deliverables/out.txt"), "v1");
-    const env = { FAKE_CATALOGUE: JSON.stringify([clean, drift]) };
+    mkdirSync(there("linked", "states/deliverables"), { recursive: true });
+    symlinkSync("target-a", there("linked", "states/deliverables/ref"));
+
+    const catalogueFor = (runs: readonly (typeof clean)[]) => ({
+      FAKE_CATALOGUE: JSON.stringify(runs.map((r) => ({ ...r, record: recordDigest(there(r.name)) }))),
+    });
     const snapshots = 'import { takeRetired, syncRuns } from "REPOSITORY/tools/runs/snapshots.ts";';
-    expect((await made.runAsync(`${snapshots} await syncRuns([], { depth: "record" });`, env)).code).toBe(0);
-    expect(existsSync(here("runner", "clean", "states"))).toBe(false);
-    writeFileSync(there("drift", "launch-run-2.json"), '{"at":"2026-12-28T00:00:00Z","pid":9,"flags":[]}');
+    const rsyncs = () => made.recorded().filter((call) => call.tool === "rsync").length;
+    expect(
+      (
+        await made.runAsync(
+          `${snapshots} await syncRuns([], { depth: "record" });`,
+          catalogueFor([clean, bare, drift, linked]),
+        )
+      ).code,
+    ).toBe(0);
+    const afterFirst = rsyncs();
+    expect(existsSync(here("runner", "bare", "states"))).toBe(false);
+    expect(existsSync(here("runner", "clean", "states/deliverables/empty"))).toBe(false);
+    expect(
+      (
+        await made.runAsync(
+          `${snapshots} await syncRuns([], { depth: "record" });`,
+          catalogueFor([clean, bare, drift, linked]),
+        )
+      ).code,
+    ).toBe(0);
+    expect(rsyncs()).toBe(afterFirst);
+
+    writeFileSync(there("drift", "states/deliverables/out.txt"), "v2");
+    rmSync(there("linked", "states/deliverables/ref"));
+    symlinkSync("target-b", there("linked", "states/deliverables/ref"));
     const taken = await made.runAsync(
       `${snapshots} import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; await takeRetired(hostsOf()[0]!, "take");`,
-      env,
+      catalogueFor([clean, bare, drift, linked]),
     );
     expect(taken.code).toBe(0);
     expect([existsSync(there("clean")), existsSync(here("here", "clean", LOG_FILE))]).toEqual([false, true]);
+    expect(readFileSync(here("here", "clean", "seed.json"), "utf8")).toBe('{"domain":"fixture"}');
+    expect(readFileSync(here("here", "clean", "launch-run-1.json"), "utf8")).toContain('"pid":1');
+    expect(readFileSync(here("here", "clean", "states/deliverables/out.txt"), "utf8")).toBe("kept");
     expect(existsSync(here("here", "clean", "examiner-home"))).toBe(false);
+    expect([existsSync(there("bare")), existsSync(here("here", "bare", LOG_FILE))]).toEqual([false, true]);
     expect(taken.out).toContain("runner drift: stays there, 1 paths differ from the copy here");
     expect([existsSync(there("drift")), existsSync(here("here", "drift"))]).toEqual([true, false]);
+    expect([existsSync(there("linked")), existsSync(here("here", "linked"))]).toEqual([true, false]);
 
     const wholeEnv = { FAKE_CATALOGUE: JSON.stringify([full]), EVAL_RUNNER: benchOn("runner") };
     const whole = await made.runAsync(

@@ -25,7 +25,7 @@ Named verbs route automatically to the holding host (refusing if missing or dupl
 | `pulse [<part>...] [--every 290] [--state <f>]`, `alerts [--state <f>]` | Incremental event/trouble deltas; one-line cron alerts | `pulse.ts`, `alerts.ts` |
 | `view <name>`, `source <name> [--holds <c>]...` | State + `decide` recommendation; launch commits & ancestry | `view.ts`, `receipt.ts` |
 | `bench [<run>] [--bench <n>] [--host <h>] [--store <d>] [--as <l>] [--harness <k>] [--login N] [--max-usd <n>] [--wait] [--yes]` | Export promoted reference and queue external benchmark read | `bench.ts` |
-| `sync [--yes \| --check] [--force]`, `fetch [<name>] [--from <h>]`, `retire [--days 1] [--yes]` | Align `ANA_TOOLS`/`ANA_PYTHON`; sync peer logs/stores; archive/clean | `sync.ts`, `move.ts`, `retire.ts` |
+| `sync [--yes \| --check] [--force]`, `fetch [<name>] [--from <h>]`, `retire [--days 1] [--whole] [--yes]` | Align `ANA_TOOLS`/`ANA_PYTHON`; sync peer logs/stores; archive/clean | `sync.ts`, `move.ts`, `retire.ts` |
 | `replay`, `seed`, `rehearse` | Replay, seed & rehearse ([try-before-launch](../try-before-launch/SKILL.md)) | `view.ts`, `manage.ts`, `rehearse.ts` |
 
 Linux `retire` keeps Git branches and worktrees. It cleans test scratch and idle runner slots. `--days` applies to campaigns only.

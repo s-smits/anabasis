@@ -12,7 +12,6 @@ import {
 import { Type } from "typebox";
 import {
   CLAUDE_COMPACTED,
-  CLAUDE_NATIVE_TOOL,
   CLAUDE_RESPONSE_MODELS,
   claudeCompactionMode,
   claudeLedger,
@@ -22,6 +21,7 @@ import {
   servedByClaude,
   SWEEP_COMPACT_WINDOW,
 } from "../src/agent/backends/claude.ts";
+import { NATIVE_TOOL } from "../src/agent/backends/common.ts";
 import { CLAUDE_PROJECT_DIR, stageResume, transcriptTurns } from "../src/agent/backends/claude-transcript.ts";
 import { tool as hostTool, sendMessage } from "../src/tools/answer.ts";
 import { runAgent } from "../src/agent/session.ts";
@@ -561,7 +561,7 @@ describe.concurrent("Claude turn protocol and provider error mapping", () => {
       expect(out.diagnostics).toEqual([
         expect.objectContaining({ type: CLAUDE_COMPACTED, details: { tokensBefore: 180_000, seconds: 2.5 } }),
         expect.objectContaining({
-          type: CLAUDE_NATIVE_TOOL,
+          type: NATIVE_TOOL,
           details: {
             toolCallId: "toolu_internal",
             tool: "WebSearch",
@@ -1541,7 +1541,7 @@ describe.concurrent("Claude SDK transcript persistence and turn-k forking", () =
           "mcp-par",
         ]);
         expect(t1.diagnostics).toHaveLength(1);
-        expect(t1.diagnostics?.[0]?.type).toBe(CLAUDE_NATIVE_TOOL);
+        expect(t1.diagnostics?.[0]?.type).toBe(NATIVE_TOOL);
         expect(t1.diagnostics?.[0]?.details).toEqual({
           toolCallId: "ws-par",
           tool,

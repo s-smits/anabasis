@@ -421,12 +421,9 @@ async function interview(
     models: (home, shutdown, cwd) => {
       const { claude, antigravity } = sweepOptions(home, undefined, shutdown, cwd);
       return backends({
-        claude: { ...claude, webSearch: false },
-        antigravity: {
-          ...antigravity,
-          webSearch: false,
-          env: Object.fromEntries(claudeTokens.map((key) => [key, undefined])),
-        },
+        claude,
+        webSearch: false,
+        antigravity: { ...antigravity, env: Object.fromEntries(claudeTokens.map((key) => [key, undefined])) },
       });
     },
   });

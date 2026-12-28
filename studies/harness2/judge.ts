@@ -572,10 +572,10 @@ const makeJudgeModels = (home: string, cwd: string, timeoutMs: number, shutdown:
       home,
       cwd,
       quiet: timeoutMs,
-      webSearch: false,
       cacheTtl: "5m",
       shutdown,
     },
+    webSearch: false,
   });
 
 const isRetryableJudgeFailure = (message: string, stopReason: string): boolean =>

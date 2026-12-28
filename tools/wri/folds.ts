@@ -52,6 +52,7 @@ export function unpricedCompactions(events: readonly LogEvent[], traces: readonl
 }
 
 const LANE_TRIGGERS = [
+  [7, ["OUTSIDE TASKS NAMED"]],
   [
     1,
     [

@@ -2,6 +2,7 @@ import {
   type Api,
   type AssistantMessage,
   type AssistantMessageEventStream,
+  type Context,
   createModels,
   createProvider,
   type CredentialStore,
@@ -40,12 +41,23 @@ import {
 } from "../../kernel/meter.ts";
 import { resetOf } from "../../kernel/solve.ts";
 import { capturedJsonParse } from "../../meta/json-runtime.ts";
-import { asNumber, asRecord, asString, isString, type JsonObject, textOf } from "../../meta/json-shape.ts";
+import {
+  asArray,
+  asNumber,
+  asRecord,
+  asString,
+  isString,
+  type JsonObject,
+  type JsonValue,
+  keyIfDefined,
+  textOf,
+} from "../../meta/json-shape.ts";
 import { runtimeProcess } from "../../meta/process.ts";
 import { raceTimed } from "../../meta/subprocess.ts";
 import { hasText } from "../../meta/text.ts";
 import { CODEX, codexCredential, hasCodexAuth, servedByAntigravity } from "./antigravity-auth.ts";
 import { type AntigravityOptions, antigravityProvider } from "./antigravity.ts";
+import { NATIVE_TOOL, pushDiagnostic } from "./common.ts";
 import {
   CLAUDE_API_PROVIDER,
   claudeCompactionMode,
@@ -71,8 +83,9 @@ const ENDPOINTS = [
 ] as const;
 
 export interface BackendOptions {
-  readonly claude: ClaudeOptions;
-  readonly antigravity?: AntigravityOptions | undefined;
+  readonly claude: Omit<ClaudeOptions, "webSearch">;
+  readonly antigravity?: Omit<AntigravityOptions, "webSearch"> | undefined;
+  readonly webSearch?: false | undefined;
 }
 
 const readOnly = (command: string, purpose: string) => () =>
@@ -95,13 +108,64 @@ const codexLogin: CredentialStore = {
 };
 
 export const CODEX_STREAM_TIMEOUT_MS = 360_000;
+const CODEX_SEARCH = { type: "web_search", external_web_access: true };
+const CODEX_SOURCES = "web_search_call.action.sources";
+
+const searchesIn = (context: Context): JsonObject[] =>
+  context.messages
+    .flatMap((message) => (message.role === "assistant" ? (message.diagnostics ?? []) : []))
+    .flatMap(({ type, details }) => {
+      const search = type === NATIVE_TOOL ? asRecord(details) : null;
+      return search === null ? [] : [search];
+    });
+
+const withCodexSearch =
+  (context: Context, request: StreamOptions | undefined): StreamOptions["onPayload"] =>
+  async (asked, model) => {
+    const body = asRecord((await request?.onPayload?.(asked, model)) ?? asked);
+    const made = Map.groupBy(searchesIn(context), ({ before }) => before);
+    const input = asArray(body?.input).flatMap((item) => [
+      ...(made.get(asRecord(item)?.id)?.flatMap((search) => search.item ?? []) ?? []),
+      item,
+    ]);
+    const include = [...asArray(body?.include), CODEX_SOURCES];
+    return { ...body, input, include, tools: [...asArray(body?.tools), CODEX_SEARCH] };
+  };
+
+function codexSearches() {
+  let made: { readonly item: JsonObject; before: JsonValue }[] = [];
+  return {
+    reset: () => {
+      made = [];
+    },
+    see: (event: JsonObject | null) => {
+      const item = asRecord(event?.item);
+      if (event?.type !== "response.output_item.done" || item === null) return;
+      if (item.type === "web_search_call") made.push({ item, before: null });
+      else for (const search of made) search.before ??= item.id ?? null;
+    },
+    keep: (message: AssistantMessage) => {
+      for (const { item, before } of made)
+        pushDiagnostic(message, NATIVE_TOOL, {
+          toolCallId: textOf(item.id),
+          tool: "web_search",
+          args: asRecord(item.action) ?? {},
+          isError: item.status !== "completed",
+          before,
+          item,
+        });
+    },
+  };
+}
 
 export function backends(options: BackendOptions): MutableModels {
   const models = createModels({ credentials: codexLogin });
   const codex: Provider = openaiCodexProvider();
-  const timed = <T extends StreamOptions | undefined>(request: T) => ({
+  const search = keyIfDefined("webSearch", options.webSearch);
+  const timed = <T extends StreamOptions | undefined>(context: Context, request: T) => ({
     ...request,
     timeoutMs: request?.timeoutMs ?? CODEX_STREAM_TIMEOUT_MS,
+    ...(options.webSearch === false ? {} : { onPayload: withCodexSearch(context, request) }),
   });
   const codexModels = codex.getModels();
   models.setProvider({
@@ -110,14 +174,14 @@ export function backends(options: BackendOptions): MutableModels {
       codexStream(
         model,
         codexModels,
-        (hooks) => codex.stream<Api>(model, context, { ...timed(request), ...hooks }),
+        (hooks) => codex.stream<Api>(model, context, { ...timed(context, request), ...hooks }),
         request,
       ),
     streamSimple: (model, context, request) =>
       codexStream(
         model,
         codexModels,
-        (hooks) => codex.streamSimple(model, context, { ...timed(request), ...hooks }),
+        (hooks) => codex.streamSimple(model, context, { ...timed(context, request), ...hooks }),
         request,
       ),
   });
@@ -127,9 +191,9 @@ export function backends(options: BackendOptions): MutableModels {
     models.setProvider(openAiProvider(id, baseUrl, { apiKey: envApiKeyAuth(`${id} API key`, [key]) }, list));
   const local = localProvider();
   if (local !== undefined) models.setProvider(local);
-  models.setProvider(claudeProvider(options.claude));
-  models.setProvider(claudeProvider(options.claude, CLAUDE_API_PROVIDER));
-  models.setProvider(antigravityProvider(options.antigravity));
+  models.setProvider(claudeProvider({ ...options.claude, ...search }));
+  models.setProvider(claudeProvider({ ...options.claude, ...search }, CLAUDE_API_PROVIDER));
+  models.setProvider(antigravityProvider({ ...options.antigravity, ...search }));
   return models;
 }
 
@@ -289,7 +353,9 @@ function codexStream(
       let serviceTier: string | undefined;
       let wireCacheWrite: number | undefined;
       let resetsAt: number | undefined;
+      const searches = codexSearches();
       const resetTurnMetadata = () => {
+        searches.reset();
         responseModel = undefined;
         serviceTier = undefined;
         wireCacheWrite = undefined;
@@ -309,6 +375,7 @@ function codexStream(
           const data = asRecord(event);
           const type = textOf(data?.type);
           if (type === "response.created") resetTurnMetadata();
+          searches.see(data);
           if (CODEX_ENDINGS.has(type)) {
             const response = asRecord(data?.response);
             responseModel = asString(response?.model) ?? undefined;
@@ -349,6 +416,7 @@ function codexStream(
                 event.type === "done" ? event.message : event.type === "error" ? event.error : undefined;
               if (message !== undefined) {
                 if (responseModel !== undefined) message.responseModel = responseModel;
+                searches.keep(message);
                 billCodexMessage(message, model, catalog, { cacheWrite: wireCacheWrite, serviceTier });
               }
               if (event.type !== "error" || request?.signal?.aborted === true) {

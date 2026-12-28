@@ -19,7 +19,7 @@ import { unpricedCompactions } from "../tools/wri/folds.ts";
 import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { CLAUDE_NATIVE_TOOL } from "../src/agent/backends/claude.ts";
+import { NATIVE_TOOL } from "../src/agent/backends/common.ts";
 import { traceSink } from "../src/agent/session.ts";
 import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
@@ -218,7 +218,7 @@ describe("a trace", () => {
   it("records only native calls with a tool name in a mixed diagnostic stream", () => {
     const log = join(home, "native.jsonl");
     const sink = traceSink(log, "solve", "s-1", () => 2);
-    const native = { type: CLAUDE_NATIVE_TOOL, timestamp: 0 };
+    const native = { type: NATIVE_TOOL, timestamp: 0 };
     const details = { tool: "WebSearch", toolCallId: "c-1", args: { query: "tables" } };
     sink.turn({
       ...fauxAssistantMessage("done"),

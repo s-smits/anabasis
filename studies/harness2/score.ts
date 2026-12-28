@@ -1258,6 +1258,8 @@ export async function score(values: Values, control: ScoreControl = {}): Promise
         "hf.co/",
         "google-research/harness2",
         "workbuddy",
+        "jobbench",
+        "job bench",
       ],
       solveOnly: values["solve-only"] === true,
       blinded,

@@ -25,6 +25,7 @@ const TOLD: SolvePromptContext = {
   wallSeconds: 7200,
   limits: { shellDefaultSeconds: 300, shellMaxSeconds: 900 },
   network: "uv",
+  search: null,
 };
 
 const caps = (
@@ -58,6 +59,14 @@ describe("the solver's system prompt", () => {
     expect(told("pip")).toContain("use pip for Python packages");
     expect(told("pip")).not.toContain("uv add");
     expect(told("unreached")).not.toMatch(/\buv\b|\bpip\b/u);
+  });
+
+  it("names the search a model has, beside whatever its commands can reach", () => {
+    const told = (search: string | null, network: NetworkReach = "uv") =>
+      systemPrompt({ ...TOLD, network, search });
+    expect(told(null)).not.toContain("searches the web");
+    for (const network of ["uv", "unreached"] as const)
+      expect(told("web_search", network)).toContain("`web_search` searches the web");
   });
 
   it("states the role, duty, working directory and wall facts without duplicating tool schemas or micro-rules", () => {

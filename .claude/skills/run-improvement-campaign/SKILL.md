@@ -123,7 +123,7 @@ Check first that no other pause or waiting `continue` holds the run (`runs pulse
 
 ## 6. From finding to repair
 
-After a pause, launch at most three investigation agents ([whole-run-investigation](../whole-run-investigation/SKILL.md)) for what your own reading left open. Its six lanes are for a broad investigation the operator asks for.
+After a pause, launch at most three investigation agents ([whole-run-investigation](../whole-run-investigation/SKILL.md)) for what your own reading left open. Its seven lanes are for a broad investigation the operator asks for.
 
 - Give each one narrow question, a local copy of the log and no conclusion of yours. A reader that fetches a growing log from another host, or gets three questions, runs out of time.
 - Let one of them attack the direction: what would make this whole cycle pointless, and which live run should end now?

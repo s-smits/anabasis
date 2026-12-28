@@ -31,6 +31,7 @@ export interface SolvePromptContext {
   readonly limits: Pick<Limits, "shellDefaultSeconds" | "shellMaxSeconds" | "modelTurns">;
   readonly capabilities?: HarnessCapabilities | undefined;
   readonly network: NetworkReach;
+  readonly search: string | null;
 }
 
 export const NUDGE = "Finish the task with the available tools, then submit your answer.";
@@ -156,12 +157,14 @@ function harnessCapabilitiesBlock(capabilities: HarnessCapabilities | undefined)
   return null;
 }
 
-type SandboxEnvironmentArgs =
-  | (Pick<SolvePromptContext, "limits" | "wallSeconds"> & {
-      readonly network?: NetworkReach | undefined;
-      readonly sandboxed?: true | undefined;
-    })
-  | { readonly sandboxed: false };
+type SandboxEnvironmentArgs = Pick<SolvePromptContext, "search"> &
+  (
+    | (Pick<SolvePromptContext, "limits" | "wallSeconds"> & {
+        readonly network?: NetworkReach | undefined;
+        readonly sandboxed?: true | undefined;
+      })
+    | { readonly sandboxed: false }
+  );
 
 export function sandboxEnvironment(args: SandboxEnvironmentArgs): string {
   const runtime =
@@ -176,7 +179,7 @@ export function sandboxEnvironment(args: SandboxEnvironmentArgs): string {
             : [
                 `${
                   args.network === "unreached"
-                    ? "Commands have no network access: a package index could not be reached from inside the command wall when this process started, so nothing can be installed, and what the host and this harness hold is all there is."
+                    ? "Commands have no network access: a package index could not be reached from inside the command wall when this process started, so nothing can be installed beyond what the host and this harness hold."
                     : `Commands have network access: a package index was reached from inside the command wall when this process started, so a toolchain or package can be installed into the home directory.${INSTALLER_NOTE[args.network]}`
                 } sh, bun, node, python3 and the system C and C++ compilers run, with versions and libraries that differ by host.`,
               ]),
@@ -184,7 +187,13 @@ export function sandboxEnvironment(args: SandboxEnvironmentArgs): string {
           "Nothing a command starts, a background job included, runs on after the command returns.",
           "Sibling solves share this host: cap parallel worker processes (ProcessPoolExecutor, background subshells) to at most $ANA_SOLVE_CPUS workers.",
         ];
-  return runtime.map((fact) => `- ${fact}`).join("\n");
+  const web =
+    args.search === null
+      ? []
+      : [
+          `\`${args.search}\` searches the web, whatever the commands can reach. The files hold the case; published standards, methods, definitions, rules and reference figures are on the web.`,
+        ];
+  return [...runtime, ...web].map((fact) => `- ${fact}`).join("\n");
 }
 
 export const promptEnvelope = ({

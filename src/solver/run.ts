@@ -23,6 +23,7 @@ import { asRecord, asStrings, isString, type JsonValue, keyIfDefined, numberOf }
 import { availableParallelism, loadavg } from "../meta/os.ts";
 import { errorMessage } from "../meta/process.ts";
 import { join } from "../meta/path.ts";
+import { webSearchOf } from "../agent/backends/antigravity-auth.ts";
 import { type AgentRun, type AgentTool, runAgent } from "../agent/session.ts";
 import {
   codingTools,
@@ -360,6 +361,7 @@ async function executeSolve(
       limits,
       capabilities,
       network,
+      search: webSearchOf(request.model.provider, request.externalWebSearch),
     });
     prompts = 1;
     clock.started = performance.now();

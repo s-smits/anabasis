@@ -236,12 +236,9 @@ async function runLiveDebriefModel(
       stops: [timer],
       models: (home, shutdown, cwd) =>
         backends({
-          claude: {
-            ...sweepOptions(home, undefined, shutdown, cwd).claude,
-            webSearch: false,
-            cacheTtl: "5m",
-          },
-          antigravity: { executable: antigravityExecutable(), webSearch: false },
+          claude: { ...sweepOptions(home, undefined, shutdown, cwd).claude, cacheTtl: "5m" },
+          antigravity: { executable: antigravityExecutable() },
+          webSearch: false,
         }),
     });
     const text = turns

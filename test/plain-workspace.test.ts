@@ -463,6 +463,7 @@ describe("plain workspaces and the native Python verifier", () => {
         wallSeconds: 600,
         limits: { shellDefaultSeconds: 60, shellMaxSeconds: 120 },
         network: "unreached",
+        search: null,
       });
       expect(renderedPrompt).toContain("INSTRUCTION.md");
       expect(firstTurn(task)).toBe("Write report.txt");

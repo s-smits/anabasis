@@ -14,9 +14,14 @@ import {
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import type { Spent } from "../../kernel/meter.ts";
-import { asRecord, keyIfDefined } from "../../meta/json-shape.ts";
+import { asRecord, type JsonObject, keyIfDefined } from "../../meta/json-shape.ts";
 
 export const QUIET_MS = 30 * 60_000;
+export const NATIVE_TOOL = "native-tool";
+
+export function pushDiagnostic(turn: AssistantMessage, type: string, details: JsonObject): void {
+  turn.diagnostics = [...(turn.diagnostics ?? []), { type, timestamp: Date.now(), details }];
+}
 
 const NO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
 

@@ -159,6 +159,7 @@ function tree(path: string, files: Readonly<Record<string, string>>): void {
 
 const STRIPPED_ENV = new Set([
   "ANA_CHECK_HOST",
+  "ANA_CHECK_HOSTS",
   "ANA_RUNNER_ACTIVE",
   "ANA_RUNNER_SPARE_HELD",
   "ANA_TEST_WORKERS",
@@ -527,6 +528,49 @@ describe.concurrent("which host runs a task", () => {
         expect(sb.ran("fake-peer"), choice).toBe(choice === "peer");
         expect(sb.connections().some(({ host }) => host === "fake-peer")).toBe(choice === "peer");
       }),
+    ]);
+  });
+
+  it("restricts auto, all and linux to ANA_CHECK_HOSTS while letting an explicit host override and rejecting unknown names", async () => {
+    await Promise.all([
+      (async () => {
+        const sb = makeCase();
+        sb.loaded("fake-mac", 4, 8);
+        sb.loaded("fake-linux", 4, 0);
+        const auto = await sb.run(["test"], { ANA_CHECK_HOST: "auto", ANA_CHECK_HOSTS: "here,m1" });
+        expect(auto.status, auto.stderr).toBe(0);
+        expect(sb.connections().some(({ host }) => host === "fake-linux")).toBe(false);
+        expect(sb.ran("fake-linux")).toBe(false);
+      })(),
+      (async () => {
+        const sb = makeCase();
+        sb.loaded("fake-mac", 4, 0);
+        sb.loaded("fake-linux", 4, 0);
+        const named = await sb.run(["test"], { ANA_CHECK_HOST: "zbook", ANA_CHECK_HOSTS: "here,m1" });
+        expect(named.status, named.stderr).toBe(0);
+        expect(sb.ran("fake-linux")).toBe(true);
+      })(),
+      (async () => {
+        const sb = makeCase();
+        sb.loaded("fake-mac", 4, 0);
+        const onlyRemote = await sb.run(["test"], { ANA_CHECK_HOST: "auto", ANA_CHECK_HOSTS: "m1" });
+        expect(onlyRemote.status, onlyRemote.stderr).toBe(0);
+        expect(sb.ran("fake-mac")).toBe(true);
+        expect(onlyRemote.stderr).not.toContain("local ");
+      })(),
+      (async () => {
+        const sb = makeCase();
+        const bad = await sb.run(["test"], { ANA_CHECK_HOST: "auto", ANA_CHECK_HOSTS: "ghost" });
+        expect(bad.status).toBe(2);
+        expect(bad.stderr).toContain('ANA_CHECK_HOSTS takes "all" or configured host names');
+      })(),
+      (async () => {
+        const sb = makeCase();
+        sb.loaded("fake-linux", 4, 0);
+        const noLinux = await sb.run(["test"], { ANA_CHECK_HOST: "linux", ANA_CHECK_HOSTS: "here,m1" });
+        expect(noLinux.status).toBe(69);
+        expect(sb.connections().some(({ host }) => host === "fake-linux")).toBe(false);
+      })(),
     ]);
   });
 

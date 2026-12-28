@@ -16,6 +16,7 @@ import {
   type Bench,
   benchesForRoot,
   checkHost,
+  checkHostsFor,
   type Host,
   hostsFor,
   NO_VERDICT,
@@ -108,6 +109,8 @@ const COOL = 0.5;
 
 interface Listed {
   readonly hosts: readonly Host[];
+  readonly checkHere: boolean;
+  readonly checkHosts: readonly Host[];
   readonly remote: readonly Host[];
   readonly benches: readonly Bench[];
 }
@@ -115,15 +118,18 @@ interface Listed {
 function listed(root: string, choice: string): Listed {
   try {
     const apart = choice === "" || choice === "auto";
+    const { here: checkHere, hosts: checkHosts } = checkHostsFor(root);
     return {
       hosts: hostsFor(root),
+      checkHere,
+      checkHosts,
       remote: apart ? [] : remoteHostsFor(root),
       benches: benchesForRoot(root),
     };
   } catch (error) {
     if (choice === "") {
       say(`${errorMessage(error)}; runs here`);
-      return { hosts: [], remote: [], benches: [] };
+      return { hosts: [], checkHere: true, checkHosts: [], remote: [], benches: [] };
     }
     throw new Refusal(`${errorMessage(error)}; ANA_CHECK_HOST=here runs the task here`, EXIT.usage);
   }
@@ -161,19 +167,28 @@ async function placesFor(
   const here = { places: [undefined], picked: false, linux: [] };
   if (choice === "here") return here;
   const all = listed(root, choice);
-  const { hosts, remote, benches } = all;
-  if (choice === "" && hosts.length === 0) return here;
+  const { hosts, checkHere, checkHosts, remote, benches } = all;
+  if (choice === "" && checkHosts.length === 0) return here;
   const waitMs = setting("ANA_RUNNER_PICK_WAIT", 5) * 1000;
   if (choice === LINUX) {
-    const places = await linuxHosts((await minuteLoads([...hosts, ...remote], waitMs)).order, all, waitMs);
+    const places = await linuxHosts(
+      (await minuteLoads([...checkHosts, ...remote], waitMs)).order,
+      all,
+      waitMs,
+    );
     if (places.length > 0) return { places, picked: true, linux: [] };
     throw new Refusal("no Linux host answers that no benchmark holds; no task started", EXIT.unavailable);
   }
   if (ANY_HOST.has(choice)) {
     const started = performance.now();
     const benched = new Set(benches.flatMap((b) => (b.host === undefined ? [] : [b.host.name])));
+    const local = checkHere ? [undefined] : [];
     const { order: rawRead, silent } = await minuteLoads(
-      [undefined, ...hosts.filter((host) => shards || !benched.has(host.name)), ...(shards ? remote : [])],
+      [
+        ...local,
+        ...checkHosts.filter((host) => shards || !benched.has(host.name)),
+        ...(shards ? remote : []),
+      ],
       waitMs,
     );
     const read = rawRead.map((row) =>

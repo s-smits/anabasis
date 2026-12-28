@@ -12,11 +12,11 @@ import { parseJsonAs } from "#src/meta/json-runtime.ts";
 import { isString } from "#src/meta/json-shape.ts";
 import { dirname, isSafePathSegment, join } from "#src/meta/path.ts";
 import { parseArgs, runtimeProcess } from "#src/meta/process.ts";
-import { hasText } from "#src/meta/text.ts";
 import { modelNamed } from "../campaign/campaign.ts";
 import {
   type Host,
   hostNamed,
+  hostPool,
   hostsOf,
   localClusterForRoot,
   Misused,
@@ -158,7 +158,7 @@ export function takes(host: Host | undefined, pack: string): boolean {
 
 async function freshHosts(unavailable: readonly string[]): Promise<FreshHost[]> {
   const known = hostsOf();
-  const allowed = runHostPool(runtimeProcess.env.ANA_RUN_HOSTS, known);
+  const allowed = hostPool("ANA_RUN_HOSTS", runtimeProcess.env.ANA_RUN_HOSTS, known);
   const candidates = [undefined, ...known].filter((host) => {
     const name = host?.name ?? HERE;
     return !unavailable.includes(name) && (allowed === null || allowed.has(name));
@@ -169,17 +169,6 @@ async function freshHosts(unavailable: readonly string[]): Promise<FreshHost[]> 
     capacity: capacityOf(host),
     load: order.find((each) => each.host === host)?.share,
   }));
-}
-
-function runHostPool(value: string | undefined, known: readonly Host[]): ReadonlySet<string> | null {
-  const trimmed = value?.trim();
-  if (!hasText(trimmed) || trimmed === "all") return null;
-  const valid = new Set([HERE, ...known.map((host) => host.name)]);
-  const chosen = trimmed.split(",").map((name) => name.trim());
-  if (chosen.some((name) => name === "" || !valid.has(name))) {
-    throw new Error(`ANA_RUN_HOSTS takes "all" or configured host names (${[...valid].join(", ")})`);
-  }
-  return new Set(chosen);
 }
 
 export async function placeFresh(

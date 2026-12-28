@@ -254,6 +254,7 @@ function sandbox() {
     ...fake,
     ANA_FAKE_LOG: gateLog,
     ANA_HOSTS: "",
+    ANA_CHECK_HOSTS: "",
     EVAL_RUNNER: "",
     ANA_RUNNER_SPARE_HELD: undefined,
     ANA_GH_LOG: ghLog,
@@ -573,6 +574,14 @@ describe.concurrent("bun run land", () => {
       ANA_CHECK_HOST: undefined,
     });
     expect(benchOnlyRun.status).toBe(0);
+    const pooledSubset = sandbox();
+    const subsetRun = await pooledSubset.runLand(["12", "--sanitize", "--jobs", "50"], {
+      ANA_HOSTS: hosts,
+      ANA_CHECK_HOSTS: "here,alpha",
+      ANA_CHECK_HOST: undefined,
+    });
+    expect(subsetRun.status).toBe(0);
+    expect(subsetRun.stdout).toContain("proving on all (1) at once");
     expect(benchOnlyRun.stdout).not.toContain("proving on all");
     expect(wherePassesRan(onlyBench.gateLog)).toContain(`${upper} bench`);
   });

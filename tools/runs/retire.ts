@@ -246,10 +246,15 @@ function trash(sweep: Sweep, doomed: string[]): string[] {
 export async function retire(args: readonly string[]): Promise<void> {
   const { values } = parseArgs({
     args: [...args],
-    options: { days: { type: "string", default: "1" }, yes: { type: "boolean", default: false } },
+    options: {
+      days: { type: "string", default: "1" },
+      whole: { type: "boolean", default: false },
+      yes: { type: "boolean", default: false },
+    },
   });
   const days = Number(values.days);
   if (!Number.isFinite(days) || days < 0) throw new Misused();
+  const depth = values.whole ? "whole" : "record";
   const sweep: Sweep = { main: mainTree(runtimeProcess.cwd()), days, now: Date.now(), yes: values.yes };
   const cleared = new Set(benchesOf().flatMap(({ host }) => (host === undefined ? [] : [host.name])));
   console.log(
@@ -263,18 +268,18 @@ export async function retire(args: readonly string[]): Promise<void> {
     try {
       say(
         sweep,
-        `${host.name}: its campaigns' records, and those no process writes whole, into ${archiveOf(sweep.main, host.name)}`,
+        `${host.name}: its campaigns' records${values.whole ? ", and those no process writes whole," : ""} into ${archiveOf(sweep.main, host.name)}`,
       );
       if (sweep.yes) {
         await syncRuns([], { from: host.name, depth: "record" });
-        await syncRuns([], { from: host.name, depth: "whole", closed: true });
+        if (values.whole) await syncRuns([], { from: host.name, depth: "whole", closed: true });
       }
       const before = cleared.has(host.name) ? undefined : sweep.now - TREE_DAYS * DAY_MS;
       say(
         sweep,
-        `${host.name}: takes what its copy here holds whole${before === undefined ? "" : ` after ${String(TREE_DAYS)} days`}; --yes copies first and can take more`,
+        `${host.name}: takes what its copy here holds ${values.whole ? "whole" : "as record"}${before === undefined ? "" : ` after ${String(TREE_DAYS)} days`}; --yes copies first and can take more`,
       );
-      await takeRetired(host, sweep.yes ? "take" : "describe", before);
+      await takeRetired(host, sweep.yes ? "take" : "describe", before, depth);
     } catch (error) {
       console.error(`${host.name}: ${errorMessage(error)}`);
       runtimeProcess.exitCode = 1;

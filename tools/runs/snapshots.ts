@@ -117,6 +117,7 @@ const PACKAGED = `python3 -I -c ${quoted(PACKAGE_PATHS)} ${DERIVED_LIST.map(quot
 const FIND_FILES = `find . \\( -type d \\( ${DERIVED_LIST.map((name) => `-name ${quoted(name)}`).join(" -o ")} \\) -prune -exec printf '%s/\\0' {} + \\) -o ! -type d -print0`;
 const DELIVERED = join("states", DELIVERABLES.folder);
 const RECORD = [
+  "--prune-empty-dirs",
   "--include=/log.jsonl",
   "--include=/states/",
   `--exclude=/${DELIVERED}/in-*`,
@@ -142,7 +143,10 @@ const packagedOf = (printed: string): Set<string> =>
 function deliverableEntryRow(full: string, rel: string, name: string, prefix: string): string[] {
   const stat = lstatSync(full, { throwIfNoEntry: false });
   if (stat === undefined) return [];
-  if (stat.isDirectory()) return [`d:${rel}`, ...deliverableDigestRows(full, rel)];
+  if (stat.isDirectory()) {
+    const children = deliverableDigestRows(full, rel);
+    return children.length === 0 ? [] : [`d:${rel}`, ...children];
+  }
   try {
     if (stat.isSymbolicLink()) return [`l:${rel}:${readlinkSync(full)}`];
     if (!stat.isFile()) return [];
@@ -515,7 +519,12 @@ export async function fetchBenches(): Promise<string[]> {
   return copied;
 }
 
-export async function takeRetired(host: Host, act: "take" | "describe", before?: number): Promise<void> {
+export async function takeRetired(
+  host: Host,
+  act: "take" | "describe",
+  before?: number,
+  depth: Depth = "record",
+): Promise<void> {
   const archive = archiveOf(runtimeProcess.cwd());
   const [answer] = await asked(["catalogue"], [host]);
   const failed: string[] = [];
@@ -528,6 +537,7 @@ export async function takeRetired(host: Host, act: "take" | "describe", before?:
     if (!isArchived(run) || run.open || run.kept || run.bytes === null || held === undefined) continue;
     if (before !== undefined && (fileStat(join(held, LOG_FILE))?.mtimeMs ?? Infinity) > before) continue;
     try {
+      const scope = depth === "record" ? RECORD : (await filesOf(host, from)).left.map(leaving);
       const differing = (
         await rsync(
           `${sideOf(host, from)}/`,
@@ -536,7 +546,7 @@ export async function takeRetired(host: Host, act: "take" | "describe", before?:
           "-c",
           "--itemize-changes",
           ...EXCLUDED,
-          ...(await filesOf(host, from)).left.map(leaving),
+          ...scope,
         )
       )
         .split("\n")
@@ -545,6 +555,10 @@ export async function takeRetired(host: Host, act: "take" | "describe", before?:
         console.log(
           `${host.name} ${run.name}: stays there, ${String(differing.length)} paths differ from the copy here, the first ${differing[0] ?? ""}`,
         );
+        continue;
+      }
+      if (depth === "record" && run.record !== undefined && recordDigest(held) !== run.record) {
+        console.log(`${host.name} ${run.name}: stays there, its record digest differs from the copy here`);
         continue;
       }
       console.log(

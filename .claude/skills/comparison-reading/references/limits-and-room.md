@@ -74,10 +74,15 @@ An in-loop step still needs unseen work. Matched `runs bench` reads of `builtSol
 
 ## Improvement patience
 
-`stopRule` (`src/campaign/admission.ts`) counts eligible moves since the last promotion. A move is
-eligible when a changed harness was read against the reference in a comparison that tallied at least
-one task and left room. Each harness counts once. Comparisons that scored no tasks or found no room
-do not count, and a promotion starts the count again.
+`stopRule` (`src/campaign/admission.ts`) counts the comparisons since the last promotion
+without a step, whatever they read. One that stopped at its dollar cap does not count. A promotion
+starts the count again.
+
+## How many tasks a comparison takes
+
+A comparison takes the target, or as many tasks as the budget pays for, down to `poweredFloor`
+(`tasksAfforded`). A new round opens when the money reaches for that floor and what the last round
+spent before its comparison.
 
 ## Tasks with no valid answer
 

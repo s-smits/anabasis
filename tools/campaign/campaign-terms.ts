@@ -329,7 +329,7 @@ const FLAG_SPECS = {
   "seed-dir": "optional directory of unlabeled public workspaces mounted read-only as seeds/ for Examiner",
   budget: "the campaign's total in dollars; each move's cap is what is left of it",
   reserve: `what one solve is held at, in dollars; the campaign ends when less is left (${DEFAULTS.reserve})`,
-  patience: `improvement patience (moves without a gain) and supply patience (readings without room) (${String(MAX_STALLED_ROUNDS)})`,
+  patience: `comparisons without a step, and Examiner sessions without a usable task, borne in a row (${String(MAX_STALLED_ROUNDS)})`,
   builder: [SESSION_OPTIONS.builder, "the Builder's model"],
   "builder-effort": "the Builder's effort",
   examiner: "the Examiner's model",
@@ -563,7 +563,7 @@ export function opened(
   }
   counted(
     opening.patience,
-    `--patience ${String(values.patience)}: the moves without a gain the campaign bears in a row`,
+    `--patience ${String(values.patience)}: the comparisons without a step, or Examiner sessions without a usable task, the campaign bears in a row`,
   );
   const cap = opening.terms.promotions;
   if (cap !== undefined && cap !== "none")

@@ -20,12 +20,12 @@ Every campaign persists all state in a single append-only `log.jsonl` file (`AGE
    Rows evaluate in fixed priority order:
    1. `stop`: operator stop word or promotion cap ends the campaign unconditionally.
    2. `exam`: unsettled exam runs before bounds because reading an exam bills nothing; drafting checks bounds first because drafting bills.
-   3. `bound`: spent budget, consecutive provider crashes (`CRASHES_IN_A_ROW = 3`), improvement patience (`MAX_STALLED_ROUNDS`), or cap-short comparison. Under a spent budget, an already-read step promotes first because promotion bills nothing.
+   3. `bound`: spent budget, consecutive provider crashes (`CRASHES_IN_A_ROW = 3`), as many comparisons in a row without a step as the patience limit (`MAX_STALLED_ROUNDS`, whatever their comparisons read), or cap-short comparison. Under a spent budget, an already-read step promotes first because promotion bills nothing.
    4. `unfinished`: resume an in-progress comparison before starting new work.
    5. `decision`: a frozen pair asks the Examiner for the tasks it still lacks, then compares the same two harnesses. New tasks are tried and reviewed after each writing session (`readyNewTasks`). The pair ends as `no-room` once as many sessions in a row as the patience limit left no usable task and what they wrote was returned.
    6. `tasks`: pack intake, initial practice release, or the operator `tasks` word (after any waiting promotion so the Examiner writes for the new reference).
    7. `step`: promote the newest harness that read a step against the current reference.
-   8. `no-room` / `build`: end when as many comparisons in a row as the patience limit left no scoring headroom; otherwise run Builder.
+   8. `build`: otherwise run Builder.
 
 3. **Practice release (`src/kernel/reports.ts`, `freshPractice`; `src/campaign/scheduler.ts`, `tasksToAskFor`)**
    A release takes what no later comparison can count: every opening task at the start, and every task of a comparison once it is read. Nothing is released while a frozen pair awaits its decision, or after a comparison that stopped on check defects. `tasksToAskFor` counts what a frozen pair still lacks of its target.

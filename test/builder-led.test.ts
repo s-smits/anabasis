@@ -1741,7 +1741,7 @@ describe.concurrent("a campaign's endings", () => {
     expect(transcript).toContain("A live Builder change.");
   });
 
-  it("ends on supply patience, on comparisons without headroom, or at the first Builder turn limit", async () => {
+  it("ends on supply patience, on comparisons without a step, or at the first Builder turn limit", async () => {
     const unsupplied = `${STEM}-unsupplied`;
     expect(
       await harnessBuilder([...(await prepared(unsupplied)), "--patience", "2"], {
@@ -1752,14 +1752,14 @@ describe.concurrent("a campaign's endings", () => {
     expect(of(unsupplied, EXAMINED)).toMatchObject([{ held: [] }, { held: [] }]);
     expect(steps(unsupplied, [FROZEN, COMPARED])).toEqual([FROZEN]);
 
-    const roomless = `${STEM}-roomless`;
+    const stepless = `${STEM}-stepless`;
     expect(
-      await harnessBuilder([...(await prepared(roomless)), "--patience", "2"], {
+      await harnessBuilder([...(await prepared(stepless)), "--patience", "2"], {
         seated: builderScript(passing(), [CHANGE_GUIDE, COMPARE, CHANGE_AGAIN, COMPARE]),
         examine: supplying(5),
       }),
-    ).toMatchObject({ move: "end", ending: "no-room" });
-    expect(of(roomless, REPORTED)).toHaveLength(2);
+    ).toMatchObject({ move: "end", ending: "stop" });
+    expect(of(stepless, REPORTED)).toHaveLength(2);
 
     const turnsName = `${STEM}-turns`;
     expect(

@@ -20,8 +20,7 @@ single incumbent decision.
 `idleSessions` (`scheduler.ts`) counts the Examiner sessions in a row since the frozen pair that added
 no task it can use. At `--patience` the campaign ends: as `no-room` where the plain agent or the
 Auditor returned what those sessions wrote, and otherwise as `exam`. A session that was killed does not
-count, and a usable new task starts the count again. As many comparisons in a row without headroom
-also end it as `no-room`.
+count. A usable new task starts the count again, and so does continuing a campaign that ended.
 
 ## Room before a comparison
 

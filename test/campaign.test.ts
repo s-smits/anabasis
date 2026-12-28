@@ -797,7 +797,7 @@ describe("the judged comparison's reserve", () => {
       for (const [held, priced] of [
         [6, 15],
         [12, 15],
-        [30, 20],
+        [30, 15],
       ] as const) {
         const supply = {
           held,
@@ -806,6 +806,7 @@ describe("the judged comparison's reserve", () => {
           frozen: true,
           billed: 1,
           markCost: JUDGING_PRIOR_DOLLARS,
+          roundSetup: 0,
         };
         const solvesPrice = 2 * priced * solves;
         const judging = 2 * solves * JUDGING_PRIOR_DOLLARS * priced;
@@ -846,7 +847,11 @@ describe("the judged comparison's reserve", () => {
       cpSync(dir, join(campaign.states, kept.digest), { recursive: true });
       return kept;
     };
-    const [h1, h2] = await Promise.all([makeHarness("fresh-inc-1"), makeHarness("fresh-inc-2")]);
+    const [h1, h2, h3] = await Promise.all([
+      makeHarness("fresh-inc-1"),
+      makeHarness("fresh-inc-2"),
+      makeHarness("fresh-inc-3"),
+    ]);
     append(campaign.log, "campaign.opened", {
       freshIncumbent: true,
       starter: baseStarter.digest,
@@ -904,11 +909,11 @@ describe("the judged comparison's reserve", () => {
       },
     });
     const setting = settingAsked({ target: "20", solves: "2" }, null);
-    const run = (id: string, reference: string, fresh: string) =>
+    const run = (id: string, reference: string, fresh: string, dollars = 200) =>
       runCheckpoint({
         campaign,
         setting,
-        cap: { dollars: 200, reserve: 1 },
+        cap: { dollars, reserve: 1 },
         id,
         reference,
         fresh,
@@ -948,8 +953,14 @@ describe("the judged comparison's reserve", () => {
       ).toBeLessThanOrEqual(4);
 
       append(campaign.log, "harness.promoted", { harness: h2.digest, from: h1.digest });
+      append(campaign.log, "build.checkpoint", { harness: h3.digest, incumbent: h2.digest });
       for (const task of pool.slice(39, 59)) admit(task);
-      await expect(run("g-fi-anchor", h2.digest, baseStarter.digest)).rejects.toThrow("frozen pair");
+      winner = h3.digest;
+      const r3 = await run("g-fi-17", h2.digest, h3.digest, 7.9);
+      expect([r3.versions.length, r3.reading]).toEqual([17, "step"]);
+
+      append(campaign.log, "harness.promoted", { harness: h3.digest, from: h2.digest });
+      await expect(run("g-fi-anchor", h3.digest, baseStarter.digest)).rejects.toThrow("frozen pair");
     } finally {
       logSpy.mockRestore();
     }

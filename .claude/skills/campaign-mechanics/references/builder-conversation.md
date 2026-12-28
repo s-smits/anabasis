@@ -41,7 +41,7 @@ home. Rehearsals open each request afresh.
 
 **The move table enforces conditions rather than directing the model.** When the move table requires
 a different action from the one the Builder requested, the tool executes the required action and
-reports what it ran (`comparisonOf`), preserving the three invariants in `AGENTS.md` section 4. The
+reports what it ran (`comparisonOf`), preserving the invariants in `AGENTS.md` section 4. The
 host promotes a winning candidate as soon as its comparison reports a step (`promoteMade`), or waits
 for `promote.ts` under `--hitl`.
 

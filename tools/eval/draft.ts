@@ -42,7 +42,14 @@ import {
   testSolverOf,
   worktreesOf,
 } from "../campaign/campaign.ts";
-import { draftReading, packageOf, plainAnswers, readPack, sweepResources } from "../campaign/exam.ts";
+import {
+  auditedExam,
+  draftReading,
+  packageOf,
+  plainAnswers,
+  readPack,
+  sweepResources,
+} from "../campaign/exam.ts";
 import { rubricLaneOf } from "../campaign/round.ts";
 import { keepReading } from "./accept.ts";
 
@@ -60,7 +67,6 @@ interface DraftReview {
   readonly lane: ReturnType<typeof rubricLaneOf>;
 }
 
-const MAX_AUDITS = 5;
 const MAX_TRIALS = 1;
 const DEFAULT_TURNS = 300;
 const OPTIONS = {
@@ -141,28 +147,20 @@ function referenceTrialOf(
 function draftAuditGate(
   given: DraftReview & { readonly session: string; readonly plain?: ReturnType<typeof plainAnswers> },
 ) {
-  let previous: DraftAuditCase["previous"];
   return async (seen: DraftSeen, signal?: AbortSignal): Promise<DraftReading> => {
     const { contract, checks, verify, tasks, controls } = seen;
     const { notes } = seen.reading;
     const clear = { faults: [], notes };
     if (given.auditor === null || given.reader === null) return clear;
-    const { attempts, sessionAudits, latest, earlier, draftDigest } = persistedDraftDefects(
+    const { attempts, latest, exam, draftDigest } = persistedDraftDefects(
       readCompact(given.log, TRACE_KINDS),
-      given.session,
     );
-    const left = MAX_AUDITS - sessionAudits;
-    if (left <= 0) return { faults: ["No independent review available."], notes, auditsLeft: 0 };
     const priorFindings = latest.map((f) =>
       formatDraftFinding(f, tasks.find((t) => t.taskId === f.task)?.family),
     );
     const currentInstrument = seenInstrument(seen);
     if (draftDigest !== null && draftDigest === draftContentDigest(currentInstrument, tasks, controls))
-      return {
-        faults: ["The draft did not change since the prior draft audit.", ...priorFindings],
-        notes,
-        auditsLeft: left,
-      };
+      return { faults: ["The draft did not change since the prior draft audit.", ...priorFindings], notes };
     const review = await given.auditor(
       { ...given.reader, ...keyIfDefined("kill", signal) },
       {
@@ -178,8 +176,7 @@ function draftAuditGate(
         tried: given.plain?.of(seen) ?? [],
         notes,
         priorFindings,
-        earlier,
-        ...keyIfDefined("previous", previous),
+        previous: exam === null ? undefined : auditedExam(given.log, exam),
         log: given.log,
         sandbox: sandboxOf(seen),
       },
@@ -195,15 +192,12 @@ function draftAuditGate(
         notes,
       };
     }
-    if (review.verdict === "defects")
-      previous = { checks, contract, tasks, summary: review.summary, toolsDigest: seen.checker.tools };
     return {
       faults:
         review.verdict === "skipped"
           ? [`independent check audit recorded no verdict (${review.summary})`]
           : review.findings.map((f) => formatDraftFinding(f)),
       notes,
-      auditsLeft: left - 1,
     };
   };
 }

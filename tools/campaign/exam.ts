@@ -279,6 +279,14 @@ function openExam({ bundle, checks, otherTrees }: Omit<Exam, "log">) {
 
 type OpenExam = ReturnType<typeof openExam>;
 
+export function auditedExam(log: string, id: string): PublicExam | undefined {
+  const exam = join(dirname(log), "exams", id);
+  const checks = join(exam, "checks");
+  if (!existsSync(checks)) return undefined;
+  const { brief, tasks } = readPack(join(exam, "bundle"), checks);
+  return { checks, contract: contractOf(brief), tasks };
+}
+
 async function controlsOf(seen: OpenExam, width: number) {
   const { bundle, checks, tools, verify, checker, contract, tasks, brief } = seen;
   const controls = packControls(bundle);

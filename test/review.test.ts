@@ -227,30 +227,44 @@ function setup(responses: Parameters<typeof fauxReader>[0], seeded: "answer" | "
 }
 
 describe("verify_dir workspace probes", () => {
-  it("tells a revised draft from an unchanged one", async () => {
-    const given = { id: "changes", checks: spanChecks, contract: CONTRACT, singleSlot: true };
-    const slot = { slot: TASK.taskId, task: TASK, answer: ANSWER, files: WORK };
-    const told = (previous: Partial<PriorDraftSnapshot> = {}, toolsDigest?: string) =>
+  it("puts the version of the last review beside the new one", async () => {
+    const earlier = {
+      ...TASK,
+      publicInput: { files: [{ path: "in/a.csv", text: "a\n1\n" }] },
+      hidden: { old: 1 },
+    };
+    const stagedBefore = async (previous?: PriorDraftSnapshot) =>
       inAuditWorkspace(
         {
-          ...given,
-          targets: [slot],
-          toolsDigest,
-          previous: { checks: given.checks, contract: CONTRACT, tasks: [TASK], summary: null, ...previous },
+          id: "before",
+          checks: spanChecks,
+          contract: CONTRACT,
+          singleSlot: false,
+          targets: [{ slot: TASK.taskId, task: TASK, answer: ANSWER, files: WORK }],
+          previous,
         },
-        async ({ cwd }) => readFileSync(join(cwd, "case/changes.diff"), "utf8"),
+        async ({ cwd }) =>
+          [
+            "contract.json",
+            `checks/${EVALUATOR_FILE}`,
+            `${TASK.taskId}/task.json`,
+            `${TASK.taskId}/input/in/a.csv`,
+          ].map((path) => {
+            const file = join(cwd, "case/before", path);
+            return existsSync(file) ? readFileSync(file, "utf8") : null;
+          }),
       );
-    const same = await told();
-    expect(await told({ toolsDigest: "a" })).toBe(same);
-    expect(await told({}, "a")).toBe(same);
-    expect(await told({ toolsDigest: "a" }, "a")).toBe(same);
-    expect(await told({ summary: "Read before." })).toEndWith(`Read before.\n\n${same}`);
-    for (const revised of [
-      await told({ toolsDigest: "a" }, "b"),
-      await told({ tasks: [] }),
-      await told({ tasks: [TASK, { ...TASK, taskId: "t-gone" }] }),
-    ])
-      expect(revised).not.toContain(same);
+    expect(await stagedBefore()).toEqual([null, null, null, null]);
+    const [contract, evaluator, task, input] = await stagedBefore({
+      checks: spanChecks,
+      contract: { ...CONTRACT, conventions: "Old units." },
+      tasks: [earlier],
+    });
+    expect(contract).toContain("Old units.");
+    expect(evaluator).toBe(readFileSync(join(spanChecks, EVALUATOR_FILE), "utf8"));
+    expect(task).toContain('"old": 1');
+    expect(task).toContain("input/in/a.csv");
+    expect(input).toBe("a\n1\n");
   });
 
   it("enforces file diffs, unchanged baselines, probes/ subdirs, work resets, 16-probe cap, and archive previews", async () => {
@@ -346,8 +360,6 @@ describe("verify_dir workspace probes", () => {
         : { kind: "fail", blocking: ["span"] };
     };
     const multiRows: DraftProbeRow[] = [];
-    const emptyChecks = join(scratch, "empty-checks");
-    mkdirSync(emptyChecks, { recursive: true });
     await inAuditWorkspace(
       {
         id: "verify-multi",
@@ -355,12 +367,8 @@ describe("verify_dir workspace probes", () => {
         contract: CONTRACT,
         targets: [{ slot: TASK.taskId, task: TASK, answer: ANSWER, files: WORK }],
         singleSlot: false,
-        previous: { checks: emptyChecks, contract: CONTRACT, tasks: [TASK], summary: null },
       },
       async (ws) => {
-        expect(readFileSync(join(ws.cwd, "case/changes.diff"), "utf8")).toContain(
-          "+++ curr/checks/evaluator.py",
-        );
         const tool = verifyDirTool({
           cwd: ws.cwd,
           verify: measured,
@@ -1042,7 +1050,7 @@ describe("adversarial draft audit", () => {
   it("keeps revision defects in the verdict and the next audit after a conclusive probe", async () => {
     for (const finding of [
       { kind: "check-defect", check: "span", probe: 1, reason: "valid negative span rejected" },
-      { kind: "coverage-defect", reason: "fabricated supporting values pass" },
+      { kind: "coverage-defect", prior: 1, reason: "fabricated supporting values pass" },
       { kind: "objective-defect", probe: 1, reason: "wrong result earns full credit" },
       { kind: "vacuous-pass", rule: "R1", probe: 1, reason: "required work is missing" },
     ] as const) {
@@ -1055,12 +1063,8 @@ describe("adversarial draft audit", () => {
         revision.reader,
         revision.draftCase({
           pass: 2,
-          previous: {
-            checks: revision.checks,
-            contract: objectiveContract,
-            tasks: [TASK],
-            summary: finding.reason,
-          },
+          previous: { checks: revision.checks, contract: objectiveContract, tasks: [TASK] },
+          priorFindings: [finding.reason],
           contract: objectiveContract,
           verify: vacuousVerify,
         }),
@@ -1068,8 +1072,55 @@ describe("adversarial draft audit", () => {
       const findings = [{ ...finding, task: TASK.taskId, family: TASK.family }];
       expect(result.verdict).toBe("defects");
       expect(result.findings).toEqual(findings);
-      expect(persistedDraftDefects(read(revision.log), "d-2").latest).toEqual(result.findings);
+      expect(persistedDraftDefects(read(revision.log)).latest).toEqual(result.findings);
     }
+  });
+
+  it("takes a new complaint without a probe only while the exam is new to the review", async () => {
+    const complaint = { kind: "coverage-defect", reason: "a point splits hairs" } as const;
+    const reviewed = async (
+      previous: PriorDraftSnapshot | undefined,
+      given: { readonly contract?: Contract; readonly loses?: boolean } = {},
+    ) => {
+      const seat = setup([
+        badDefect(complaint, "new"),
+        badDefect({ ...complaint, prior: 2 }, "no such finding"),
+        writeAnswer({ span: 15, members: [{ area: 3 }] }, TASK.taskId),
+        verifyTask(TASK.taskId),
+        badDefect({ ...complaint, probe: 1 }, "a probe that loses nothing"),
+        ...(given.loses === true
+          ? [
+              writeAnswer({ span: 11, members: [{ area: 3 }] }, TASK.taskId),
+              verifyTask(TASK.taskId),
+              badDefect({ ...complaint, probe: 2 }, "a probe that loses credit"),
+            ]
+          : [badDefect({ ...complaint, prior: 1 }, "still stands")]),
+      ]);
+      const { summary } = await reviewDraft(
+        seat.reader,
+        seat.draftCase({
+          previous,
+          priorFindings: ["the old finding"],
+          contract: given.contract ?? CONTRACT,
+          verify: async (_task, _answer, _signal, files) => ({
+            kind: "pass",
+            objective: reported(files).span === 11 ? 20 : 10,
+          }),
+        }),
+      );
+      return [summary, refusedIn(seat.log, "referee.draft.refused").length];
+    };
+    const before = { checks: spanChecks, contract: CONTRACT, tasks: [TASK] };
+    expect(await reviewed(undefined)).toEqual(["new", 0]);
+    expect(await reviewed(before)).toEqual(["still stands", 3]);
+    expect(await reviewed(before, { contract: objectiveContract })).toEqual(["new", 0]);
+    const scored = { ...before, contract: objectiveContract };
+    expect(await reviewed(scored)).toEqual(["new", 0]);
+    expect(await reviewed(scored, { contract: objectiveContract, loses: true })).toEqual([
+      "a probe that loses credit",
+      3,
+    ]);
+    expect(await reviewed({ ...before, tasks: [{ ...TASK, family: "arch" }] })).toEqual(["new", 0]);
   });
 
   it("enforces Pass 1 probe/rule/item evidence gates, Pass 2 diff & baseline staging, and fail-open skips", async () => {
@@ -1162,7 +1213,7 @@ describe("adversarial draft audit", () => {
     expect(s.sent[0]).toContain("note-1");
     expect(s.sent[0]).toContain("prior-finding-1");
     expect(s.sent[0]).toContain("Verify work/<task>/");
-    expect(s.sent[0]).not.toContain("case/earlier.txt");
+    expect(s.sent[0]).not.toContain("case/before/");
     expect(s.sent[1]).toContain(String.raw`a,b\n1,2\n`);
     expect(persistedDraftDefects(read(s.log)).attempts).toBe(1);
 
@@ -1186,8 +1237,7 @@ describe("adversarial draft audit", () => {
     const pass2 = setup([
       fauxAssistantMessage(
         [
-          fauxToolCall("read", { path: "case/changes.diff" }),
-          fauxToolCall("read", { path: "case/earlier.txt" }),
+          fauxToolCall("read", { path: "case/before/contract.json" }),
           fauxToolCall("read", { path: "case/t-1/baseline-1/baseline-only.txt" }),
           fauxToolCall("read", { path: `case/t-1/reject-2/${REPORT}` }),
           fauxToolCall("read", { path: "case/t-1/input/inputs/big.csv", offset: 1200, limit: 10 }),
@@ -1213,14 +1263,11 @@ describe("adversarial draft audit", () => {
           { ...CONTROL, files: filed({ span: 99 }), refusedBy: "span" },
           control2,
         ],
-        earlier: ["earlier regression"],
         priorFindings: ["independent check audit (vacuous-pass on t-1 [beam], probe #1): prior hole"],
         previous: {
           checks: pass2.checks,
-          contract: { ...CONTRACT, conventions: `Old units.\n${"x".repeat(25_000)}` },
-          tasks: [TASK, { ...TASK, taskId: "t-removed" }],
-          summary: "prior pass found hole",
-          toolsDigest: "old-tools-digest",
+          contract: { ...objectiveContract, conventions: "Old units." },
+          tasks: [TASK, { ...task2, taskId: "t-removed" }],
         },
         verify: async (task, answer, signal, files) => {
           const rawFiles = asRecord(task.publicInput)?.files;
@@ -1235,26 +1282,14 @@ describe("adversarial draft audit", () => {
     expect(pass2Res.verdict).toBe("sound");
     expect(refusedIn(pass2.log, "referee.draft.refused")).toHaveLength(0);
     for (const needle of [
-      "case/changes.diff",
+      "case/before/",
       "reject-2 (expected refusal by span)",
-      "Earlier findings are in case/earlier.txt.",
+      "1. independent check audit (vacuous-pass on t-1 [beam], probe #1): prior hole",
     ])
       expect(pass2.sent[0]).toContain(needle);
-    for (const needle of ["baseline-only.txt", "earlier regression", bigTail])
-      expect(pass2.sent[0]).not.toContain(needle);
+    for (const needle of ["baseline-only.txt", bigTail]) expect(pass2.sent[0]).not.toContain(needle);
     expect(pass2.sent[0]?.length ?? 0).toBeLessThan(8000);
-    for (const needle of [
-      "earlier regression",
-      "baseline-content",
-      String.raw`\"span\":99`,
-      "Prior audit summary: prior pass found hole",
-      "Changed verifier tools",
-      "Changed example tasks: t-1",
-      "Removed example tasks: t-removed",
-      "Old units.",
-      "... (truncated)",
-      bigTail,
-    ]) {
+    for (const needle of ["baseline-content", String.raw`\"span\":99`, "Old units.", bigTail]) {
       expect(pass2.sent[1]).toContain(needle);
     }
     expect(verifiedInputLen).toBe(bigCsv.length);
@@ -1284,7 +1319,7 @@ describe("adversarial draft audit", () => {
     );
     expect(toctouRes.verdict).toBe("skipped");
     expect(toctouRes.summary).toContain("changed during draft audit");
-    expect(persistedDraftDefects(read(toctou.log), "d-1")).toMatchObject({
+    expect(persistedDraftDefects(read(toctou.log))).toMatchObject({
       attempts: 2,
       latest: [{ reason: "prior hole" }],
     });
@@ -1338,7 +1373,7 @@ describe("adversarial draft audit", () => {
     expect(refusedIn(crossSession.log, "referee.draft.refused")[0]?.data.why).toContain(
       "must conclusively probe every example (missing: t-1)",
     );
-    expect(crossSession.sent[0]).not.toContain("case/changes.diff");
+    expect(crossSession.sent[0]).not.toContain("case/before/");
 
     const wsPathDefect = setup([
       callTool("write", { path: "probes/relocated/deliverables/Return.txt", content: "ok\n" }),
@@ -1781,7 +1816,7 @@ console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: 
     const prior = ["independent check audit (coverage-defect on t-1): prior finding"];
     const cases: readonly (readonly [
       "code" | "mixed" | "delivery",
-      { readonly contract: Contract; readonly checks: string } | undefined,
+      (Omit<PriorDraftSnapshot, "tasks"> & Partial<PriorDraftSnapshot>) | undefined,
       readonly string[] | undefined,
       readonly boolean[],
     ])[] = [
@@ -1804,13 +1839,19 @@ console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: 
         "mixed",
         { contract: CONTRACT, checks: spanChecks },
         undefined,
-        [false, true, false, false, true, false, false, true, false],
+        [true, false, false, true, true, false, false, true, false],
       ],
       [
         "mixed",
         { contract: judgedContract, checks: deliveryChecks },
         undefined,
-        [true, true, false, true, false, false, true, false, false],
+        [true, false, false, true, true, false, false, true, false],
+      ],
+      [
+        "code",
+        { contract: CONTRACT, checks: spanChecks, tasks: [{ ...TASK, family: "arch" }] },
+        undefined,
+        [true, false, false, true, false, false, false, false, false],
       ],
       ["delivery", undefined, undefined, [false, false, false, false, false, true, false, true, true]],
       [
@@ -1844,7 +1885,7 @@ console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: 
             { ...CONTROL, files: filed({ span: 10 }) },
             { ...CONTROL, taskId: "t-2", files: filed({ span: 10 }) },
           ],
-          ...keyIfDefined("previous", previous && { ...previous, tasks: [TASK], summary: "missed" }),
+          ...keyIfDefined("previous", previous && { tasks: [TASK], ...previous }),
           ...keyIfDefined("priorFindings", priorFindings),
         }),
       );
@@ -1853,8 +1894,8 @@ console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: 
         refusedIn(revSeat.log, "referee.draft.refused")[0]?.data.why,
         revSeat.sent[0]?.includes("own small task"),
         revSeat.sent[0]?.includes("or describe the run on your own task"),
-        revSeat.sent[0]?.includes("case/changes.diff"),
-        revSeat.sent[0]?.includes("re-auditing a revised exam draft"),
+        revSeat.sent[0]?.includes("case/before/"),
+        revSeat.sent[0]?.includes("its number in `prior`"),
         revSeat.sent[0]?.includes("Read the evaluator line by line"),
         revSeat.sent[0]?.includes("Attack them with work"),
         revSeat.sent[0]?.includes("Check whether any point contradicts"),
@@ -1892,16 +1933,9 @@ console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: 
       const counted = audits.flatMap((v, i) => (v === "skipped" ? [] : [{ v, i }]));
       const open = counted.slice(counted.findLastIndex(({ v }) => v === "sound") + 1);
       const folded = persistedDraftDefects(events);
-      expect({
-        attempts: folded.attempts,
-        latest: folded.latest.map(({ reason }) => reason),
-        sessionAudits: folded.sessionAudits,
-        earlier: folded.earlier.length,
-      }).toEqual({
+      expect({ attempts: folded.attempts, latest: folded.latest.map(({ reason }) => reason) }).toEqual({
         attempts: audits.length,
         latest: open.slice(-1).map(({ i }) => String(i)),
-        sessionAudits: audits.length - audits.lastIndexOf("sound") - 1,
-        earlier: Math.max(0, open.length - 1),
       });
       checked += 1;
     }
@@ -1935,24 +1969,20 @@ console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: 
       },
       { at: "", kind: "exam.drafted", data: { session: "d-1" } },
     ];
-    expect(persistedDraftDefects(interrupted, "d-2")).toMatchObject({
-      attempts: 2,
-      sessionAudits: 0,
-      latest: [{ task: "t-1" }],
-    });
+    expect(persistedDraftDefects(interrupted)).toMatchObject({ attempts: 2, latest: [{ task: "t-1" }] });
     expect(
       persistedDraftDefects([
         draftEv("defects", "old"),
         { at: "", kind: "exam.drafted", data: { session: "d-1" } },
       ]),
-    ).toEqual({ attempts: 1, sessionAudits: 0, latest: [], earlier: [], draftDigest: null });
+    ).toEqual({ attempts: 1, latest: [], exam: null, draftDigest: null });
     expect(
       persistedDraftDefects([
         draftEv("defects", "kept", { summary: "pass-1 defects" }),
         draftEv("skipped", null, { summary: "draft audit skipped: 429", error: "429" }),
         { at: "", kind: "exam.drafted", data: { session: "d-1" } },
       ]),
-    ).toMatchObject({ attempts: 2, sessionAudits: 1, latest: [{ reason: "kept" }] });
+    ).toMatchObject({ attempts: 2, latest: [{ reason: "kept" }] });
   });
 });
 

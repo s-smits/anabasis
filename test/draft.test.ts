@@ -233,6 +233,7 @@ const referee =
     append(target.log, "referee.draft", {
       session: target.session,
       pass: target.pass ?? 1,
+      exam: basename(dirname(target.checks)),
       instrumentDigest,
       draftDigest: draftContentDigest(instrumentDigest, target.tasks, target.controls),
       verdict: result.verdict,
@@ -1173,13 +1174,13 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     expect(varied.read?.reading.notes.some((note) => note.includes("[uniform-deliverables]"))).toBe(false);
   });
 
-  it("stops after five failed audits and carries only the last finding into the next session", async () => {
+  it("ends a session on its last draft and hands the next one the last finding and the exam it was about", async () => {
     const capName = `${STEM}-audit-cap-and-drift`;
     const capped = await runAudited(
       capName,
       "d-1",
-      "8",
-      putting(holeOne, holeWith("hole2"), holeWith("hole3"), holeWith("hole4"), holeWith("hole5"), SOUND),
+      "3",
+      putting(holeOne, holeWith("hole2"), holeWith("hole3"), SOUND),
       (t) => {
         expect(t.priorFindings?.length).toBe(t.pass === 1 ? 0 : 1);
         const review = defectAudit(`finding-${String(t.pass)}`);
@@ -1194,12 +1195,12 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     );
     const capLog = read(campaignLog(capName));
     const capCalls = callTexts(campaignLog(capName));
-    expect(capped).toMatchObject({ ended: "finished", puts: 5 });
-    expect(capCalls).toHaveLength(5);
-    expect(capCalls[0]).toContain("4 audits left");
-    expect(capCalls[4]).toContain("No audits remain");
-    expect(capCalls[4]).toContain("finding-5");
-    expect(capCalls[4]).not.toMatch(/finding-[1-4]|submit it again|drafts left|fresh draft session/u);
+    expect(capped).toMatchObject({ ended: "finished", puts: 3 });
+    expect(capCalls).toHaveLength(3);
+    expect(capCalls[0]).toContain("Correct the faults");
+    expect(capCalls[2]).toContain("No submissions remain");
+    expect(capCalls[2]).toContain("finding-3");
+    expect(capCalls[2]).not.toMatch(/finding-[12]|Correct the faults/u);
     expect(draftOf(capLog)).toBeNull();
     expect(capLog.some(({ kind }) => kind === "checker.read" || kind === "contract.frozen")).toBe(false);
     const retried = await runAudited(
@@ -1208,19 +1209,15 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       "1",
       async (request, sandbox) => {
         expect(request.previousFindings?.()).toHaveLength(1);
-        expect(request.previousFindings?.()?.[0]).toContain("finding-5");
+        expect(request.previousFindings?.()?.[0]).toContain("finding-3");
         return await putting(SOUND)(request, sandbox);
       },
       (t) => {
-        expect(t.pass).toBe(6);
+        expect(t.pass).toBe(4);
         expect(t.priorFindings).toHaveLength(1);
-        expect(t.priorFindings?.[0]).toContain("finding-5");
-        expect(t.earlier?.map((row) => row.slice(-9))).toEqual([
-          "finding-1",
-          "finding-2",
-          "finding-3",
-          "finding-4",
-        ]);
+        expect(t.priorFindings?.[0]).toContain("finding-3");
+        expect(t.previous?.contract).toEqual(t.contract);
+        expect(readFileSync(join(t.previous?.checks ?? "", "evaluator.py"), "utf8")).toContain("hole3");
         return SOUND_AUDIT;
       },
     );
@@ -1295,6 +1292,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     );
     expect(recovery).toMatchObject({ ended: "finished", puts: 0 });
     expect(nextAction(read(campaignLog(retry)), PROMPTED)).toMatchObject({ move: "draft" });
+    rmSync(join(dirname(campaignLog(retry)), "exams"), { recursive: true });
     const revised = await runAudited(
       retry,
       "d-4",
@@ -1303,7 +1301,10 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
         expect(request.previousFindings?.()?.[0]).toContain("recovered defect");
         return await putting(holeWith("hole3"))(request, sandbox);
       },
-      () => defectAudit("new defect"),
+      (t) => {
+        expect(t.previous).toBeUndefined();
+        return defectAudit("new defect");
+      },
     );
     expect(revised.ended).toBe("finished");
     expect(
@@ -1313,7 +1314,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     ).toEqual([1, 2, 3, 4, 5, 6]);
     const final = callTexts(campaignLog(retry)).at(-1);
     expect(final).toContain("No submissions remain");
-    expect(final).not.toMatch(/audits left|resubmit|recovered defect/u);
+    expect(final).not.toMatch(/Correct the faults|recovered defect/u);
     expect(frozenChecker(read(campaignLog(retry)))).toBeNull();
   });
 

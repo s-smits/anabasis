@@ -7,7 +7,6 @@ import { installedPrograms } from "../harness/programs.ts";
 import { type AnswerFile, capturedBuffers, mapPublicInputFiles } from "../kernel/answer-files.ts";
 import type { Contract } from "../kernel/contract.ts";
 import { extract, headOf } from "../kernel/extract.ts";
-import { contentOf } from "../kernel/solves.ts";
 import {
   blockingOf,
   checkProgramFiles,
@@ -20,9 +19,7 @@ import {
   type VerifyResult,
 } from "../kernel/verify.ts";
 import {
-  appendFileSync,
   containsPath,
-  copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -37,7 +34,7 @@ import {
   writeNested,
 } from "../meta/filesystem.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asRecord, asStrings, isString, type JsonValue, keyIfDefined, textOf } from "../meta/json-shape.ts";
+import { asRecord, type JsonValue, keyIfDefined, textOf } from "../meta/json-shape.ts";
 import { dirname, join, relative, resolve, sep } from "../meta/path.ts";
 import { compareCodeUnits } from "../meta/digest.ts";
 import { plural } from "../meta/text.ts";
@@ -83,8 +80,6 @@ export interface PriorDraftSnapshot {
   readonly checks: string;
   readonly contract: Contract;
   readonly tasks: readonly Task[];
-  readonly summary: string | null;
-  readonly toolsDigest?: string | undefined;
 }
 
 interface AuditWorkspace {
@@ -98,7 +93,6 @@ interface AuditWorkspace {
 type TextSize = NonNullable<ProbeRow["texts"][number]["now"]>;
 export const FILE = "file:";
 const PROBE_BUDGET = 16;
-const DIFF_MAX_CHARS = 24_000;
 export const AUDIT_LIMITS = { shellDefaultSeconds: 60, shellMaxSeconds: 300 };
 
 export const conclusive = (row: ProbeRow): boolean => decides(row.original) && decides(row.changed);
@@ -231,56 +225,26 @@ function unpackPublicInput(publicInput: JsonValue, inputDir: string): JsonValue 
   });
 }
 
-function renderDraftDiff(prev: PriorDraftSnapshot, curr: Omit<PriorDraftSnapshot, "summary">): string {
-  const readText = (dir: string, rel: string) =>
-    existsSync(join(dir, rel)) ? readFileSync(join(dir, rel), "utf8") : "";
-  const patches = [
-    ...[...new Set([...checkProgramFiles(prev.checks), ...checkProgramFiles(curr.checks)])]
-      .toSorted()
-      .map((rel) => [`checks/${rel}`, readText(prev.checks, rel), readText(curr.checks, rel)] as const),
-    [
-      "contract.json",
-      `${capturedJsonStringify(prev.contract, null, 2)}\n`,
-      `${capturedJsonStringify(curr.contract, null, 2)}\n`,
-    ] as const,
-  ].flatMap(([rel, a, b]) =>
-    a === b ? [] : [Bun.diff.createPatch(a, b, { oldFileName: `prev/${rel}`, newFileName: `curr/${rel}` })],
-  );
-  const prevDigests = new Map(prev.tasks.map((t) => [t.taskId, contentOf(t)]));
-  const currIds = new Set(curr.tasks.map((t) => t.taskId));
-  const changed = curr.tasks.filter((t) => prevDigests.get(t.taskId) !== contentOf(t)).map((t) => t.taskId);
-  const removed = prev.tasks.filter((t) => !currIds.has(t.taskId)).map((t) => t.taskId);
-  const moves = [
-    new Set(asStrings([prev.toolsDigest, curr.toolsDigest])).size === 2 &&
-      "Changed verifier tools or external pinned engines (case/checks/brief.json names the declared tools)",
-    changed.length > 0 && `Changed example tasks: ${changed.join(", ")}`,
-    removed.length > 0 && `Removed example tasks: ${removed.join(", ")}`,
-  ].filter(isString);
-  const same = [...patches, ...moves].length === 0;
-  const notices = [...(prev.summary === null ? [] : [`Prior audit summary: ${prev.summary}`]), ...moves];
-  const body = same ? "(no check, contract, verifier tool, or example task changes)\n" : patches.join("\n");
-  const full = `${notices.length === 0 ? "" : `${notices.join("\n")}\n\n`}${body}`;
-  const shown = full.slice(0, DIFF_MAX_CHARS);
-  return shown === full ? full : `${shown}\n... (truncated)\n`;
+function stageProgram(dir: string, { checks, contract }: Pick<PriorDraftSnapshot, "checks" | "contract">) {
+  mkdirSync(join(dir, "checks"), { recursive: true });
+  for (const rel of checkProgramFiles(checks))
+    writeNested(join(dir, "checks", rel), readFileSync(join(checks, rel)));
+  writeFileSync(join(dir, "contract.json"), `${capturedJsonStringify(contract, null, 2)}\n`);
 }
 
+const taskText = ({ taskId, family, hidden }: Task, publicInput: JsonValue): string =>
+  `${capturedJsonStringify({ taskId, family, publicInput, hidden }, null, 2)}\n`;
+
 function stageTargets(cwd: string, given: Parameters<typeof inAuditWorkspace>[0]): () => void {
-  const { checks, contract, targets, singleSlot, previous, toolsDigest } = given;
+  const { checks, contract, targets, singleSlot, previous } = given;
   const caseDir = join(cwd, "case");
-  mkdirSync(join(caseDir, "checks"), { recursive: true });
+  const before = join(caseDir, "before");
   mkdirSync(join(cwd, "probes"));
-  for (const rel of checkProgramFiles(checks)) {
-    const dest = join(caseDir, "checks", rel);
-    mkdirSync(dirname(dest), { recursive: true });
-    copyFileSync(join(checks, rel), dest);
-  }
-  writeFileSync(join(caseDir, "contract.json"), `${capturedJsonStringify(contract)}\n`);
-  for (const finding of given.earlier ?? []) appendFileSync(join(caseDir, "earlier.txt"), `${finding}\n`);
-  if (previous !== undefined) {
-    writeFileSync(
-      join(caseDir, "changes.diff"),
-      renderDraftDiff(previous, { checks, contract, tasks: targets.map(({ task }) => task), toolsDigest }),
-    );
+  stageProgram(caseDir, { checks, contract });
+  if (previous !== undefined) stageProgram(before, previous);
+  for (const task of previous?.tasks ?? []) {
+    const publicInput = unpackPublicInput(task.publicInput, join(before, task.taskId, "input"));
+    writeNested(join(before, task.taskId, "task.json"), taskText(task, publicInput));
   }
   const written = targets.map((target) => {
     const caseSlot = singleSlot ? caseDir : join(caseDir, target.slot);
@@ -291,14 +255,12 @@ function stageTargets(cwd: string, given: Parameters<typeof inAuditWorkspace>[0]
       writeReadings(join(caseSlot, `${name}-extracted`), slot.files);
     }
     return () => {
-      const { taskId, family, hidden } = target.task;
-      const shown = capturedJsonStringify({ taskId, family, publicInput, hidden }, null, 2);
       const taskPath = unlinkSymlinkPrefix(
         cwd,
         singleSlot ? ["case", "task.json"] : ["case", target.slot, "task.json"],
       );
       mkdirSync(dirname(taskPath), { recursive: true });
-      replaceFile(taskPath, `${shown}\n`);
+      replaceFile(taskPath, taskText(target.task, publicInput));
     };
   });
   const writeTasks = () => {
@@ -557,9 +519,7 @@ export async function inAuditWorkspace<T>(
     readonly contract: Contract;
     readonly targets: readonly AuditCaseTarget[];
     readonly singleSlot: boolean;
-    readonly earlier?: readonly string[] | undefined;
     readonly previous?: PriorDraftSnapshot | undefined;
-    readonly toolsDigest?: string | undefined;
     readonly sandbox?: ExaminerSandboxPolicy | undefined;
   },
   run: (workspace: AuditWorkspace) => Promise<T>,

@@ -68,7 +68,6 @@ export type RubricLane = "judged" | "code-only";
 export interface DraftReading {
   readonly faults: readonly string[];
   readonly notes: readonly string[];
-  readonly auditsLeft?: number;
   readonly trial?: readonly string[];
 }
 interface DraftingTerms {
@@ -465,7 +464,7 @@ export function drafting(
           unformed.length > 0
             ? { faults: unformed, notes: [] }
             : await within(async () => await terms.reading(draft, home, context.abortSignal));
-        const { faults, auditsLeft, trial } = reading;
+        const { faults, trial } = reading;
         const foreignNote = formatForeignFiles(
           home === undefined ? null : join(home, TOOL_TREE_DIR),
           " in .toolchain/ cannot run on Linux",
@@ -497,12 +496,12 @@ export function drafting(
           ...faults.map((f) => `- ${f}`),
           ...(notes.length > 0 ? [DRAFT_NOTES_HEADING, ...notes.map((n) => `- ${n}`)] : []),
         ];
-        if (auditsLeft === 0 || tries >= limits.puts) {
+        if (tries >= limits.puts) {
           done = "finished";
-          const limit = auditsLeft === 0 ? "No audits remain." : "No submissions remain.";
-          return ending(text([...lines, `${limit} This session ends without freezing.`].join("\n")));
+          return ending(
+            text([...lines, "No submissions remain. This session ends without freezing."].join("\n")),
+          );
         }
-        if (auditsLeft !== undefined) lines.push(`${plural(auditsLeft, "audit")} left.`);
         lines.push("Correct the faults or retry an inconclusive audit.");
         return text(lines.join("\n"));
       },

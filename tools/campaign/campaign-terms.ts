@@ -119,9 +119,9 @@ export function gated(
   const clock = host.now ?? Date.now;
   return (campaign, given) => {
     const seats = seated(campaign, given);
-    return {
-      ...seats,
-      solve: async (task, harness, kill, comparison) => {
+    const waited =
+      (solve: ReturnType<Seated>["solve"]): ReturnType<Seated>["solve"] =>
+      async (task, harness, kill, comparison) => {
         kill?.throwIfAborted();
         let [looks, load, ms] = [0, 0, 0];
         for (;;) {
@@ -152,8 +152,12 @@ export function gated(
           });
         kill?.throwIfAborted();
         if (!affords(log, 1)) throw new BudgetExhausted();
-        return flying(log, () => seats.solve(task, harness, kill, comparison));
-      },
+        return flying(log, () => solve(task, harness, kill, comparison));
+      };
+    return {
+      ...seats,
+      solve: waited(seats.solve),
+      ...keyIfDefined("plain", seats.plain === undefined ? undefined : waited(seats.plain)),
     };
   };
 }

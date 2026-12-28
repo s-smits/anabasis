@@ -24,6 +24,7 @@ export interface TaskPackage extends Task {
   readonly checks: string;
 }
 
+export const ROOM_GATE = 3;
 export const exampleId = (index: number): string => `ex-${String(index + 1).padStart(3, "0")}`;
 export const INLINE_INPUT_BYTES = 64 * 1024;
 

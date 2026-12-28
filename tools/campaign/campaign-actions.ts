@@ -1,4 +1,3 @@
-import { reviewWritten } from "#src/audit/batch.ts";
 import { auditPractice, practiceAdvice } from "#src/audit/practice-audit.ts";
 import { Type } from "typebox";
 import { formatComparisonHistory } from "#src/builder/prompt.ts";
@@ -86,6 +85,7 @@ import {
 import {
   type Campaign,
   packaged,
+  readyNewTasks,
   releasedPractice,
   runCheckpoint,
   type Seated,
@@ -392,7 +392,7 @@ async function freezePair(
 
 async function attacked(c: CampaignContext, b: Bench): Promise<boolean> {
   try {
-    return !spent(c, b) && (await reviewWritten(c.log, b.request.reviewTasks, b.kill));
+    return !spent(c, b) && (await readyNewTasks(c.campaign, c.setting, b.request, b.kill));
   } catch (error) {
     failMove(c, b, "compare", error);
     return false;

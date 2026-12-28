@@ -1,0 +1,132 @@
+import { solveScore } from "../kernel/compare.ts";
+import type { Objective } from "../kernel/contract.ts";
+import { append, eventsOf, type LogEvent, readCompact, TRACE_KINDS } from "../kernel/log.ts";
+import { pendingDecision, poolOf } from "../kernel/reports.ts";
+import { calibrationsOf, marksOf, passed, proposalsOf, verdictsOf } from "../kernel/solves.ts";
+import { ROOM_GATE } from "../kernel/task.ts";
+import { objectiveOf } from "../kernel/verify.ts";
+import { asString } from "../meta/json-shape.ts";
+import { asError } from "../meta/process.ts";
+import { pooled } from "../meta/subprocess.ts";
+import { plural } from "../meta/text.ts";
+import { judgeWeightsFor } from "./comparison.ts";
+import { affords } from "./opening.ts";
+
+export type TaskTrial = (version: string, session: string, kill: AbortSignal | undefined) => Promise<void>;
+
+export const ROOM = { below: 0.9, solvedShare: 0.25, sessions: 4 } as const;
+const GATE = "task.gate";
+const TRIES = 2;
+
+const hasScale = (objective: Objective | undefined): boolean =>
+  judgeWeightsFor(objective) !== undefined ||
+  (objective?.scale === "unit" && objective.direction === "higher");
+
+function plainTries(events: readonly LogEvent[], objective: Objective | undefined) {
+  const judge = judgeWeightsFor(objective);
+  const [verdicts, marks] = [verdictsOf(events), marksOf(events)];
+  const tries = new Map<string, { readonly solve: string; readonly score: number }>();
+  for (const { id, ending, under } of calibrationsOf(events)) {
+    const valid = passed({ ending });
+    if (valid === null || tries.has(under.task)) continue;
+    const score = valid
+      ? solveScore(judge, objectiveOf(verdicts.get(id)?.checker), marks.get(id)?.share ?? null)
+      : 0;
+    if (score !== null) tries.set(under.task, { solve: id, score });
+  }
+  return tries;
+}
+
+export const fellShort = (
+  events: readonly LogEvent[],
+  objective: Objective | undefined,
+): Map<string, string> =>
+  new Map(
+    [...plainTries(events, objective)].flatMap(([version, { solve, score }]) =>
+      score < ROOM.below ? [[version, solve] as const] : [],
+    ),
+  );
+
+const newTasks = (events: readonly LogEvent[]): readonly string[] =>
+  pendingDecision(events) === null ? [] : poolOf(events).frontier;
+
+function solvedByPlain(events: readonly LogEvent[], objective: Objective | undefined, target: number) {
+  const tries = plainTries(events, objective);
+  return newTasks(events)
+    .flatMap((version) => {
+      const { score = 0 } = tries.get(version) ?? {};
+      return score < ROOM.below ? [] : [{ version, score }];
+    })
+    .slice(Math.floor(target * ROOM.solvedShare));
+}
+
+export function sessionsWithoutRoom(events: readonly LogEvent[]): number {
+  const since = pendingDecision(events)?.after ?? events.length;
+  const returned = new Set(
+    eventsOf(events, GATE).flatMap(({ index, event: { data } }) =>
+      index > since && data.outcome === "refused" && data.gate !== 1 ? [data.version] : [],
+    ),
+  );
+  return new Set(
+    proposalsOf(events).flatMap(({ version, session }) => (returned.has(version) ? [session] : [])),
+  ).size;
+}
+
+export async function tryWritten(
+  {
+    log,
+    objective,
+    target,
+    trial,
+    concurrency,
+  }: {
+    readonly log: string;
+    readonly objective: Objective | undefined;
+    readonly target: number;
+    readonly trial: TaskTrial | undefined;
+    readonly concurrency: number;
+  },
+  kill?: AbortSignal,
+): Promise<boolean> {
+  if (trial === undefined || !hasScale(objective)) return false;
+  const stopped = () => kill?.aborted === true || !affords(log, 1);
+  const tries = new Map<string, number>();
+  let cause: Error | undefined;
+  const attempt = async (version: string, session: string | null) => {
+    if (stopped()) return;
+    tries.set(version, (tries.get(version) ?? 0) + 1);
+    if (session === null) return;
+    await trial(version, session, kill).catch((error: unknown) => {
+      cause = asError(error);
+      console.error(`the plain agent's try of a new task stopped: ${cause.message}`);
+    });
+  };
+  for (;;) {
+    const events = readCompact(log, TRACE_KINDS);
+    const tried = plainTries(events, objective);
+    const open = newTasks(events).filter((version) => !tried.has(version));
+    const writer = new Map(proposalsOf(events).map(({ version, session }) => [version, session]));
+    if (open.length === 0) {
+      const returned = solvedByPlain(events, objective, target);
+      for (const { version, score } of returned) {
+        const session = asString(writer.get(version));
+        append(log, GATE, {
+          version,
+          gate: ROOM_GATE,
+          outcome: "refused",
+          reason: `No room: the plain agent, with no harness, already does this work well (${score.toFixed(2)} of 1 on its first try)`,
+        });
+        append(log, "task.state", { version, state: "refused", session });
+      }
+      return tries.size > 0 || returned.length > 0;
+    }
+    if (stopped()) return tries.size > 0;
+    const silent = open.filter((version) => (tries.get(version) ?? 0) >= TRIES);
+    if (silent.length > 0)
+      throw new Error(
+        `the plain agent brought no result on ${plural(silent.length, "new task")} in ${String(TRIES)} tries`,
+        { cause },
+      );
+    await pooled(open, concurrency, (version) => attempt(version, asString(writer.get(version))));
+  }
+}

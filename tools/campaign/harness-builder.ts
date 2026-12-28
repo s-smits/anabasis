@@ -1,5 +1,4 @@
 import { backends } from "#src/agent/backends/models.ts";
-import { reviewWritten } from "#src/audit/batch.ts";
 import { CRASHES_IN_A_ROW, nextAction } from "#src/campaign/scheduler.ts";
 import { decidedLine, type ScheduledAction } from "#src/campaign/admission.ts";
 import {
@@ -86,7 +85,16 @@ import {
   waitPaused,
 } from "./campaign-terms.ts";
 import { runClose } from "./close.ts";
-import { type Campaign, runCheckpoint, runSession, SESSION_OPTIONS, solved, taskReviewOf } from "./round.ts";
+import {
+  type Campaign,
+  readyNewTasks,
+  runCheckpoint,
+  runSession,
+  SESSION_OPTIONS,
+  solved,
+  taskReviewOf,
+  trialOf,
+} from "./round.ts";
 
 const ENDED = "campaign.ended";
 
@@ -168,8 +176,10 @@ async function make(decided: Made, turn: Turn, ctx: Making): Promise<void> {
   const { reference, reviewer } = built;
   const campaign = await open();
   if (decided.id === undefined) {
-    const { practiceReviewer } = turn.held(campaign, { builder: undefined, reference });
-    if (await reviewWritten(log, taskReviewOf(campaign, reviewer, practiceReviewer))) return;
+    const held = turn.held(campaign, { builder: undefined, reference });
+    const tryTask = trialOf(campaign, held, reviewer);
+    const reviewTasks = taskReviewOf(campaign, reviewer, held.practiceReviewer);
+    if (await readyNewTasks(campaign, setting, { tryTask, reviewTasks })) return;
   }
   begin(built.moved);
   if (atPause(ctx)) return;

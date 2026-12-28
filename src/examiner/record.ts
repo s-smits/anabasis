@@ -34,7 +34,7 @@ import {
   standingOf,
 } from "../kernel/reports.ts";
 import { checkCouldNotRun } from "../kernel/solve.ts";
-import { taskStates } from "../kernel/task.ts";
+import { ROOM_GATE, taskStates } from "../kernel/task.ts";
 import { blockingOf, formatScores, OBJECTIVE, objectiveOf, scoresOf, type Task } from "../kernel/verify.ts";
 import { addToSet, boundText, mean, median, plural, pushTo } from "../meta/text.ts";
 import {
@@ -664,15 +664,15 @@ export function taskHistory(
       const on = asRecord(asArray(promotion.event.data.rests)[0])?.comparison;
       promoted = `The reference harness was promoted${isString(on) ? ` on the step of comparison ${on}` : ""}. Prior home files are from the old reference.`;
     }
-    const refusedRows =
-      cut !== undefined
-        ? []
-        : eventsOf(events.slice(promotion?.index), "task.gate").flatMap(({ event: { data } }) => {
-            const task = isString(data.version) ? drafts.get(data.version) : undefined;
-            return data.outcome === "refused" && isString(data.reason) && task != null
-              ? [[data.reason, `${task.taskId} (${task.family})`] as const]
-              : [];
-          });
+    const refusedRows = eventsOf(events.slice(cut ?? promotion?.index), "task.gate").flatMap(
+      ({ event: { data } }) => {
+        const task = isString(data.version) ? drafts.get(data.version) : undefined;
+        const news = cut === undefined || data.gate === ROOM_GATE;
+        return news && data.outcome === "refused" && isString(data.reason) && task != null
+          ? [[data.reason, `${task.taskId} (${task.family})`] as const]
+          : [];
+      },
+    );
     return {
       latestComparison,
       reviews,

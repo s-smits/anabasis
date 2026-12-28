@@ -154,6 +154,10 @@ const FORMATTERS: Record<string, (d: LogEvent["data"], kind: string, exam: boole
           when(reviewed, (n) => `${String(n)} stand`),
           when(repaired, (n) => `${String(n)} repaired`),
           when(returned, (n) => `${String(n)} returned`),
+          when(
+            isRecord(d.plainErrors) ? Object.keys(d.plainErrors).length : null,
+            (n) => `${plural(n, "plain error")} shown`,
+          ),
           fail,
         );
   },

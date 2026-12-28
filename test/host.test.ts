@@ -66,6 +66,10 @@ function gate(
       onSolve?.(calls.length);
       return { solve: `s-${String(calls.length)}`, ending: { outcome: "pass" } };
     },
+    plain: async (task) => {
+      calls.push(`plain ${task.taskId}`);
+      return { solve: "s-plain", ending: { outcome: "pass" } };
+    },
   };
   // SAFETY: the host reads only these solve limits; the scripted seat reads no campaign fields.
   const campaign = { limits: { concurrency, wallSeconds: 1800 } } as Campaign;
@@ -228,6 +232,8 @@ describe("load and reserve admission", () => {
     const held = gate(log, host);
     await expect(flying(log, () => held.solve(TASK, HARNESS, kill.signal))).rejects.toBe(reason);
     expect(host.slept).toHaveLength(3);
+    const { plain = held.solve } = held;
+    await expect(flying(log, () => plain(TASK, HARNESS, kill.signal))).rejects.toBe(reason);
     expect([held.calls, affords(log, 1)]).toEqual([[], true]);
     await held.solve(TASK, HARNESS, new AbortController().signal);
     expect(held.calls).toEqual([TASK.taskId]);

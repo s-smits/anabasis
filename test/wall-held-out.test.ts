@@ -6,6 +6,9 @@ import type { LogEvent } from "../src/kernel/log.ts";
 import { freshPractice, poolOf, practiceRecords, spent } from "../src/kernel/reports.ts";
 import { taskSets } from "../src/kernel/task.ts";
 import { asRecord, isNumber, isString, type JsonObject, type JsonValue } from "../src/meta/json-shape.ts";
+import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
+import { logged } from "./helpers/logged.ts";
+import { conditionOf } from "./helpers/logged-round.ts";
 import { wriCampaign } from "./helpers/wri-campaign.ts";
 
 const STRUCTURE: ReadonlySet<string> = new Set([
@@ -124,6 +127,29 @@ describe("what the Builder reads of the held-out side", () => {
 
   it("is byte-identical whatever every held-out leaf outside the structure holds", () => {
     expect(builderView(log)).toBe(builderView(events));
+  });
+
+  it("is byte-identical whatever the plain agent scored on new tasks and whatever was wrong in its work", () => {
+    const at = "2026-10-09T00:00:00.000Z";
+    const tried = (score: number, error: string) => [
+      ...events,
+      ...taskSets(events).held.flatMap((version, nth) => {
+        const condition = { ...conditionOf(version, "starter-h"), side: "calibrate" as const };
+        const [solve, id] = [`plain-${String(nth)}`, hashJsonValue(condition)];
+        return [
+          logged(at, "condition.recorded", { id, condition: requireJsonValue(condition) }),
+          logged(at, "solve.started", { solve, condition: id, comparison: "x-9", task: version }),
+          logged(at, "verdict", { solve, task: version, kind: "pass", objective: score, answer: error }),
+          logged(at, "solve.finished", { solve, ending: { outcome: "pass" }, billed: score }),
+          logged(at, "referee.marks", { solve, comparison: "x-9", share: score, marks: [] }),
+        ];
+      }),
+      logged(at, "referee.batch", { reviewed: [], returned: 0, plainErrors: { "t-1": error } }),
+    ];
+    const poor = tried(0.1, "It missed the last bay.");
+    expect(poor.length).toBeGreaterThan(events.length + 5);
+    expect(builderView(poor)).toBe(builderView(tried(0.8, "It took the wrong rate.")));
+    expect(builderView(poor)).toBe(builderView(events));
   });
 
   it("changes every leaf the campaign's own secrets reach on the held-out side, and a reader quoting one would differ", () => {

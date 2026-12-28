@@ -199,11 +199,9 @@ export function scriptedSeats(script: Script, graded: readonly Control[], straye
     };
     const sideOf = async (dir: string) =>
       dir === reference ? "old" : dir === (await least).dir ? "starter" : "new";
-    return {
-      builder: scriptedBuilder(),
-      judge: scriptedJudge(),
-      setting: campaign.setting({ ...campaign.test, ...scripted([], 0) }),
-      solve: async (task, harness, kill, comparison) => {
+    const solving =
+      (tested: Parameters<typeof campaign.solveOnce>[2]): ReturnType<Seated>["solve"] =>
+      async (task, harness, kill, comparison) => {
         const side = await sideOf(harness.dir);
         const wanted = examinerSessions(readCompact(campaign.log, TRACE_KINDS)).has(comparison)
           ? script.held.old
@@ -240,7 +238,7 @@ export function scriptedSeats(script: Script, graded: readonly Control[], straye
           [...(answer === null ? [] : delivered), ...(wanted === "none" ? [] : [["submit", {}] as const])],
           campaign.limits.turns + 1,
         );
-        const done = await campaign.solveOnce(task, harness, { ...campaign.test, ...by }, kill, comparison);
+        const done = await campaign.solveOnce(task, harness, { ...tested, ...by }, kill, comparison);
         const failed: readonly string[] = {
           pass: [],
           fail: ["rejected"],
@@ -256,7 +254,13 @@ export function scriptedSeats(script: Script, graded: readonly Control[], straye
           );
         }
         return done;
-      },
+      };
+    return {
+      builder: scriptedBuilder(),
+      judge: scriptedJudge(),
+      setting: campaign.setting({ ...campaign.test, ...scripted([], 0) }),
+      solve: solving(campaign.test),
+      plain: solving({ ...campaign.test, side: "calibrate" }),
     };
   };
 }

@@ -1,6 +1,6 @@
 import { solveScore } from "../kernel/compare.ts";
 import type { Objective } from "../kernel/contract.ts";
-import { append, eventsOf, type LogEvent, readCompact, TRACE_KINDS } from "../kernel/log.ts";
+import { append, type LogEvent, readCompact, TRACE_KINDS } from "../kernel/log.ts";
 import { pendingDecision, poolOf } from "../kernel/reports.ts";
 import { calibrationsOf, marksOf, passed, proposalsOf, verdictsOf } from "../kernel/solves.ts";
 import { ROOM_GATE } from "../kernel/task.ts";
@@ -15,7 +15,7 @@ import { affords } from "./opening.ts";
 
 export type TaskTrial = (version: string, session: string, kill: AbortSignal | undefined) => Promise<void>;
 
-export const ROOM = { below: 0.9, solvedShare: 0.25, sessions: 4 } as const;
+export const ROOM = { below: 0.9, solvedShare: 0.25 } as const;
 const GATE = "task.gate";
 const TRIES = 2;
 
@@ -59,18 +59,6 @@ function solvedByPlain(events: readonly LogEvent[], objective: Objective | undef
       return score < ROOM.below ? [] : [{ version, score }];
     })
     .slice(Math.floor(target * ROOM.solvedShare));
-}
-
-export function sessionsWithoutRoom(events: readonly LogEvent[]): number {
-  const since = pendingDecision(events)?.after ?? events.length;
-  const returned = new Set(
-    eventsOf(events, GATE).flatMap(({ index, event: { data } }) =>
-      index > since && data.outcome === "refused" && data.gate !== 1 ? [data.version] : [],
-    ),
-  );
-  return new Set(
-    proposalsOf(events).flatMap(({ version, session }) => (returned.has(version) ? [session] : [])),
-  ).size;
 }
 
 export async function tryWritten(

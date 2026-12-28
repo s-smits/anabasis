@@ -22,7 +22,7 @@ Every campaign persists all state in a single append-only `log.jsonl` file (`AGE
    2. `exam`: unsettled exam runs before bounds because reading an exam bills nothing; drafting checks bounds first because drafting bills.
    3. `bound`: spent budget, consecutive provider crashes (`CRASHES_IN_A_ROW = 3`), improvement patience (`MAX_STALLED_ROUNDS`), or cap-short comparison. Under a spent budget, an already-read step promotes first because promotion bills nothing.
    4. `unfinished`: resume an in-progress comparison before starting new work.
-   5. `decision`: a frozen pair asks the Examiner for the tasks it still lacks, then compares the same two harnesses. It ends as `no-room` once `ROOM.sessions` writing sessions with returned tasks still leave too few (`src/campaign/room.ts`).
+   5. `decision`: a frozen pair asks the Examiner for the tasks it still lacks, then compares the same two harnesses. New tasks are tried and reviewed after each writing session (`readyNewTasks`). The pair ends as `no-room` once as many sessions in a row as the patience limit left no usable task and what they wrote was returned.
    6. `tasks`: pack intake, initial practice release, or the operator `tasks` word (after any waiting promotion so the Examiner writes for the new reference).
    7. `step`: promote the newest harness that read a step against the current reference.
    8. `no-room` / `build`: end when as many comparisons in a row as the patience limit left no scoring headroom; otherwise run Builder.

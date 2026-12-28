@@ -1,6 +1,5 @@
 import { calibrationsOf, passed, proposalsOf, ranUnder, recordCondition } from "../src/kernel/solves.ts";
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
-import { ROOM } from "../src/campaign/room.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { crashedRun, short } from "../src/campaign/admission.ts";
 import { isAblationPaused, pendingSignals } from "../src/campaign/opening.ts";
@@ -339,8 +338,8 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     expect(of(name, FINISHED).map(({ session }) => session)).toEqual(["b-1"]);
   });
 
-  it("compares only on tasks that leave a harness room to win, and ends without a comparison where the plain agent does them all", async () => {
-    const scored = async (stem: string, old: "none" | "pass") => {
+  it("compares only on tasks that leave a harness room to win, tries each session before the next, and ends without a comparison where the plain agent does them all", async () => {
+    const scored = async (stem: string, old: "none" | "pass", count = 6) => {
       const name = `${STEM}-${stem}`;
       names.push(name);
       const plain = fixtureDraft(TASKS);
@@ -363,17 +362,31 @@ describe.concurrent("live Builder and Examiner coordination", () => {
           COMPARE,
           ...IDLE,
         ]),
-        examine: supplying(6),
+        examine: supplying(count),
       });
       const [gates, tried] = [of(name, "task.gate"), calibrationsOf(logOf(name))];
       return { name, tried, returned: gates.filter(({ gate }) => gate === 3) };
     };
-    const [open, full] = await Promise.all([scored("room", "none"), scored("no-room", "pass")]);
+    const [open, full, parts] = await Promise.all([
+      scored("room", "none"),
+      scored("no-room", "pass"),
+      scored("room-in-parts", "none", 3),
+    ]);
     expect([open.tried.length, open.returned.length]).toEqual([6, 0]);
     expect(of(open.name, REPORTED)).toMatchObject([{ reading: "step" }]);
     expect(of(full.name, "campaign.ended")).toMatchObject([{ ending: "no-room" }]);
     expect(of(full.name, COMPARED)).toEqual([]);
-    expect(of(full.name, EXAMINED)).toHaveLength(ROOM.sessions);
+    expect(of(full.name, EXAMINED)).toHaveLength(4);
+    const order = logOf(parts.name).flatMap(({ kind, data }) =>
+      kind === "exam.started"
+        ? [data.session]
+        : kind === "referee.batch" || data.comparison === "x-1"
+          ? ["tried"]
+          : [],
+    );
+    expect(order.indexOf("tried")).toBeGreaterThan(order.indexOf("x-1"));
+    expect(order.indexOf("tried")).toBeLessThan(order.indexOf("x-2"));
+    expect(of(parts.name, REPORTED)).toMatchObject([{ reading: "step" }]);
     expect(full.returned).toHaveLength(full.tried.length - 1);
   });
 
@@ -1602,40 +1615,67 @@ describe.concurrent("a campaign's endings", () => {
     }
   });
 
-  it("attacks the tasks of a frozen pair first where a pause fell between writing and comparing them", async () => {
-    const name = `${STEM}-unread`;
-    const write = supplying(6);
-    const flags = await prepared(name);
-    const seated = builderScript(winning(), [CHANGE_GUIDE, COMPARE, ...IDLE]);
-    let now = Date.now();
-    const host = {
-      ...HOST,
-      now: () => now,
-      sleep: async () => {
-        now += 200_000;
-      },
-    };
-    await harnessBuilder(flags, {
-      seated,
-      host,
-      examine: async (request, wall) => {
-        append(logFile(name), "campaign.word", { word: "pause", after: "examined", base: 0 });
-        return write(request, wall);
-      },
-    });
-    expect([of(name, EXAMINED).length, of(name, "comparison.started").length]).toEqual([1, 0]);
-    const finish = ["finish_review", { report: "They hold." }] as const;
-    const reviewer = scripted([finish, finish]);
-    await harnessBuilder([...flags, "--moves", "2"], {
-      host,
-      seated: (campaign, given) => ({
-        ...seated(campaign, given),
-        practiceReviewer: { ...reviewer, effort: "medium" },
-      }),
-    });
-    const order = steps(name, [EXAMINED, "referee.batch", "comparison.started"]);
-    expect(order.slice(0, 4)).toEqual([EXAMINED, "referee.batch", "referee.batch", "comparison.started"]);
-  });
+  it.each([6, 3])(
+    "attacks the %i tasks of a frozen pair first where a pause fell after they were written",
+    async (count) => {
+      const name = `${STEM}-unread-${String(count)}`;
+      const write = supplying(count);
+      const flags = await prepared(name);
+      const seated = builderScript(winning(), [CHANGE_GUIDE, COMPARE, ...IDLE]);
+      let now = Date.now();
+      const host = {
+        ...HOST,
+        now: () => now,
+        sleep: async () => {
+          now += 200_000;
+        },
+      };
+      await harnessBuilder(flags, {
+        seated,
+        host,
+        examine: async (request, wall) => {
+          append(logFile(name), "campaign.word", { word: "pause", after: "examined", base: 0 });
+          return write(request, wall);
+        },
+      });
+      expect([of(name, EXAMINED).length, of(name, "comparison.started").length]).toEqual([1, 0]);
+      const finish = ["finish_review", { report: "They hold." }] as const;
+      const reviewer = scripted([finish, finish]);
+      await harnessBuilder([...flags, "--moves", "2"], {
+        host,
+        examine: write,
+        seated: (campaign, given) => ({
+          ...seated(campaign, given),
+          practiceReviewer: { ...reviewer, effort: "medium" },
+        }),
+      });
+      const order = steps(name, [EXAMINED, "referee.batch", "comparison.started"]);
+      expect(order.slice(0, 4)).toEqual(
+        count === 6
+          ? [EXAMINED, "referee.batch", "referee.batch", "comparison.started"]
+          : [EXAMINED, "referee.batch", EXAMINED],
+      );
+      if (count === 6) return;
+
+      const whole = `${name}-whole`;
+      const steady = scripted([{ wait: async () => null }, finish, finish]);
+      await harnessBuilder([...(await prepared(whole)), "--moves", "4"], {
+        host,
+        examine: supplying(count),
+        seated: (campaign, given) => ({
+          ...seated(campaign, given),
+          practiceReviewer: { ...steady, effort: "medium" },
+        }),
+      });
+      expect(steps(whole, [EXAMINED, "referee.batch", "comparison.started"]).slice(0, 5)).toEqual([
+        EXAMINED,
+        "referee.batch",
+        EXAMINED,
+        "referee.batch",
+        "comparison.started",
+      ]);
+    },
+  );
 
   it("has the missing tasks of a frozen pair written and compared before a restart wakes its Builder", async () => {
     const name = `${STEM}-restarted`;

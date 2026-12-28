@@ -395,7 +395,7 @@ export async function openCampaign(args: CampaignArgs) {
               sandbox: sandbox(task.checks),
             },
           ),
-        reviewTasks: (versions: readonly string[], mayReturn: boolean, kill: AbortSignal | undefined) =>
+        reviewTasks: (versions: readonly string[], kill: AbortSignal | undefined) =>
           reviewBatch(
             { ...reader, ...keyIfDefined("kill", kill) },
             {
@@ -408,7 +408,6 @@ export async function openCampaign(args: CampaignArgs) {
               sandbox: sandbox(checks),
             },
             versions,
-            mayReturn,
           ),
         reviewer: priceKey(reader.model),
         mark: (task: TaskPackage, asked: MarkRequest, kill: AbortSignal) =>

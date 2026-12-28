@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from "bun:test";
 import type { AuditorConfig } from "../src/audit/auditor.ts";
 import type { Plan } from "../src/campaign/admission.ts";
 import { flying } from "../src/campaign/opening.ts";
-import { fellShort, ROOM, sessionsWithoutRoom, type TaskTrial, tryWritten } from "../src/campaign/room.ts";
+import { fellShort, ROOM, type TaskTrial, tryWritten } from "../src/campaign/room.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import type { Objective } from "../src/kernel/contract.ts";
 import { append, eventsOf, read } from "../src/kernel/log.ts";
@@ -253,37 +253,38 @@ describe("room for a harness to win", () => {
     expect(c.tried.toSorted()).toEqual(["room-0", "room-1", "room-2"]);
   });
 
-  it("does not take a draft that failed its own checks for work without room", async () => {
+  it("writes on while sessions bring a task with room, and ends by what went wrong in a row of sessions that bring none", async () => {
     const c = campaign();
-    for (let session = 1; session <= ROOM.sessions + 1; session += 1) {
-      const version = `draft-${String(session)}`;
-      append(c.log, "task.proposed", {
-        version,
-        taskId: version,
-        session: `x-${String(session)}`,
-        family: "f",
-      });
-      append(c.log, "task.gate", { version, gate: 1, outcome: "refused", reason: "its answer fails" });
-    }
-    expect(sessionsWithoutRoom(read(c.log))).toBe(0);
-    expect(nextAction(read(c.log), PLAN)).toMatchObject({ move: "examine" });
-  });
-
-  it("ends the campaign once several writing sessions for one candidate left too little room", async () => {
-    const c = campaign();
-    for (let session = 1; session <= ROOM.sessions; session += 1) {
-      const events = read(c.log);
-      expect(nextAction(events, PLAN)).toMatchObject({ move: "examine" });
-      expect(sessionsWithoutRoom(events)).toBe(session - 1);
+    const next = () => nextAction(read(c.log), PLAN);
+    for (let session = 1; session <= 10; session += 1) {
+      expect(next()).toMatchObject({ move: "examine" });
       c.write(`x-${String(session)}`, {
         ...many(`easy-${String(session)}-`, 7, 1),
         [`room-${String(session)}`]: 0.5,
       });
       await c.ready();
     }
-    expect(nextAction(read(c.log), PLAN)).toMatchObject({ move: "end", ending: "no-room" });
-    c.write("x-9", many("found-", 12, 0.5));
-    await c.ready();
-    expect(nextAction(read(c.log), PLAN)).toMatchObject({ move: "compare" });
+    expect(c.held()).toHaveLength(15);
+    expect(next()).toMatchObject({ move: "compare" });
+
+    for (const ending of ["no-room", "exam"] as const) {
+      const dry = campaign();
+      dry.write("x-0", many("kept-", 6, 1));
+      await dry.ready();
+      for (let session = 1; session <= PLAN.patience; session += 1) {
+        expect(nextAction(read(dry.log), PLAN)).toMatchObject({ move: "examine" });
+        if (ending === "no-room") {
+          dry.write(`x-${String(session)}`, many(`easy-${String(session)}-`, 3, 1));
+          await dry.ready();
+          continue;
+        }
+        const version = `draft-${String(session)}`;
+        const row = { version, taskId: version, session: `x-${String(session)}`, family: "f" };
+        append(dry.log, "task.proposed", row);
+        append(dry.log, "task.gate", { version, gate: 1, outcome: "refused", reason: "its answer fails" });
+        append(dry.log, "exam.finished", { session: row.session, ended: "finished", held: [] });
+      }
+      expect(nextAction(read(dry.log), PLAN)).toMatchObject({ move: "end", ending });
+    }
   });
 });

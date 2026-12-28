@@ -18,9 +18,10 @@ single incumbent decision.
 ## Supply patience
 
 `idleSessions` (`scheduler.ts`) counts the Examiner sessions in a row since the frozen pair that added
-no task it can use. At `--patience` the campaign ends as `exam`. A session that was killed does not
+no task it can use. At `--patience` the campaign ends: as `no-room` where the plain agent or the
+Auditor returned what those sessions wrote, and otherwise as `exam`. A session that was killed does not
 count, and a usable new task starts the count again. As many comparisons in a row without headroom
-end it as `no-room`.
+also end it as `no-room`.
 
 ## Room before a comparison
 
@@ -28,5 +29,6 @@ On a `0` to `1` or marked scale the plain agent tries every new task of a frozen
 (`tryWritten`, `src/campaign/room.ts`). These solves are on the `calibrate` side, so no comparison,
 practice or price counts them. A task it scores `0.9` or more on goes back at gate `3`, except the
 first quarter of the target, which shows harm on work that needs no harness. The Auditor then rules
-on the gap in the others. After `4` Examiner sessions with returned tasks for one pair, and still
-fewer tasks than `poweredFloor` needs, the campaign ends as `no-room`.
+on the gap in the others. Both happen after every Examiner session of a pair, so the next session
+writes with the reasons for the returned tasks before it. The Auditor may return a task from any of
+these sessions.

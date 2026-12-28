@@ -36,7 +36,6 @@ import {
 import { affords } from "../campaign/opening.ts";
 
 export interface DraftAuditCase {
-  readonly canJudge?: boolean;
   readonly session: string;
   readonly pass?: number;
   readonly prompt: string;
@@ -109,12 +108,10 @@ const kindsOfWork = ({ checks, contract, tasks }: PriorDraftSnapshot): string =>
 function systemPromptOf({
   repaired,
   objective,
-  canJudge,
   hostDelivery,
 }: {
   readonly repaired: boolean;
   readonly objective: Contract["objective"];
-  readonly canJudge: boolean;
   readonly hostDelivery: boolean;
 }): string {
   const code = codeObjective(objective);
@@ -160,9 +157,7 @@ function systemPromptOf({
       : repaired
         ? []
         : [
-            canJudge
-              ? "This exam has no Judge. If an essential judgement was lost in drafting, show how a misleading answer could earn full credit."
-              : "This campaign has no Judge. Test verifiable consequences and put distinctions that require judgement alone in `summary`.",
+            "This exam has no Judge. If an essential judgement was lost in drafting, show how a misleading answer could earn full credit.",
           ]),
     "A `sound` verdict needs a conclusive probe on every example.",
     ...(own
@@ -410,7 +405,6 @@ export async function reviewDraft(reader: AuditorConfig, given: DraftAuditCase):
       system: systemPromptOf({
         repaired,
         objective: contract.objective,
-        canJudge: target.canJudge !== false,
         hostDelivery: isHostDeliveryDir(checks, contract.objective),
       }),
       opening: packet(target, examples),

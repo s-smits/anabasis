@@ -17,7 +17,6 @@ import {
   assertContinuable,
   BudgetExhausted,
   type ControlSignal,
-  draftObjectiveOf,
   draftRecord,
   flying,
   inFlight,
@@ -30,8 +29,7 @@ import {
 } from "#src/campaign/opening.ts";
 import { CRASHES_IN_A_ROW, tasksToAskFor } from "#src/campaign/scheduler.ts";
 import type { Session } from "#src/examiner/session.ts";
-import { checkerDigest, frozenChecker } from "#src/kernel/acceptance.ts";
-import { hasJudge } from "#src/kernel/contract.ts";
+import { checkerDigest } from "#src/kernel/acceptance.ts";
 import {
   append,
   CALL_KINDS,
@@ -71,7 +69,6 @@ import {
   type Campaign,
   capRead,
   COMPARISON_OPTIONS,
-  knownReviewer,
   type Seated,
   SESSION_OPTIONS,
   solved,
@@ -532,7 +529,7 @@ export function opened(
     throw new Error(
       `--${externalWebSearch ? "" : "no-"}external-web-search: solves already began; changing it mid-campaign breaks comparability`,
     );
-  const judged = !attended && resolvedSeats.reviewer !== null && knownReviewer(resolvedSeats.reviewer.model);
+  const judged = !attended && resolvedSeats.reviewer !== null;
   const rawSeed = values["seed-dir"] ?? was?.seedDir;
   const seedDir = rawSeed === undefined ? undefined : resolve(rawSeed);
   if (seedDir !== undefined && statSync(seedDir, { throwIfNoEntry: false })?.isDirectory() !== true)
@@ -560,8 +557,7 @@ export function opened(
   if (seats === "paid") {
     if (resolvedSeats.reviewer === null)
       throw new Error("name --reviewer: a paid campaign needs a Referee to rule its rejections");
-    if (frozenChecker(events) !== null && hasJudge(draftObjectiveOf(events)))
-      assertKnownReviewer(resolvedSeats.reviewer.model);
+    assertKnownReviewer(resolvedSeats.reviewer.model);
     if (resolvedSeats.examiner === null)
       throw new Error("name --examiner: a paid campaign needs an Examiner to write its tasks");
   }

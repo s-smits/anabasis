@@ -10,7 +10,6 @@ import { build, type BuildRequest, type Practised, sessionOnce } from "#src/buil
 import { publicView } from "#src/solver/prompt.ts";
 import type { AuditorConfig } from "#src/audit/auditor.ts";
 import { reviewWritten } from "#src/audit/batch.ts";
-import type { RubricLane } from "#src/examiner/draft.ts";
 import { markedLines } from "#src/examiner/record.ts";
 import {
   DEFAULT_LEVEL,
@@ -554,11 +553,8 @@ export function modelVendor(name: string): string | null {
   }
 }
 
-export const knownReviewer = (reviewer: string) => modelVendor(reviewer) !== null;
-export const rubricLaneOf = (reviewer: string | undefined): RubricLane =>
-  reviewer !== undefined && knownReviewer(reviewer) ? "judged" : "code-only";
 export function assertKnownReviewer(reviewer: string, prefix = ""): void {
-  if (!knownReviewer(reviewer)) {
+  if (modelVendor(reviewer) === null) {
     throw new Error(
       `${prefix}the reviewer ${reviewer} routes to an unknown vendor; name a first-party reviewer`,
     );

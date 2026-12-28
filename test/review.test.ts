@@ -1712,7 +1712,6 @@ console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: 
     await reviewDraft(
       scalarPromptSeat.reader,
       scalarPromptSeat.draftCase({
-        canJudge: false,
         contract: objectiveContract,
         verify: async (_t, _a, _sig, files) => {
           const { span } = reported(files);
@@ -1721,7 +1720,7 @@ console.log(JSON.stringify({ event: "result", result: { status: "ERROR", error: 
       }),
     );
     expect(scalarPromptSeat.sent[0]).toContain("of the larger absolute measure (higher values are worse)");
-    expect(scalarPromptSeat.sent[0]).toContain("This campaign has no Judge");
+    expect(scalarPromptSeat.sent[0]).toContain("This exam has no Judge");
     expect(scalarPromptSeat.sent[0]).toContain("Challenge any grading formula, even in the brief");
 
     const mixedContract: Contract = {

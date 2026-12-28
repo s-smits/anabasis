@@ -28,7 +28,7 @@ import {
   validTied,
 } from "../src/kernel/compare.ts";
 import { parseJsonAs } from "../src/meta/json-runtime.ts";
-import { assertKnownReviewer, knownReviewer, modelVendor, rubricLaneOf } from "../tools/campaign/round.ts";
+import { assertKnownReviewer, modelVendor } from "../tools/campaign/round.ts";
 
 const [JUDGE_STEP, TIE_BREAK_STEP] = [0.15, 0.05];
 const LINE = "Names each figure's source table and the year it covers.";
@@ -195,14 +195,8 @@ describe("the unified rubric", () => {
     expect(modelVendor("moonshotai-cn/kimi-k2")).toBe("moonshot");
     expect(modelVendor("kimi-coding/k2p5")).toBe("moonshot");
     expect(modelVendor("openrouter/auto")).toBeNull();
-    expect(knownReviewer("openrouter/auto")).toBe(false);
-    expect(knownReviewer("claude/claude-opus-5-5")).toBe(true);
-    expect(knownReviewer("openai-codex/gpt-6.1-sol")).toBe(true);
-    expect(rubricLaneOf("openrouter/auto")).toBe("code-only");
-    expect(rubricLaneOf(undefined)).toBe("code-only");
-    expect(rubricLaneOf("claude/claude-opus-5-5")).toBe("judged");
-    expect(rubricLaneOf("openai-codex/gpt-6.1-sol")).toBe("judged");
-    expect(() => assertKnownReviewer("claude/claude-opus-5-5")).not.toThrow();
+    for (const known of ["claude/claude-opus-5-5", "openai-codex/gpt-6.1-sol"])
+      expect(() => assertKnownReviewer(known)).not.toThrow();
     expect(() => assertKnownReviewer("openrouter/auto", "--admit-judge: ")).toThrow(
       "--admit-judge: the reviewer",
     );
@@ -214,8 +208,7 @@ describe("the unified rubric", () => {
       "cerebras/gpt-oss-120b",
     ]) {
       expect(modelVendor(reseller)).toBeNull();
-      expect(knownReviewer(reseller)).toBe(false);
-      expect(rubricLaneOf(reseller)).toBe("code-only");
+      expect(() => assertKnownReviewer(reseller)).toThrow("unknown vendor");
     }
   });
 });

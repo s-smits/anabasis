@@ -51,10 +51,10 @@ const quoted = remote ? source.split(":").slice(1).join(":").slice(0,-1) : "";
 const from = remote ? quoted.slice(1,-1).replaceAll("'\\\\''", "'") : source;
 const target = args.at(-1);
 const into = target.includes(":") ? target.split(":").slice(1).join(":").replace(/\\/$/, "").slice(1,-1) + "/" : target;
-const left = args.filter((arg) => arg.startsWith("--exclude=/") && arg !== "--exclude=/*");
-if (args.includes("-n")) { const real = Bun.spawnSync(["/usr/bin/rsync", "-a", "-n", "-c", "--itemize-changes", ...left, from + "/", into], {env: {...process.env, PATH: "/usr/bin:/bin"}}); process.stdout.write(real.stdout); process.exit(real.exitCode); }
+const filters = args.filter((arg) => arg.startsWith("--include=") || arg.startsWith("--exclude=") || arg === "--prune-empty-dirs");
+if (args.includes("-n")) { const real = Bun.spawnSync(["/usr/bin/rsync", "-a", "-n", "-c", "--itemize-changes", ...filters, from + "/", into], {env: {...process.env, PATH: "/usr/bin:/bin"}}); process.stdout.write(real.stdout); process.exit(real.exitCode); }
 if (process.env.FAKE_TRANSFER_FAIL === "1" || (process.env.FAKE_TRANSFER_FAIL_FROM !== undefined && from.includes(process.env.FAKE_TRANSFER_FAIL_FROM))) { mkdirSync(into, {recursive: true}); writeFileSync(into + "log.jsonl", "partial"); process.exit(23); }
-mkdirSync(into, {recursive: true}); const copied = Bun.spawnSync(["/usr/bin/rsync", "-a", ...args.filter((arg) => arg.startsWith("--include=") || arg.startsWith("--exclude=")), from + "/", into], {env: {...process.env, PATH: "/usr/bin:/bin"}}); process.stderr.write(copied.stderr); process.exit(copied.exitCode);`,
+mkdirSync(into, {recursive: true}); const copied = Bun.spawnSync(["/usr/bin/rsync", "-a", ...filters, from + "/", into], {env: {...process.env, PATH: "/usr/bin:/bin"}}); process.stderr.write(copied.stderr); process.exit(copied.exitCode);`,
   "git": `${RECORD}
 if (args.includes("fetch")) {
   const moving = fake("FAKE_FETCH_STARTS");

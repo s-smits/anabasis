@@ -478,7 +478,8 @@ describe.concurrent("the daily retire's host step", () => {
     expect([existsSync(there("over")), existsSync(here("runner", "over"))]).toEqual([true, false]);
     expect((await sweep({ EVAL_RUNNER: benchOn(undefined) })).code).toBe(0);
     expect([existsSync(there("over")), existsSync(here("runner", "over", LOG_FILE))]).toEqual([true, true]);
-    expect(readFileSync(here("here", "stale", "memory/note.txt"), "utf8")).toBe("kept");
+    expect(existsSync(here("here", "stale", LOG_FILE))).toBe(true);
+    expect(existsSync(here("here", "stale", "memory/note.txt"))).toBe(false);
     expect([existsSync(there("stale")), existsSync(here("runner", "stale"))]).toEqual([false, false]);
     const afterStale = {
       FAKE_CATALOGUE: JSON.stringify([
@@ -492,7 +493,8 @@ describe.concurrent("the daily retire's host step", () => {
     expect([unknown.code, unknown.err.includes("no host nowhere")]).toEqual([1, true]);
 
     const taken = await sweep({ ...afterStale, EVAL_RUNNER: benchOn("runner") });
-    expect(readFileSync(here("here", "over", "memory/note.txt"), "utf8")).toBe("kept");
+    expect(existsSync(here("here", "over", LOG_FILE))).toBe(true);
+    expect(existsSync(here("here", "over", "memory/note.txt"))).toBe(false);
     expect([existsSync(there("over")), existsSync(here("runner", "over"))]).toEqual([false, false]);
     for (const [name, at] of [
       ["resting", resting],
@@ -514,7 +516,7 @@ describe.concurrent("the daily retire's host step", () => {
     writeFileSync(there("apart", "late.txt"), "written since the copy");
     const extract = (act: "take" | "describe") =>
       made.runAsync(
-        `${snapshots} import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; await takeRetired(hostsOf()[0]!, "${act}");`,
+        `${snapshots} import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; await takeRetired(hostsOf()[0]!, "${act}", undefined, "whole");`,
         env,
       );
     const dry = await extract("describe");
@@ -528,6 +530,41 @@ describe.concurrent("the daily retire's host step", () => {
       true,
     ]);
     expect([existsSync(there("over")), existsSync(here("here", "over", LOG_FILE))]).toEqual([false, true]);
+  });
+  it("record-only take-over ignores non-record artifacts and empty states, blocks on record drift, and --whole copies folders", async () => {
+    const { made, there, here, listed } = ablation();
+    const clean = listed("clean", there);
+    const drift = listed("drift", there);
+    const full = listed("full", there);
+    mkdirSync(there("clean", "states/tree-0"), { recursive: true });
+    writeFileSync(there("clean", "states/tree-0/big.bin"), "artifact");
+    mkdirSync(there("clean", "examiner-home"), { recursive: true });
+    writeFileSync(there("clean", "examiner-home/scratch.txt"), "artifact");
+    mkdirSync(there("drift", "states/deliverables"), { recursive: true });
+    writeFileSync(there("drift", "states/deliverables/out.txt"), "v1");
+    const env = { FAKE_CATALOGUE: JSON.stringify([clean, drift]) };
+    const snapshots = 'import { takeRetired, syncRuns } from "REPOSITORY/tools/runs/snapshots.ts";';
+    expect((await made.runAsync(`${snapshots} await syncRuns([], { depth: "record" });`, env)).code).toBe(0);
+    expect(existsSync(here("runner", "clean", "states"))).toBe(false);
+    writeFileSync(there("drift", "launch-run-2.json"), '{"at":"2026-12-28T00:00:00Z","pid":9,"flags":[]}');
+    const taken = await made.runAsync(
+      `${snapshots} import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; await takeRetired(hostsOf()[0]!, "take");`,
+      env,
+    );
+    expect(taken.code).toBe(0);
+    expect([existsSync(there("clean")), existsSync(here("here", "clean", LOG_FILE))]).toEqual([false, true]);
+    expect(existsSync(here("here", "clean", "examiner-home"))).toBe(false);
+    expect(taken.out).toContain("runner drift: stays there, 1 paths differ from the copy here");
+    expect([existsSync(there("drift")), existsSync(here("here", "drift"))]).toEqual([true, false]);
+
+    const wholeEnv = { FAKE_CATALOGUE: JSON.stringify([full]), EVAL_RUNNER: benchOn("runner") };
+    const whole = await made.runAsync(
+      'import { retire } from "REPOSITORY/tools/runs/retire.ts"; await retire(["--whole", "--yes"]);',
+      wholeEnv,
+    );
+    expect(whole.code).toBe(0);
+    expect(readFileSync(here("here", "full", "memory/note.txt"), "utf8")).toBe("kept");
+    expect(existsSync(there("full"))).toBe(false);
   });
 });
 
@@ -554,7 +591,7 @@ describe.concurrent("a take-over of a campaign that installed packages", () => {
     expect(existsSync(here("runner", "over", "tree/lib/pkg"))).toBe(false);
     rmSync(here("runner", "apart", "tree/lib/pkg/extra.py"));
     const taken = await made.runAsync(
-      `${snapshots} import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; await takeRetired(hostsOf()[0]!, "take");`,
+      `${snapshots} import { hostsOf } from "REPOSITORY/tools/runs/host-config.ts"; await takeRetired(hostsOf()[0]!, "take", undefined, "whole");`,
       env,
     );
     expect(taken.out).toContain("runner apart: stays there, 1 paths differ from the copy here");

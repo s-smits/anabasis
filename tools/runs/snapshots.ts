@@ -117,6 +117,7 @@ const PACKAGED = `python3 -I -c ${quoted(PACKAGE_PATHS)} ${DERIVED_LIST.map(quot
 const FIND_FILES = `find . \\( -type d \\( ${DERIVED_LIST.map((name) => `-name ${quoted(name)}`).join(" -o ")} \\) -prune -exec printf '%s/\\0' {} + \\) -o ! -type d -print0`;
 const DELIVERED = join("states", DELIVERABLES.folder);
 const RECORD = [
+  "--prune-empty-dirs",
   "--include=/log.jsonl",
   "--include=/states/",
   `--exclude=/${DELIVERED}/in-*`,
@@ -515,7 +516,12 @@ export async function fetchBenches(): Promise<string[]> {
   return copied;
 }
 
-export async function takeRetired(host: Host, act: "take" | "describe", before?: number): Promise<void> {
+export async function takeRetired(
+  host: Host,
+  act: "take" | "describe",
+  before?: number,
+  depth: Depth = "record",
+): Promise<void> {
   const archive = archiveOf(runtimeProcess.cwd());
   const [answer] = await asked(["catalogue"], [host]);
   const failed: string[] = [];
@@ -528,6 +534,7 @@ export async function takeRetired(host: Host, act: "take" | "describe", before?:
     if (!isArchived(run) || run.open || run.kept || run.bytes === null || held === undefined) continue;
     if (before !== undefined && (fileStat(join(held, LOG_FILE))?.mtimeMs ?? Infinity) > before) continue;
     try {
+      const scope = depth === "record" ? RECORD : (await filesOf(host, from)).left.map(leaving);
       const differing = (
         await rsync(
           `${sideOf(host, from)}/`,
@@ -536,7 +543,7 @@ export async function takeRetired(host: Host, act: "take" | "describe", before?:
           "-c",
           "--itemize-changes",
           ...EXCLUDED,
-          ...(await filesOf(host, from)).left.map(leaving),
+          ...scope,
         )
       )
         .split("\n")

@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from "bun:test";
 import type { AuditorConfig } from "../src/audit/auditor.ts";
 import type { Plan } from "../src/campaign/admission.ts";
 import { flying } from "../src/campaign/opening.ts";
-import { fellShort, ROOM, sessionsWithoutRoom, tryWritten } from "../src/campaign/room.ts";
+import { fellShort, ROOM, sessionsWithoutRoom, type TaskTrial, tryWritten } from "../src/campaign/room.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import type { Objective } from "../src/kernel/contract.ts";
 import { append, eventsOf, read } from "../src/kernel/log.ts";
@@ -13,7 +13,7 @@ import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
 import { isNumber, keyIfDefined } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { type Campaign, type Seats, trialOf } from "../tools/campaign/round.ts";
+import { type Campaign, readyNewTasks, type Seats, trialOf } from "../tools/campaign/round.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
 
 const root = mkdtempSync(join(tmpdir(), "ana-room-"));
@@ -36,7 +36,7 @@ const PLAN: Plan = {
   promotions: null,
 };
 
-type Outcome = number | "fail" | "non-result" | { readonly share: number; readonly code?: number };
+type Outcome = number | "fail" | "non-result" | "check" | { readonly share: number; readonly code?: number };
 
 function campaign(options: { readonly frozen?: boolean; readonly dollars?: number } = {}) {
   const { frozen = true, dollars } = options;
@@ -48,9 +48,38 @@ function campaign(options: { readonly frozen?: boolean; readonly dollars?: numbe
   const outcomes = new Map<string, readonly Outcome[]>();
   const tried: string[] = [];
   let solves = 0;
+  const trial: TaskTrial = async (version, comparison) => {
+    tried.push(version);
+    await flying(log, () => Bun.sleep(5));
+    const [outcome = "non-result", ...later] = outcomes.get(version) ?? [];
+    if (later.length > 0) outcomes.set(version, later);
+    const condition = { ...conditionOf(version, STARTER), side: "calibrate" as const };
+    const id = hashJsonValue(condition);
+    const solve = `s-${String((solves += 1))}`;
+    append(log, "condition.recorded", { id, condition: requireJsonValue(condition) });
+    append(log, "solve.started", { solve, condition: id, comparison });
+    const passed = outcome !== "fail" && outcome !== "non-result" && outcome !== "check";
+    if (passed)
+      append(log, "verdict", {
+        solve,
+        kind: "pass",
+        ...keyIfDefined("objective", isNumber(outcome) ? outcome : outcome.code),
+      });
+    append(log, "solve.finished", {
+      solve,
+      ending:
+        outcome === "check"
+          ? { outcome: "non-result", kind: "check" }
+          : { outcome: passed ? "pass" : outcome },
+      billed: 1,
+    });
+    if (passed && !isNumber(outcome))
+      append(log, "referee.marks", { solve, comparison, share: outcome.share, marks: [] });
+  };
   return {
     log,
     tried,
+    trial,
     write(session: string, tasks: Readonly<Record<string, Outcome | readonly Outcome[]>>) {
       append(log, "exam.started", { session });
       for (const [version, outcome] of Object.entries(tasks)) {
@@ -61,40 +90,7 @@ function campaign(options: { readonly frozen?: boolean; readonly dollars?: numbe
       append(log, "exam.finished", { session, ended: "finished", held: Object.keys(tasks) });
     },
     ready: (objective: Objective | undefined = CODE, target = 20, kill?: AbortSignal, concurrency = 1) =>
-      tryWritten(
-        {
-          log,
-          objective,
-          target,
-          concurrency,
-          trial: async (version, comparison) => {
-            tried.push(version);
-            await flying(log, () => Bun.sleep(5));
-            const [outcome = "non-result", ...later] = outcomes.get(version) ?? [];
-            if (later.length > 0) outcomes.set(version, later);
-            const condition = { ...conditionOf(version, STARTER), side: "calibrate" as const };
-            const id = hashJsonValue(condition);
-            const solve = `s-${String((solves += 1))}`;
-            append(log, "condition.recorded", { id, condition: requireJsonValue(condition) });
-            append(log, "solve.started", { solve, condition: id, comparison });
-            const passed = outcome !== "fail" && outcome !== "non-result";
-            if (passed)
-              append(log, "verdict", {
-                solve,
-                kind: "pass",
-                ...keyIfDefined("objective", isNumber(outcome) ? outcome : outcome.code),
-              });
-            append(log, "solve.finished", {
-              solve,
-              ending: { outcome: passed ? "pass" : outcome },
-              billed: 1,
-            });
-            if (passed && !isNumber(outcome))
-              append(log, "referee.marks", { solve, comparison, share: outcome.share, marks: [] });
-          },
-        },
-        kill,
-      ),
+      tryWritten({ log, objective, target, concurrency, trial }, kill),
     held: () => poolOf(read(log)).frontier,
     reasons: () =>
       eventsOf(read(log), "task.gate").flatMap(({ event: { data } }) =>
@@ -208,6 +204,46 @@ describe("room for a harness to win", () => {
     silent.write("x-1", { a: "non-result" });
     await expect(silent.ready()).rejects.toThrow("no result on 1 new task in 2 tries");
     expect(silent.held()).toEqual(["a"]);
+  });
+
+  it("returns a task whose scorer breaks down on the plain agent's answer, and goes on with the others", async () => {
+    const c = campaign();
+    c.write("x-1", { a: "check", b: 0.3 });
+    expect(await c.ready()).toBe(true);
+    expect([c.tried, c.held()]).toEqual([["a", "b", "a"], ["b"]]);
+    expect(c.reasons()).toEqual([["a", "The scorer broke down on the plain agent's answer"]]);
+    const mixed = campaign();
+    mixed.write("x-1", { a: "check", b: "non-result" });
+    await expect(mixed.ready()).rejects.toThrow("no result on 1 new task in 2 tries");
+  });
+
+  it("has the Auditor read what stays, and a repaired task tried and read again, before the Examiner writes", async () => {
+    const c = campaign();
+    c.write("x-1", { a: 0.95, b: 0.96, c: 0.4 });
+    const seen: string[][] = [];
+    const reviewTasks = async (versions: readonly string[]) => {
+      seen.push([...versions]);
+      if (versions.includes("c")) {
+        append(c.log, "task.state", { version: "c", state: "refused", session: "x-1" });
+        c.write("x-1", { mended: 0.5 });
+        append(c.log, "referee.repair", { task: "id-c", from: "c", to: "mended" });
+      }
+      const reviewed = versions.filter((version) => version !== "c");
+      append(c.log, "referee.batch", { reviewed, returned: 0 });
+    };
+    const ready = () =>
+      readyNewTasks(
+        { log: c.log, contract: { rules: [], scope: "", conventions: "", objective: CODE } },
+        { named: { limits: { concurrency: 1 } }, target: 4 },
+        { tryTask: c.trial, reviewTasks },
+      );
+    expect(await ready()).toBe(true);
+    expect([c.held(), seen]).toEqual([
+      ["a", "mended"],
+      [["a", "c"], ["mended"]],
+    ]);
+    expect(c.tried).toEqual(["a", "b", "c", "mended"]);
+    expect(await ready()).toBe(false);
   });
 
   it("tries every task on a budget that affords fewer solves at once than the setting asks for", async () => {

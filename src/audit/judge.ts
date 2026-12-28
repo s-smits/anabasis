@@ -403,7 +403,7 @@ export async function markAnswer(reader: AuditorConfig, given: MarkCase): Promis
     comparison,
     task: task.taskId,
     solve,
-    ...keyIfDefined("shown", given.shown),
+    ...(given.shown === undefined ? {} : { shown: given.shown && marks !== undefined }),
     extracts: answer.extracts,
     marks: (marks ?? []).map((mark) => ({ ...mark })),
     share: marks === undefined ? null : shareMet(points, met),

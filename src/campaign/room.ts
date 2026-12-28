@@ -4,6 +4,7 @@ import { append, eventsOf, type LogEvent, readCompact, TRACE_KINDS } from "../ke
 import { pendingDecision, poolOf } from "../kernel/reports.ts";
 import { calibrationsOf, marksOf, passed, proposalsOf, verdictsOf } from "../kernel/solves.ts";
 import { ROOM_GATE } from "../kernel/task.ts";
+import { checkCouldNotRun } from "../kernel/solve.ts";
 import { objectiveOf } from "../kernel/verify.ts";
 import { asString } from "../meta/json-shape.ts";
 import { asError } from "../meta/process.ts";
@@ -106,22 +107,28 @@ export async function tryWritten(
     const tried = plainTries(events, objective);
     const open = newTasks(events).filter((version) => !tried.has(version));
     const writer = new Map(proposalsOf(events).map(({ version, session }) => [version, session]));
+    const refuse = (version: string, reason: string) => {
+      append(log, GATE, { version, gate: ROOM_GATE, outcome: "refused", reason });
+      append(log, "task.state", { version, state: "refused", session: asString(writer.get(version)) });
+    };
     if (open.length === 0) {
       const returned = solvedByPlain(events, objective, target);
-      for (const { version, score } of returned) {
-        const session = asString(writer.get(version));
-        append(log, GATE, {
+      for (const { version, score } of returned)
+        refuse(
           version,
-          gate: ROOM_GATE,
-          outcome: "refused",
-          reason: `No room: the plain agent, with no harness, already does this work well (${score.toFixed(2)} of 1 on its first try)`,
-        });
-        append(log, "task.state", { version, state: "refused", session });
-      }
+          `No room: the plain agent, with no harness, already does this work well (${score.toFixed(2)} of 1 on its first try)`,
+        );
       return tries.size > 0 || returned.length > 0;
     }
     if (stopped()) return tries.size > 0;
-    const silent = open.filter((version) => (tries.get(version) ?? 0) >= TRIES);
+    const crashed = new Set(
+      calibrationsOf(events).flatMap(({ ending, under }) => (checkCouldNotRun(ending) ? [under.task] : [])),
+    );
+    const spent = open.filter((version) => tries.get(version) === TRIES);
+    const silent = spent.filter((version) => !crashed.has(version));
+    for (const version of spent)
+      if (crashed.has(version)) refuse(version, "The scorer broke down on the plain agent's answer");
+    if (silent.length === 0 && spent.length > 0) continue;
     if (silent.length > 0)
       throw new Error(
         `the plain agent brought no result on ${plural(silent.length, "new task")} in ${String(TRIES)} tries`,

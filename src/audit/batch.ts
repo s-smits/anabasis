@@ -62,6 +62,7 @@ interface Target {
   readonly answer: JsonValue;
   readonly files: readonly AnswerFile[];
   readonly returns: boolean;
+  readonly repaired: boolean;
   readonly extras?: { readonly plain: Pick<Target, "answer" | "files"> };
   readonly gap?: string;
   readonly originalTask: Task;
@@ -150,6 +151,10 @@ function penTools(given: BatchReview, targets: readonly Target[], mayReturn: boo
     }),
     execute: async ({ task: slot, why }, _api, context) => {
       const target = targetOf(slot);
+      if (target.repaired)
+        throw new Error(
+          `${slot} was repaired before, and the plain agent still fell short: keep it with its error named in \`plainErrors\`, or set it aside`,
+        );
       const next: Task = { ...target.task, hidden: hiddenAsEdited(cwd, slot) };
       if (contentOf(next) === contentOf(target.task))
         throw new Error(`\`hidden\` in case/${slot}/task.json has not changed`);
@@ -245,7 +250,6 @@ function commit(
       });
       append(log, "task.gate", { version: next, gate: 1, outcome: "passed" });
       append(log, "referee.repair", { reader, task: taskId, from: version, to: next, why: repair.why });
-      if (gap === undefined || error !== "") standing.push(next);
       lines.push(`Repaired ${taskId}: ${repair.why}`);
     }
   }
@@ -255,10 +259,16 @@ function commit(
 const reviewedTasks = (events: readonly LogEvent[]): Set<string> =>
   new Set(eventsOf(events, REVIEWED).flatMap(({ event: { data } }) => asStrings(data.reviewed)));
 
-export function toReview(log: string): string[] {
+const repairedTasks = (events: readonly LogEvent[]): Set<unknown> =>
+  new Set(eventsOf(events, "referee.repair").map(({ event: { data } }) => data.to));
+
+export function toReview(log: string, objective: Contract["objective"]): string[] {
   const events = readCompact(log, TRACE_KINDS);
-  const known = reviewedTasks(events);
-  return poolOf(events).frontier.filter((version) => !known.has(version));
+  const [known, repaired] = [reviewedTasks(events), repairedTasks(events)];
+  const short = fellShort(events, objective);
+  return poolOf(events).frontier.filter(
+    (version) => !known.has(version) && (!repaired.has(version) || short.has(version)),
+  );
 }
 
 export type TaskReview = (
@@ -268,7 +278,7 @@ export type TaskReview = (
 ) => Promise<void>;
 
 export async function reviewWritten(
-  log: string,
+  { log, objective }: { readonly log: string; readonly objective: Contract["objective"] },
   reviewTasks: TaskReview | undefined,
   kill?: AbortSignal,
 ): Promise<boolean> {
@@ -314,7 +324,7 @@ export async function reviewWritten(
   };
   const stopped = () => kill?.aborted === true || !affords(log, 1);
   for (let tries = 0; ; tries += 1) {
-    const open = toReview(log);
+    const open = toReview(log, objective);
     if (open.length === 0) return tries > 0;
     const size = BATCH.sizes[tries];
     if (size === undefined) {
@@ -346,7 +356,7 @@ function targetsOf(log: string, versions: readonly string[], objective: Contract
     };
   };
   const rows = new Map(proposalsOf(events).map((row) => [row.version, row] as const));
-  const practised = releasedFamiliesOf(events);
+  const [practised, repaired] = [releasedFamiliesOf(events), repairedTasks(events)];
   return versions.flatMap((version) => {
     const { task, session = null } = rows.get(version) ?? {};
     const witness = acceptedAnswers(events, version, log, () => false).at(0);
@@ -362,6 +372,7 @@ function targetsOf(log: string, versions: readonly string[], objective: Contract
             answer: witness.answer,
             files: readAnswerFiles(log, witness.files),
             returns: practised.has(canonicalFamily(task.family)),
+            repaired: repaired.has(version),
             ...plainOf(version),
           },
         ];
@@ -428,7 +439,7 @@ export async function reviewBatch(
             system: systemOf(judged, mayReturn, gaps.length > 0),
             opening: [
               `The operator's brief:\n${given.prompt}`,
-              `The tasks:\n${targets.map(({ slot, task, returns }) => `- case/${slot}/ (${task.family}${returns ? ", returns to practised work" : ""})`).join("\n")}`,
+              `The tasks:\n${targets.map(({ slot, task, returns, repaired }) => `- case/${slot}/ (${task.family}${returns ? ", returns to practised work" : ""}${repaired ? ", repaired before: keep it or set it aside" : ""})`).join("\n")}`,
               ...(gaps.length === 0
                 ? []
                 : [
@@ -461,7 +472,12 @@ export async function reviewBatch(
   }
   const finished = (targets.length < 2 && !budgetStopped) || closing.report !== undefined;
   if (finished && closing.report === undefined)
-    for (const target of gaps) target.returned ??= "Nobody could show what the plain agent got wrong here.";
+    for (const target of targets)
+      if (taskVersion(given.pack(target.task)) === target.version)
+        target.returned ??=
+          target.gap === undefined
+            ? "The review ended before anybody had finished attacking this task."
+            : "Nobody could show what the plain agent got wrong here.";
   const { standing, lines } = commit(given, id, targets, finished, closing.errors);
   const covered = new Set(targets.map(({ version }) => version));
   const message = [...lines, closing.report].filter(isString).join("\n");

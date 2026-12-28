@@ -5,6 +5,7 @@ import {
   longRested,
   promptDrift,
   stepOf,
+  unfrozen,
 } from "#skills/run-improvement-campaign/scripts/wri2p2.ts";
 import { pulse } from "#tools/runs/pulse.ts";
 import { promptOpeningOf, type Run } from "#tools/runs/registry.ts";
@@ -141,6 +142,20 @@ describe("the step a run is due", () => {
     );
     expect(stepOf({ ...row, compared: 0 }, null, read)).toBeNull();
     expect(stepOf(row, "13.0 h since opening", read)).toBeNull();
+  });
+
+  it("asks to look once a drafting session ended without an accepted exam, until one is accepted", () => {
+    const drafted = (count: number) => [
+      opening(),
+      ...Array.from({ length: count }, (_, idx) => event(idx + 1, "draft.finished")),
+    ];
+    const line = (events: LogEvent[]) => stepOf({ ...row, compared: 0 }, unfrozen(events), read);
+    expect(line(drafted(0))).toBeNull();
+    expect(line(drafted(1))).toBe(
+      "look · r1 · 1 drafting session ended without an accepted exam, no comparison yet",
+    );
+    expect(line(drafted(2))).toContain("2 drafting sessions ended");
+    expect(line([...drafted(2), event(3, "contract.frozen")])).toBeNull();
   });
 
   it("asks a rested run for its open forecasts, says when it can read none, and is quiet once they are settled", () => {

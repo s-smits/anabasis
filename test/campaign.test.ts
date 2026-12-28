@@ -341,7 +341,7 @@ describe("a campaign", () => {
     const notes = eventsOf(read(log), "referee.practice").map(({ event }) => event.data);
     const fault = treeFault(REPO);
     expect(notes.map(({ crash, turns }) => [crash, turns])).toEqual(
-      Array.from({ length: 6 }, () => [fault, fault === null ? 1 : 0]),
+      Array.from({ length: 3 }, () => [fault, fault === null ? 1 : 0]),
     );
   });
 

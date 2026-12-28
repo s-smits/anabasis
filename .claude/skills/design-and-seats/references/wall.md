@@ -15,18 +15,13 @@ hidden values. Held-out feedback stays one tally, never which tasks a candidate 
 into practised and new kinds is for the operator, because it changes with the task that was won.
 
 The Examiner has no channel to the Builder. Older versions offered one, and the five campaigns read
-for this on 24 December 2026 never used it. The Practice Auditor has `send_message` across two
-isolated persistent conversations: `auditor/work` and `auditor/exam`. The work part writes to the
+for this on 24 December 2026 never used it. The Practice Auditor has `send_message` to the
 Builder alone. It opens both harnesses, the listed solves on released tasks with their delivered
 files, and `read_trace` (with compared solve outcomes withheld), never the scorer, points or hidden
 values. The comparison’s tally stays out as well: beside the delivered files it would show what the
-Judge prefers.
-
-The exam part writes to the Examiner alone and has its own conversation history under `auditor/exam`,
-never inheriting the work part’s transcript or messages. It sees the reference’s delivered work and
-scores (`plain-answers/`), the scorer, points and hidden values of released tasks (which the Examiner
-already owns), and no harnesses, `solveLines` or `read_trace`. Neither part reads Examiner
-deliberations, private rulings or unreleased tasks, and `practiceAdvice` rejects cross-part senders.
+Judge prefers. It reads no Examiner deliberations, private rulings or unreleased tasks. The Auditor
+that reviews new tasks sees their keys and writes to the Examiner alone. `practiceAdvice` keeps the
+messages of an older campaign’s exam part from the Builder.
 Treat a message as advice, never as a ruling.
 
 Hold message text and budget fixed in Rule 3 tests. Varying a hidden value, check, Judge criterion

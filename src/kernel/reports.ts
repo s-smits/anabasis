@@ -284,6 +284,21 @@ export function releasedFamiliesOf(
   return released;
 }
 
+export function shownFamiliesOf(events: readonly LogEvent[], upTo = events.length): Set<string> {
+  const families = familiesOf(events);
+  const shown = new Set(
+    eventsOf(events, "referee.marks", upTo).flatMap(({ event: { data } }) =>
+      data.shown === true ? [data.solve] : [],
+    ),
+  );
+  return new Set(
+    practiceRan(events, upTo).flatMap(({ id, under }) => {
+      const family = families.get(under.task);
+      return shown.has(id) && hasText(family) ? [canonicalFamily(family)] : [];
+    }),
+  );
+}
+
 export const freshIncumbent = (events: readonly LogEvent[], upTo = events.length): boolean =>
   eventsOf(events, "campaign.opened", upTo).at(-1)?.event.data.freshIncumbent === true;
 
@@ -390,11 +405,13 @@ function computePool(events: readonly LogEvent[], upTo = events.length) {
   const awaitingReview = [...awaiting].filter((v) => heldSet.has(v));
   const families = familiesOf(events);
   const releases = releasedFamiliesOf(events, families, upTo);
+  const shown = shownFamiliesOf(events, upTo);
   const proposed = new Map(
     eventsOf(events, "task.proposed", upTo).map(({ index, event }) => [event.data.version, index]),
   );
   const frontier = held.filter((task) => {
-    const closed = releases.get(canonicalFamily(families.get(task) ?? "")) ?? -1;
+    const family = canonicalFamily(families.get(task) ?? "");
+    const closed = shown.has(family) ? Infinity : (releases.get(family) ?? -1);
     return !awaiting.has(task) && !prior.has(task) && closed < (proposed.get(task) ?? 0);
   });
   return {

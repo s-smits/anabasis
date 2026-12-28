@@ -3,22 +3,21 @@ import {
   differenceOf,
   type ObjectiveRule,
   objectiveScoreDelta,
-  type Paired,
+  solveScore,
   testOf,
   TIE_TOLERANCE,
-  unsolved,
-  validTied,
 } from "../kernel/compare.ts";
 import { codeObjective, type Contract, hasJudge } from "../kernel/contract.ts";
 import type { LogEvent } from "../kernel/log.ts";
 import { poolOf, type practiceRecords } from "../kernel/reports.ts";
 import type { Ending } from "../kernel/solve.ts";
-import type { Solve, verdictsOf } from "../kernel/solves.ts";
+import type { MarkedAnswer, Solve, verdictsOf } from "../kernel/solves.ts";
 import { type Call, isHighToolErrorRate } from "../kernel/trace.ts";
 import { objectiveOf, scoresOf } from "../kernel/verify.ts";
 import { asNumber, asRecord, isNumber, isString } from "../meta/json-shape.ts";
 import { clockText, mean, plural, pushTo } from "../meta/text.ts";
 import { short } from "../campaign/admission.ts";
+import { judgeWeightsFor } from "../campaign/comparison.ts";
 import { tokensWritten } from "../campaign/summary.ts";
 import { measuredClause } from "./prompt.ts";
 import type { PracticeTask } from "./session.ts";
@@ -162,14 +161,19 @@ function itemDeltaText(
     : ` Items vs reference${pair.repeated && fewest < 2 ? " (under 2 valid observations per arm; weak evidence)" : ""}: ${parts.join(", ")}.`;
 }
 
-function practiceOutcome({ objective }: Contract, pair: Paired, diff: number): string {
-  if (!hasJudge(objective)) return dirOf(diff);
-  if (unsolved(pair)) return "Neither valid, quality unassessed";
-  if (!validTied(pair)) return `Validity ${dirOf(diff)}, quality unassessed`;
-  if (codeObjective(objective) !== undefined) return `Code ${dirOf(diff)}, qualitative work unassessed`;
-  return pair.old.every(Boolean)
-    ? "Both valid, quality unassessed"
-    : "Equal validity rates, quality unassessed";
+function scoringOf(
+  { objective }: Pick<Contract, "objective">,
+  { verdicts, marks }: { readonly verdicts: Verdicts; readonly marks: ReadonlyMap<string, MarkedAnswer> },
+) {
+  const judge = judgeWeightsFor(objective);
+  const scoreOf = (solve: string) =>
+    solveScore(judge, objectiveOf(verdicts.get(solve)?.checker), marks.get(solve)?.share ?? null);
+  return {
+    judged: judge !== undefined,
+    rule: judge === undefined ? codeObjective(objective) : UNIT_RULE,
+    scoreOf,
+    read: (solve: string, valid: boolean) => judge === undefined || !valid || scoreOf(solve) !== null,
+  };
 }
 
 const passedIn = (solves: ReadonlyMap<string, Solve>) => (id: string) =>
@@ -185,37 +189,38 @@ export function pairedSummary(
   folded: {
     readonly practice: ReturnType<typeof practiceRecords>;
     readonly verdicts: Verdicts;
+    readonly marks: ReadonlyMap<string, MarkedAnswer>;
     readonly solves: ReadonlyMap<string, Solve>;
   },
   under: "harness" | "reference",
 ) {
   const [refDigest, { practice }, digests] = [context.referenceDigest, folded, new Set<string>()];
-  const { objective } = context.contract;
-  const rule = codeObjective(objective);
-  const codeItems = (rule?.items ?? []).map(({ id }) => id);
+  const { rule, scoreOf, read } = scoringOf(context.contract, folded);
+  const codeItems = (codeObjective(context.contract.objective)?.items ?? []).map(({ id }) => id);
   const passOf = passedIn(folded.solves);
-  const measureOf = (id: string) => objectiveOf(folded.verdicts.get(id)?.checker);
   const pairOf = (task: string, old: readonly string[], fresh: readonly string[]) => ({
     task,
     old: old.map(passOf),
     fresh: fresh.map(passOf),
     ...(rule === undefined
       ? {}
-      : { objective: { ...rule, old: old.map(measureOf), fresh: fresh.map(measureOf) } }),
+      : { objective: { ...rule, old: old.map(scoreOf), fresh: fresh.map(scoreOf) } }),
   });
   const pairs = new Map<string, { old: string[]; fresh: string[]; result: string; repeated: boolean }>();
   const [repeatedDiffs, singleDiffs, aaDiffs]: [number[], number[], number[]] = [[], [], []];
   for (const { version } of context.tasks) {
     if (context.faulty.has(version)) continue;
     const candidate = practice.candidateFor(version, under === "reference");
-    const old = practice.records.get(version)?.get(refDigest)?.solves ?? [];
-    if (candidate === null || old.length === 0) continue;
+    const readIn = (solves: readonly string[] = []) => solves.filter((id) => read(id, passOf(id)));
+    const old = readIn(practice.records.get(version)?.get(refDigest)?.solves);
+    const fresh = readIn(candidate?.solves);
+    if (candidate === null || old.length === 0 || fresh.length === 0) continue;
     digests.add(candidate.digest);
-    const [fresh, repeated] = [candidate.solves, old.length >= 2 && candidate.solves.length >= 2];
+    const repeated = old.length >= 2 && fresh.length >= 2;
     const pair = pairOf(version, old, fresh);
     const diff = differenceOf(pair);
     (repeated ? repeatedDiffs : singleDiffs).push(diff);
-    pairs.set(version, { old, fresh, result: practiceOutcome(context.contract, pair, diff), repeated });
+    pairs.set(version, { old, fresh, result: dirOf(diff), repeated });
     if (old.length >= 2) {
       aaDiffs.push(
         differenceOf(
@@ -250,14 +255,9 @@ export function pairedSummary(
     fresh - old > 1e-9 ? [taskIds.get(version) ?? version] : [],
   );
   const prefix = "Paired vs reference";
-  const scope = !hasJudge(objective)
-    ? ""
-    : rule === undefined
-      ? "Validity only. Quality unassessed. "
-      : "Validity and code only. Qualitative work unassessed. ";
   const tally = (label: string, values: readonly number[]) => {
     const { wins, losses, ties } = testOf(values);
-    return `${label}: ${String(wins)} won, ${String(losses)} lost, ${String(ties)} ${scope && rule === undefined ? "level on validity" : "tied"}`;
+    return `${label}: ${String(wins)} won, ${String(losses)} lost, ${String(ties)} tied`;
   };
   const summary = [
     repeatedDiffs.length === 0
@@ -285,7 +285,7 @@ export function pairedSummary(
         ? ""
         : `${prefix}: ${entry.result}${entry.repeated ? "" : " (under 2 solves per arm; weak evidence)"}.${itemDeltaText(folded.verdicts, entry, codeItems)}`;
     },
-    summary: digests.size === 1 ? `${scope}${summary.join("; ")}.` : scope.trim(),
+    summary: digests.size === 1 ? `${summary.join("; ")}.` : "",
   };
 }
 
@@ -428,6 +428,7 @@ export function freshReadingSummary(input: {
   }[];
   readonly solves: ReadonlyMap<string, Solve>;
   readonly verdicts: Verdicts;
+  readonly marks: ReadonlyMap<string, MarkedAnswer>;
   readonly calls: ReadonlyMap<string, readonly Call[]>;
   readonly programUsage: string | null;
   readonly modules: readonly string[];
@@ -440,6 +441,7 @@ export function freshReadingSummary(input: {
     pairs,
     solves,
     verdicts,
+    marks,
     calls,
     programUsage,
     modules,
@@ -481,25 +483,22 @@ export function freshReadingSummary(input: {
     hit > 0 ? [`module ${mod} imported in ${String(hit)} of ${String(n)}`] : [],
   );
   const unimported = unimportedOf(new Set(modHits.flatMap(([mod, hit]) => (hit > 0 ? [mod] : []))));
-  const rule = hasJudge(contract.objective) ? undefined : codeObjective(contract.objective);
-  const codeLine =
-    rule === undefined
+  const { judged, rule, scoreOf, read } = scoringOf(contract, { verdicts, marks });
+  const scored = pairs.filter((p) => read(p.freshSolve, p.freshPassed) && read(p.oldSolve, p.oldPassed));
+  const scoreLine =
+    rule === undefined || scored.length === 0
       ? null
       : (() => {
-          const diffs = pairs.map((p) =>
+          const diffs = scored.map((p) =>
             differenceOf({
               task: p.version,
               old: [p.oldPassed],
               fresh: [p.freshPassed],
-              objective: {
-                ...rule,
-                old: [objectiveOf(verdicts.get(p.oldSolve)?.checker)],
-                fresh: [objectiveOf(verdicts.get(p.freshSolve)?.checker)],
-              },
+              objective: { ...rule, old: [scoreOf(p.oldSolve)], fresh: [scoreOf(p.freshSolve)] },
             }),
           );
           const { wins, losses, ties } = testOf(diffs);
-          return `Code vs reference: ${String(wins)} ahead, ${String(losses)} behind, ${String(ties)} level.`;
+          return `${judged ? "Marks" : "Code"} vs reference: ${String(wins)} ahead, ${String(losses)} behind, ${String(ties)} level.`;
         })();
   const stats = [
     `valid ${String(freshValid)}/${String(n)} against ${String(oldValid)}/${String(n)}`,
@@ -514,7 +513,7 @@ export function freshReadingSummary(input: {
     `Fresh reading of ${short(digest)} on ${plural(n, "task")} you had not seen, one solve per side:`,
     `${stats.join("; ")}.${openTokenRatio === null ? "" : ` On open tasks the same harness wrote x${openTokenRatio.toFixed(2)} tokens.`}`,
     programUsage,
-    codeLine,
+    scoreLine,
     "These tasks are now open in shared/practice/.",
   ]
     .filter(isString)

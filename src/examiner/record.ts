@@ -1,9 +1,11 @@
 import { byReference, starterIn } from "../campaign/climb.ts";
+import { judgeWeightsFor } from "../campaign/comparison.ts";
 import {
   type Paired,
   remainingCodeHeadroom,
   scoresIn,
   SIZE,
+  solveScore,
   spreadApart,
   TIE_TOLERANCE,
 } from "../kernel/compare.ts";
@@ -31,8 +33,11 @@ import {
   poolOf,
   referenceSideOf,
   releasedFamiliesOf,
+  shownFamiliesOf,
   standingOf,
 } from "../kernel/reports.ts";
+import { rubricPoints } from "../kernel/points.ts";
+import type { Objective } from "../kernel/contract.ts";
 import { checkCouldNotRun } from "../kernel/solve.ts";
 import { ROOM_GATE, taskStates } from "../kernel/task.ts";
 import { blockingOf, formatScores, OBJECTIVE, objectiveOf, scoresOf, type Task } from "../kernel/verify.ts";
@@ -336,6 +341,29 @@ function pointsLine({ share, marks }: MarkedAnswer): string {
     : `${met}; missed ${missed.map(({ point, place }) => `${String(point)} (${boundText(place, PLACE_BYTES).text})`).join(", ")}`;
 }
 
+export function markedLines(
+  events: readonly LogEvent[],
+  objective: Objective | undefined,
+  { hidden }: Pick<Task, "hidden">,
+  solve: string,
+): readonly string[] {
+  const marked = marksOf(events).get(solve);
+  if (marked === undefined) return [];
+  const checker = verdictsOf(events).get(solve)?.checker;
+  const score = solveScore(judgeWeightsFor(objective), objectiveOf(checker), marked.share);
+  const code = formatScores(scoresOf(checker) ?? {}, (item, value) => `${item} ${value.toFixed(2)}`);
+  const points = rubricPoints(hidden);
+  return [
+    `Marked as in a comparison: ${(score ?? marked.share).toFixed(2)} of 1${code === "" ? "" : `, by code ${code}`}, by points ${marked.share.toFixed(2)}.`,
+    ...marked.marks.flatMap(({ point, met, place }) => {
+      const asked = points[point - 1];
+      return asked === undefined
+        ? []
+        : [`- ${met ? "met" : "MISSED"}, weight ${String(asked.weight)}: ${asked.point} Marker: ${place}`];
+    }),
+  ];
+}
+
 function triesIn(events: readonly LogEvent[]) {
   const [verdicts, marked] = [verdictsOf(events), marksOf(events)];
   return (id: string) => {
@@ -612,8 +640,12 @@ export function taskHistory(
   const { drafts, pool, sideOf, reports: currentReports, pairsOf, budget } = ctx;
   const promotion = eventsOf(events, REFERENCE_KINDS).at(-1);
   const { wakeAfter, reviews: reviewList = reviewsOf(events) } = opts;
-  const [released, families] = [releasedFamiliesOf(events), familiesOf(events)];
-  const releasedFamilies = [...released.keys()].toSorted();
+  const [released, families, shown] = [
+    releasedFamiliesOf(events),
+    familiesOf(events),
+    shownFamiliesOf(events),
+  ];
+  const releasedFamilies = [...released.keys()].filter((family) => !shown.has(family)).toSorted();
   const returning = pool.frontier.filter((version) =>
     released.has(canonicalFamily(families.get(version) ?? "")),
   ).length;
@@ -658,6 +690,8 @@ export function taskHistory(
       health,
       releasedFamilies.length > 0 &&
         `Practised families: ${releasedFamilies.join(", ")}. Tasks in the pool that return to one: ${ratio(returning, pool.frontier.length)}.`,
+      shown.size > 0 &&
+        `Closed kinds of work, whose points the Builder has read, so the host refuses another task of them: ${[...shown].toSorted().join(", ")}.`,
     ]).join("\n");
     let promoted: string | null = null;
     if (promotion !== undefined && (cut === undefined || promotion.index >= cut)) {

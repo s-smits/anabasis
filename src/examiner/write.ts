@@ -16,7 +16,7 @@ import {
   readCompact,
   TRACE_KINDS,
 } from "../kernel/log.ts";
-import { requireBetweenDraws } from "../kernel/reports.ts";
+import { canonicalFamily, requireBetweenDraws, shownFamiliesOf } from "../kernel/reports.ts";
 import {
   packageGate as checkPackage,
   publicInputIdentity,
@@ -209,6 +209,8 @@ async function evaluateDraft(
   });
   const reason = refusalOf(request.contract, packed, desk.planted);
   if (reason !== null) return refused(reason);
+  if (shownFamiliesOf(readCompact(request.log, TRACE_KINDS)).has(canonicalFamily(instance.family)))
+    return refused("the Builder has read the points of this kind of work; set another kind");
   if (request.verify === null || witness === undefined) return { kind: "passed", content, instance, version };
   const verifyFn = request.verify;
   const verdict = await Promise.try(() => verifyFn(instance, witness.answer, signal, witness.files)).catch(

@@ -11,6 +11,7 @@ import { publicView } from "#src/solver/prompt.ts";
 import type { AuditorConfig } from "#src/audit/auditor.ts";
 import { reviewWritten } from "#src/audit/batch.ts";
 import type { RubricLane } from "#src/examiner/draft.ts";
+import { markedLines } from "#src/examiner/record.ts";
 import {
   DEFAULT_LEVEL,
   poweredFloor,
@@ -113,16 +114,39 @@ const reviewersNamed = (campaign: Campaign, seat: AgentConfig | null): Reviewers
 export const taskReviewOf = (campaign: Campaign, seat: AgentConfig | null, seated?: AuditorConfig) =>
   (seated === undefined ? reviewersNamed(campaign, seat) : campaign.reviewers(seated))?.reviewTasks;
 
+const markerOf = (campaign: Campaign, { judge }: Seats, seat: AgentConfig | null): Reviewers | null =>
+  hasJudge(campaign.contract.objective)
+    ? (reviewersNamed(campaign, seat) ?? (judge === undefined ? null : campaign.reviewers(judge)))
+    : null;
+
+function practiceMarkOf(
+  campaign: Campaign,
+  marker: Reviewers | null,
+  session: string,
+): BuildRequest["markPractice"] {
+  if (marker === null) return undefined;
+  const packageOf = packaged(campaign);
+  return async (version, asked, kill) => {
+    const task = packageOf(version);
+    await flying(campaign.log, () => marker.mark(task, { comparison: session, ...asked }, kill));
+    return markedLines(
+      readCompact(campaign.log, TRACE_KINDS),
+      campaign.contract.objective,
+      task,
+      asked.solve,
+    );
+  };
+}
+
 export function trialOf(campaign: Campaign, seats: Seats, seat: AgentConfig | null): TaskTrial | undefined {
-  const { plain, judge } = seats;
-  const judged = hasJudge(campaign.contract.objective);
-  const marker = reviewersNamed(campaign, seat) ?? (judge === undefined ? null : campaign.reviewers(judge));
-  if (plain === undefined || (judged && marker === null)) return undefined;
+  const { plain } = seats;
+  const marker = markerOf(campaign, seats, seat);
+  if (plain === undefined || (marker === null && hasJudge(campaign.contract.objective))) return undefined;
   const packageOf = packaged(campaign);
   return async (version, session, kill = new AbortController().signal) => {
     const task = packageOf(version);
     const { solve, ending } = await plain(task, await starter(campaign), kill, session);
-    if (!judged || marker === null || ending.outcome !== "pass") return;
+    if (marker === null || ending.outcome !== "pass") return;
     await flying(campaign.log, () => marker.mark(task, { comparison: session, solve }, kill));
   };
 }
@@ -411,6 +435,7 @@ export async function runSession(input: {
     tryTask: trialOf(campaign, seats, input.reviewer),
     reviewTasks: taskReviewOf(campaign, input.reviewer, seats.practiceReviewer),
     practise: (task, dir, digest, kill) => seats.solve(packageOf(task.version), { dir, digest }, kill),
+    markPractice: practiceMarkOf(campaign, markerOf(campaign, seats, input.reviewer), session),
     auditor:
       reviewers === null
         ? undefined

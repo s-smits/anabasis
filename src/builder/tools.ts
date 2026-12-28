@@ -1,6 +1,7 @@
 import {
   effectiveRulings,
   isExcludedRejection,
+  marksOf,
   practiceRan,
   type Ran,
   ranUnder,
@@ -133,6 +134,14 @@ async function practise(bench: Bench, task: PracticeTask, kept: HarnessSnapshot,
       lines.push("The task leaves practice.");
     }
   }
+  const shown = bench.tasks.some(({ version }) => version === task.version);
+  if (ending.outcome === "pass" && request.markPractice !== undefined)
+    lines.push(
+      ...(await request.markPractice(task.version, { solve, shown }, kill).catch((error: unknown) => {
+        bench.faults.push(`${solve}: ${errorMessage(error)}`);
+        return ["The marker gave no reading of this answer."];
+      })),
+    );
   return { task, solve, ending, lines };
 }
 
@@ -281,7 +290,7 @@ async function formatPracticeResults(
     [...(focused.records.get(version)?.values() ?? [])].flatMap(({ solves: ids }) => ids),
   );
   const calls = readSolveCalls(request.log, [...flat.map(({ solve }) => solve), ...openIds]);
-  const folded = { practice: focused, solves, verdicts: verdictsOf(events) };
+  const folded = { practice: focused, solves, verdicts: verdictsOf(events), marks: marksOf(events) };
   const last = new Map(flat.map(({ task }, at) => [task.version, at]));
   const programs = installedPrograms(ran.harness.toolTree);
   const modules = modulesOf(ran.dir).map(({ name: mod }) => mod);
@@ -456,6 +465,7 @@ async function runFreshBatch(bench: Bench, ran: HarnessSnapshot, chosen: readonl
             pairs: paired,
             solves,
             verdicts,
+            marks: marksOf(events),
             calls,
             programUsage: programUsageLine(
               paired.map((p) => calls.get(p.freshSolve) ?? []),
@@ -534,7 +544,7 @@ export function practiceTool(bench: Bench): AgentTool {
   const { request } = bench;
   return tool({
     name: "practice",
-    description: `Run the solver on released tasks. Pass tasks:[...] for open practice, or fresh:true for a one-shot paired reading (1 solve per side, totals only) on sealed unseen tasks, which then open into shared/practice/. Broken harnesses spend nothing. Returns solve IDs for read_trace, cost, time, turns, calls, files, validity, handwork gaps and, where code alone scores, bands against the author’s answer. A single solve is weak evidence. Each delivery lands in delivered/<task>/<name>/, and delivered/<task>/sides.json says which harness made it.`,
+    description: `Run the solver on released tasks. Pass tasks:[...] for open practice, or fresh:true for a one-shot paired reading (1 solve per side, totals only) on sealed unseen tasks, which then open into shared/practice/. Broken harnesses spend nothing. Returns solve IDs for read_trace, cost, time, turns, calls, files, validity, handwork gaps and how it was marked. A single solve is weak evidence. Each delivery lands in delivered/<task>/<name>/, and delivered/<task>/sides.json says which harness made it.`,
     parameters: Type.Object({
       tasks: Type.Optional(
         Type.Array(Type.String(), { minItems: 1, description: "Open practice task ids." }),

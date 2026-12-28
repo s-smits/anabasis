@@ -17,14 +17,33 @@ interface Reading extends Sample {
   readonly busy: number;
   readonly battery: Battery | null;
 }
+interface Memory {
+  readonly used: number;
+  readonly total: number;
+  readonly gpu: number | null;
+  readonly average: number;
+}
+interface Past {
+  readonly at: number;
+  readonly used: number;
+}
 type LiveState = Reading | "connecting" | "unreachable";
+interface LiveRow {
+  readonly label: string;
+  state: LiveState;
+  memory: Memory | null;
+}
 type Verdict = "skip" | "more" | "done";
 
 const WINDOWS = { "1m": 0, "5m": 1, "15m": 2 } as const;
 const [SILENT_MS, RETRY_MS, TICK_MS, BAR] = [20_000, 3000, 200, 40];
+const GIB = 1024 ** 3;
+const AVERAGE_MS = 15 * 60_000;
 const ESC = "\u001B";
-const [RESET, DIM, BOLD, GREEN, YELLOW, RED] = [0, 2, 1, 32, 33, 31].map((c) => `${ESC}[${String(c)}m`);
-const LOAD_ROWS = ["cpu now ", "load 1m ", "load 5m ", "load 15m"] as const;
+const [RESET, DIM, BOLD, GREEN, YELLOW, RED, MAGENTA] = [0, 2, 1, 32, 33, 31, 35].map(
+  (c) => `${ESC}[${String(c)}m`,
+);
+const LOAD_ROWS = ["cpu now ", "load 1m ", "load 5m ", "load 15m", "memory  "] as const;
 const CAMPAIGN = "[h]arness-builder.ts .*--name";
 const ONCE = String.raw`
 running=$(pgrep -f '${CAMPAIGN}' | wc -l)
@@ -41,25 +60,35 @@ const liveScript = (seconds: number): string =>
 if [ -r /proc/stat ]; then
   n=$(nproc); s=$(uname -s)
   snap() { read -r _ u ni s0 id io irq sirq st _ < /proc/stat; T=$((u+ni+s0+id+io+irq+sirq+st)); I=$((id+io)); }
-  snap; pT=$T; pI=$I; sleep 0.3
+  snap; pT=$T; pI=$I; k=0; sleep 0.3
   while :; do
-    snap; dt=$((T-pT)); di=$((I-pI)); pT=$T; pI=$I; [ "$dt" -gt 0 ] || dt=1
-    read -r a b c _ < /proc/loadavg
-    cap=$(cat /sys/class/power_supply/BAT*/capacity 2>/dev/null | head -n 1); from=AC
-    if grep -qs Discharging /sys/class/power_supply/BAT*/status; then from=Battery; fi
-    printf '%s\n%s %s %s\n%s\n%s\n%s Power %s%%\n---\n' "$n" "$a" "$b" "$c" "$((100*di/dt))" "$s" "$from" "$cap"
-    sleep @I@
+    ram=$(awk '/^MemTotal/ { t = $2 } /^MemAvailable/ { a = $2 } END { printf "%.0f %.0f", (t - a) * 1024, t * 1024 }' /proc/meminfo)
+    gpu=$(grep -hsE '^drm-(client-id|pdev|resident-(system|gtt))' /proc/[0-9]*/fdinfo/* | awk '/client-id/ { c = $2 } /pdev/ { p = $2 } /resident/ { r[p, c, $1] = $2 * ($3 == "KiB" ? 1024 : $3 == "MiB" ? 1048576 : 1) } END { for (i in r) u += r[i]; if (NR) printf "%.0f", u }')
+    printf 'mem %s %s\n---\n' "$ram" "$gpu"
+    if [ "$((k % @W@))" -eq 0 ]; then
+      snap; dt=$((T-pT)); di=$((I-pI)); pT=$T; pI=$I; [ "$dt" -gt 0 ] || dt=1
+      read -r a b c _ < /proc/loadavg
+      cap=$(cat /sys/class/power_supply/BAT*/capacity 2>/dev/null | head -n 1); from=AC
+      if grep -qs Discharging /sys/class/power_supply/BAT*/status; then from=Battery; fi
+      printf '%s\n%s %s %s\n%s\n%s\n%s Power %s%%\n---\n' "$n" "$a" "$b" "$c" "$((100*di/dt))" "$s" "$from" "$cap"
+    fi
+    k=$((k+1)); sleep 1
   done
 else
   sc=$(command -v sysctl || echo /usr/sbin/sysctl); io=$(command -v iostat || echo /usr/sbin/iostat)
-  n=$("$sc" -n hw.ncpu); s=$(uname -s)
-  emit='$1 ~ /^[0-9]+$/ && ++k > 1 { print n; print $4 " " $5 " " $6; print $3; print s; fflush(); system("/usr/bin/pmset -g batt"); print "---"; fflush() }'
-  "$io" -n0 -w 1 -c 2 | awk -v n="$n" -v s="$s" "$emit"
-  "$io" -n0 -w @W@ | awk -v n="$n" -v s="$s" "$emit"
+  n=$("$sc" -n hw.ncpu); s=$(uname -s); mem=$("$sc" -n hw.memsize); k=0; sum=0; due=1
+  "$io" -n0 -w 1 | while read -r _ _ id a b c _; do
+    case $id in ''|*[!0-9]*) continue ;; esac
+    k=$((k+1)); [ "$k" -gt 1 ] || continue
+    ram=$(/usr/bin/vm_stat | awk '/page size of/ { z = $8 } /^Anonymous|^Pages wired|^Pages occupied/ { u += $NF } /^Pages purgeable/ { u -= $NF } END { printf "%.0f", u * z }')
+    gpu=$(/usr/sbin/ioreg -r -d 1 -w 0 -c IOAccelerator | sed -n 's/.*"In use system memory"=\([0-9]*\).*/\1/p' | head -n 1)
+    printf 'mem %s %s %s\n---\n' "$ram" "$mem" "$gpu"
+    sum=$((sum+id)); [ "$((k-1))" -ge "$due" ] || continue
+    printf '%s\n%s %s %s\n%s\n%s\n%s\n---\n' "$n" "$a" "$b" "$c" "$((sum/(k-1)))" "$s" "$(/usr/bin/pmset -g batt)"
+    k=1; sum=0; due=@W@
+  done
 fi
-`
-    .replaceAll("@I@", String(Math.max(seconds, 0.5)))
-    .replaceAll("@W@", String(Math.max(1, Math.round(seconds))));
+`.replaceAll("@W@", String(Math.max(1, Math.round(seconds))));
 
 const children = new Set<Bun.Subprocess>();
 const isWindow = (window: string): window is keyof typeof WINDOWS => Object.hasOwn(WINDOWS, window);
@@ -105,6 +134,24 @@ export function readingOf(block: string): Reading | null {
         busy: Math.max(0, Math.min(100, 100 - idle)),
         battery: batteryOf(lines.slice(4).join(" ")),
       };
+}
+
+export function memoryOf(block: string): Memory | null {
+  const [, used, total, gpu] = /^mem (\d+) (\d+)(?: (\d+))?$/u.exec(block.trim()) ?? [];
+  return used === undefined || total === undefined
+    ? null
+    : {
+        used: Number(used),
+        total: Number(total),
+        gpu: gpu === undefined ? null : Number(gpu),
+        average: Number(used),
+      };
+}
+
+export function averaged(before: readonly Past[], memory: Memory, now: number) {
+  const past = [...before.filter(({ at }) => now - at < AVERAGE_MS), { at: now, used: memory.used }];
+  const average = past.reduce((sum, { used }) => sum + used, 0) / past.length;
+  return { past, memory: { ...memory, average } };
 }
 
 async function follow(argv: readonly string[], waitMs: number, take: (block: string) => Verdict) {
@@ -186,19 +233,33 @@ export async function minuteLoads(hosts: readonly (Host | undefined)[], waitMs: 
   return { order, silent: rows.flatMap(({ label, sample }) => (sample === null ? [label] : [])) };
 }
 
-function bar(value: number, most: number): string {
+function bar(value: number, most: number, inner = 0): string {
   const share = most > 0 ? value / most : 0;
   const [filled, percent] = [Math.min(BAR, Math.floor(share * BAR)), Math.min(100, Math.floor(share * 100))];
   const colour = percent >= 90 ? RED : percent >= 60 ? YELLOW : GREEN;
-  return `${colour}${"█".repeat(filled)}${DIM}${"·".repeat(BAR - filled)}${RESET} ${String(percent).padStart(3)}%`;
+  const tail = Math.min(filled, Math.round((most > 0 ? inner / most : 0) * BAR));
+  return `${colour}${"█".repeat(filled - tail)}${MAGENTA}${"█".repeat(tail)}${RESET}${DIM}${"·".repeat(BAR - filled)}${RESET} ${String(percent).padStart(3)}%`;
 }
 
-function hostLines(label: string, state: LiveState): string[] {
+const absentRow = (row: string): string => `  ${DIM}${row} ${"·".repeat(BAR)}     –${RESET}`;
+
+const gigabytes = (bytes: number, digits: number): string => (bytes / GIB).toFixed(digits);
+
+function memoryLine(memory: Memory | null): string {
+  const row = LOAD_ROWS[4];
+  if (memory === null) return absentRow(row);
+  const { used, total, gpu, average } = memory;
+  const held = gigabytes(gpu ?? 0, 1);
+  const inner = held === "0.0" ? "" : ` ${MAGENTA}${held}${RESET}`;
+  return `  ${DIM}${row}${RESET} ${bar(used, total, gpu ?? 0)}  ${DIM}(${gigabytes(used, 1)}/${gigabytes(total, 0)} GB)${RESET}${inner} ${DIM}ø${gigabytes(average, 1)}${RESET}`;
+}
+
+function hostLines({ label, state, memory }: Readonly<LiveRow>): string[] {
   if (state === "connecting" || state === "unreachable") {
     const head = `${BOLD}${label.padEnd(20)}${RESET}`;
     return [
       `${head} ${state === "unreachable" ? `${RED}UNREACHABLE${RESET}` : `${DIM}connecting…${RESET}`}`,
-      ...LOAD_ROWS.map((row) => `  ${DIM}${row} ${"·".repeat(BAR)}     –${RESET}`),
+      ...LOAD_ROWS.map(absentRow),
     ];
   }
   const charge = state.battery === null ? "" : ` ${String(state.battery.percent)}%`;
@@ -210,6 +271,7 @@ function hostLines(label: string, state: LiveState): string[] {
       (load, at) =>
         `  ${DIM}${LOAD_ROWS[at + 1] ?? ""}${RESET} ${bar(load, state.cores)}  ${DIM}(${load.toFixed(2)})${RESET}${RED}${queuedOf(load, state.cores)}${RESET}`,
     ),
+    memoryLine(memory),
   ];
 }
 
@@ -234,16 +296,13 @@ const festive = (now: Date): string[] => {
     : [];
 };
 
-export const frameOf = (
-  rows: readonly { readonly label: string; readonly state: LiveState }[],
-  seconds: number,
-  now = new Date(),
-): string[] => [
+export const frameOf = (rows: readonly Readonly<LiveRow>[], seconds: number, now = new Date()): string[] => [
   `${BOLD}ana load watch${RESET}  ${DIM}${now.toTimeString().slice(0, 8)}  (refresh ${String(seconds)}s, ctrl-c quits)${RESET}`,
   ...festive(now),
-  ...rows.flatMap(({ label, state }) => ["", ...hostLines(label, state)]),
+  ...rows.flatMap((row) => ["", ...hostLines(row)]),
   "",
   `${DIM}cpu: % busy now; load: the load average against the cores, capped at 100%; +N waiting: the queue beyond them${RESET}`,
+  `${DIM}memory: RAM in use, every second; ${RESET}${MAGENTA}magenta${RESET}${DIM}: vram, the GPU's part of it; ø: average over 15 minutes, or since the start${RESET}`,
   `${DIM}beside the name: battery charge, green on power, red on battery${RESET}`,
 ];
 
@@ -292,21 +351,29 @@ function paint(lines: readonly string[], before: readonly string[]): void {
 async function runLive(seconds: number): Promise<never> {
   const remote = hostsOf(runtimeProcess.env[REMOTE_HOSTS] ?? "", REMOTE_HOSTS);
   const rows = [undefined, ...hostsOf(), ...remote].map(
-    (host): { label: string; argv: readonly string[]; state: LiveState } => ({
+    (host): LiveRow & { readonly argv: readonly string[]; past: readonly Past[] } => ({
       label: host?.name ?? ownName(),
       argv: shellOn(host, liveScript(seconds)),
       state: "connecting",
+      memory: null,
+      past: [],
     }),
   );
   for (const row of rows) {
     (async () => {
       for (;;) {
         await follow(row.argv, seconds * 1000 + SILENT_MS, (block) => {
+          if (block.startsWith("mem ")) {
+            const memory = memoryOf(block);
+            if (memory === null) row.memory = null;
+            else Object.assign(row, averaged(row.past, memory, Date.now()));
+            return "more";
+          }
           const reading = readingOf(block);
           if (reading !== null) row.state = reading;
           return reading === null ? "skip" : "more";
         });
-        row.state = "unreachable";
+        [row.state, row.memory] = ["unreachable", null];
         await Bun.sleep(RETRY_MS);
       }
     })().catch(() => undefined);

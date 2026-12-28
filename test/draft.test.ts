@@ -14,7 +14,7 @@ import { DRAFT_NOTES_HEADING, draftOf } from "../src/campaign/opening.ts";
 import { draftExpectsDeliverables } from "../tools/wri/rejections.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { type Draft, draftContentDigest, draftFaults, drafting } from "../src/examiner/draft.ts";
-import { COMMISSION } from "../src/examiner/commission.ts";
+import { COMMISSION, RULED_OUT } from "../src/examiner/commission.ts";
 import { ASKED, POINTED, systemPrompt } from "../src/examiner/prompt.ts";
 import { taskHistory } from "../src/examiner/record.ts";
 import { examine, type Session } from "../src/examiner/session.ts";
@@ -858,7 +858,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       "ex-003: no result, which says nothing about the exam",
     ];
     for (const line of lines) expect(told).toContain(line);
-    expect(told).toContain("give the recipient a bigger decision");
+    expect(told).toContain(RULED_OUT);
     expect(told).not.toContain("let the quantity reward a better method further");
     expect(told).not.toContain("Drop any point");
     for (const [tag, objective, wantCode, wantMixed] of [
@@ -898,7 +898,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       await laneTrial.run("d-1");
       const [laneTold = ""] = callTexts(laneTrial.log);
       expect([
-        laneTold.includes("give the recipient a bigger decision"),
+        laneTold.includes(RULED_OUT),
         laneTold.includes("let the quantity reward a better method further"),
         laneTold.includes("Drop any point beside the decision"),
         laneTold.includes("Drop any code item that only repeats figures the points read"),

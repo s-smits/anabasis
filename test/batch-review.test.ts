@@ -233,7 +233,7 @@ describe("the Auditor's review of new tasks", () => {
         ["set_aside", { task: "t-3", why: "Dull." }],
         ["set_aside", { task: "t-2", why: "Its key contradicts the drawing." }],
         ruled("t-1"),
-        ruled("t-1", "t-4"),
+        ruled("t-1", "t-3", "t-4"),
       ],
       false,
       { shares, walled: true },
@@ -248,7 +248,10 @@ describe("the Auditor's review of new tasks", () => {
     expect(said[3]).toContain("t-3 counts next");
     expect(said[5]).toContain("what the plain agent got wrong in t-4");
     expect(tools.has("set_aside")).toBe(true);
-    expect(batch).toMatchObject({ returned: 1, plainErrors: { "t-1": error, "t-4": error } });
+    expect(batch).toMatchObject({ returned: 1, plainErrors: { "t-1": error, "t-4": error }, to: "examiner" });
+    expect(batch?.message).toMatch(
+      /^The plain agent went wrong in t-1 .*last bay.*\nReturned t-2 .*\nThe plain agent went wrong in t-4 .*last bay.*\nThree hold\.$/u,
+    );
     expect(taskSets(events).held).toEqual(versions.filter((_, at) => at !== 1));
   });
 

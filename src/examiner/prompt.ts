@@ -3,7 +3,7 @@ import { codeObjective, type Contract, hasJudge, type Objective, objectiveLine }
 import { isString } from "../meta/json-shape.ts";
 import { POINTS } from "../kernel/points.ts";
 import { plural } from "../meta/text.ts";
-import { COMMISSION } from "./commission.ts";
+import { COMMISSION, RULED_OUT } from "./commission.ts";
 import type { HistoryView } from "./record.ts";
 
 export interface SolveBudget {
@@ -59,7 +59,7 @@ export function systemPrompt(objective?: Objective): string {
   return [
     `You are the Examiner, and you set the exam that every harness here has to earn its place on. Make it the most interesting one in the field! Write held-out tasks under the public rules and checks. ${TASK}`,
     `## Home & Scoring
-- Solvers run in a shell within the solve budget. You never see Builder harnesses; your home holds \`opening.md\`, \`metrics.json\` (reference outcomes, turns, item means and \`referenceTrace\`), \`tasks/<id>.json\`, \`reviews.json\` and \`plain-answers/<task>/\`: what the reference delivered, on the opening examples as last tried or in the last comparison, with \`scores.json\`${hasJudge(objective) ? ", which names every point marked in a comparison" : ""}.
+- Solvers run in a shell within the solve budget. You never see Builder harnesses; your home holds \`opening.md\`, \`metrics.json\` (reference outcomes, turns, item means and \`referenceTrace\`), \`tasks/<id>.json\`, \`reviews.json\` and \`plain-answers/<task>/\`: the latest tries, by the solver without a harness on your tasks or by the reference in the last comparison, with \`scores.json\`${hasJudge(objective) ? ", which names every point marked" : ""}.
 - Both arms solve afresh. Validity comes first. ${ranking(objective)} Check defects set tasks aside.`,
     `## Task Quality
 - Stage varied multi-source inputs in \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`from_file\`) seeded into \`./\`.
@@ -83,10 +83,8 @@ const grouped = (groups: HistoryView["groups"]) =>
     .map(({ heading, lines }) => `${heading}:\n${lines.map((line) => `- ${line}`).join("\n")}`)
     .join("\n\n");
 
-export const FULL_CREDIT =
-  "On a new kind of work, full or nearly full credit leaves nothing to win, however the task reads: give the recipient a bigger decision, with more units under one limit, a scarcer resource, a more lopsided payoff or a longer horizon, and hide nothing. On work that returns, ask for more of the real job: another period, site or reader whose figures must agree. Lost credit is room only when the key, recomputed from the public files, holds and another sound method keeps its credit. What plain work already meets beside the decision, be it a marked point or a scored figure, separates nobody: replace it, except on work that returns, where it shows whether a harness spoils what already went well.";
-const comparisonFeedback = (report: string): string =>
-  `${report}\n${FULL_CREDIT}\n\`plain-answers/\` holds what the reference delivered in the last comparison, at first the solver without a harness, scored in \`scores.json\`. Open it before you write, compare the decision in each try with yours and see what cost it credit. Where both tries come close to it, it was not hard, whatever the report. Where they lost to it by their method, set other work in which such a method costs the recipient more.`;
+export const FULL_CREDIT = `On a new kind of work, full or nearly full credit leaves nothing to win, however large the task reads: ${RULED_OUT}, and hide nothing. On work that returns, ask for more of the real job: another period, site or reader whose figures must agree. Lost credit is room only when the key, recomputed from the public files, holds and another sound method keeps its credit. What plain work already meets beside the decision, be it a marked point or a scored figure, separates nobody: replace it, except on work that returns, where it shows whether a harness spoils what already went well.\n\`plain-answers/\` holds the latest tries: those of the solver without a harness on your newest tasks, or those of the reference in the last comparison, scored in \`scores.json\`. Open it before you write, compare the decision in each try with yours and see what cost it credit. Where every try comes close to yours, the work was not hard, whatever the report. Where a try lost to yours by its method, set other work in which such a method costs the recipient more.`;
+const comparisonFeedback = (report: string): string => `${report}\n${FULL_CREDIT}`;
 
 export function firstMessage(
   contract: Contract,
@@ -134,13 +132,13 @@ export function firstMessage(
 export function wakeMessage(tasks: HistoryView, limits: SessionLimits): string {
   return [
     tasks.latestComparison === null
-      ? "New request. There are no new outcomes since the previous request."
+      ? "New request. No comparison has ended since the previous one."
       : comparisonFeedback(tasks.latestComparison),
     tasks.reviews,
     tasks.groups.length === 0 ? null : `Newly compared tasks:\n${grouped(tasks.groups)}`,
     tasks.refused.length === 0
       ? null
-      : `Tasks that went back:\n${tasks.refused.map((line) => `- ${line}`).join("\n")}`,
+      : `Tasks that went back:\n${tasks.refused.map((line) => `- ${line}`).join("\n")}${tasks.latestComparison === null ? `\n${FULL_CREDIT}` : ""}`,
     tasks.promoted,
     limitsLine(limits, "From here the session has"),
   ]

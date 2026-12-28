@@ -101,7 +101,7 @@ const systemOf = (judged: boolean, mayReturn: boolean, gaps: boolean): string =>
       : []),
     `You hold the pen for precise repairs. Edit \`hidden\` in \`case/<task>/task.json\` with your ordinary tools, then call \`repair_task\`. Correct a key, tolerance or clipped \`[0, 1]\` scale ceiling that contradicts the files or puts meaningfully different answers at the same full score${judged ? `, sharpen a point, split one whose parts can be met or missed separately while the task stays within ${String(POINTS.most)}, drop one that is taste, a duplicate, an extra that nothing in the request or files calls for or, on a new kind of work and beside the decision, won by any tidy answer, and add one whose absence would cost the recipient` : ""}. The host keeps your version once the author's answer still passes. Repair only what one of your answers or scripts shows to be at fault.`,
     mayReturn
-      ? "Larger faults go back to the Examiner, who owns the request and its files: a request that is unclear or cannot be answered, a task of a new kind that every capable generalist finishes in full, returning work that a careless delivery passes, a decision the files give away, results that all hang on one key. Use `set_aside`, say what you saw and what would make the task great: a bigger decision, a scarcer resource or a more lopsided payoff, never a hidden rule or a faulty file. Return only what no repair can save."
+      ? "Larger faults go back to the Examiner, who owns the request and its files: a request that is unclear or cannot be answered, a task of a new kind that every capable generalist finishes in full, returning work that a careless delivery passes, a decision the files give away, results that all hang on one key. Use `set_aside`, say what you saw and what would make the task great: files that themselves rule out a plausible way of doing it, never a hidden rule or a faulty file. Return only what no repair can save."
       : `The Examiner has already replaced what you returned, so these tasks count next. Repair what you can and name the rest in your closing report.${gaps ? " Only a task with `plain/` can still go back, with `set_aside`, where the gap is the task's own fault and no repair settles it." : ""}`,
     `You have ${String(BUDGET.turns)} turns, ${String(BUDGET.seconds / 60)} minutes and ${String(BUDGET.probes)} probes. Finish with \`finish_review\`.`,
   ].join("\n\n");
@@ -224,7 +224,11 @@ function commit(
       append(log, "task.gate", { version, gate: 2, outcome: "refused", reason: `Auditor: ${returned}` });
       refuse();
       lines.push(`Returned ${taskId} (${family}): ${returned}`);
-    } else if (repair === undefined || next === version) {
+      continue;
+    }
+    const error = gap === undefined ? "" : textOf(errors[slot]);
+    if (error !== "") lines.push(`The plain agent went wrong in ${taskId} (${family}): ${error}`);
+    if (repair === undefined || next === version) {
       if (finished) standing.push(version);
     } else {
       refuse();
@@ -241,7 +245,7 @@ function commit(
       });
       append(log, "task.gate", { version: next, gate: 1, outcome: "passed" });
       append(log, "referee.repair", { reader, task: taskId, from: version, to: next, why: repair.why });
-      if (gap === undefined || textOf(errors[slot]) !== "") standing.push(next);
+      if (gap === undefined || error !== "") standing.push(next);
       lines.push(`Repaired ${taskId}: ${repair.why}`);
     }
   }

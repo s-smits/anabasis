@@ -52,12 +52,39 @@ if [[ -z "${ANA_RUNNER_ACTIVE:-}" && -n "$top" && "$here" == "$top" && -f "$top/
 fi
 [[ -n "$task" ]] || exec "$bun" ${orig[@]+"${orig[@]}"}
 
-# A tree from before the router read the host list itself needs the list in its environment. Delete
-# this once origin/main has `hostsFor` in run.ts and no older tree is worked in.
+# Compatibility bridges for older worktrees before `hostsFor` / `checkHostsFor` reached origin/main.
 hosts=()
-if [[ "${ANA_CHECK_HOST:-}" != here ]] && ! grep -q hostsFor "$top/tools/runtime/router/run.ts"; then
+choice="${ANA_CHECK_HOST:-}"
+choice="${choice#"${choice%%[![:space:]]*}"}"
+choice="${choice%"${choice##*[![:space:]]}"}"
+if [[ "$choice" != here ]] && ! grep -q hostsFor "$top/tools/runtime/router/run.ts"; then
   main="$(dirname "$(git -C "$top" rev-parse --path-format=absolute --git-common-dir)")"
   [[ ! -f "$main/.env.runs" ]] || hosts=(--env-file="$main/.env.runs")
   export ANA_RUNNER_HOST_FILE="$main/.env.runs"
+elif [[ -z "${ANA_HOSTS+x}" ]] && ! grep -q checkHostsFor "$top/tools/runtime/router/run.ts"; then
+  case "$choice" in
+    "" | auto | all | linux)
+      main="$(dirname "$(git -C "$top" rev-parse --path-format=absolute --git-common-dir)")"
+      if [[ -f "$main/.env.runs" ]] && { [[ -n "${ANA_CHECK_HOSTS:-}" ]] || grep -Eq '^[[:space:]]*(export[[:space:]]+)?ANA_CHECK_HOSTS=' "$main/.env.runs"; }; then
+        filtered="$("$bun" --env-file="$main/.env.runs" -e '
+          const raw = (process.env.ANA_CHECK_HOSTS ?? "").trim();
+          if (!raw || raw === "all") process.exit(0);
+          const keep = new Set(raw.split(",").map((s) => s.trim()).filter(Boolean));
+          const hosts = JSON.parse(process.env.ANA_HOSTS || "[]").filter((h) => keep.has(h.name));
+          const benches = JSON.parse(process.env.EVAL_RUNNER || "[]").filter((b) => !b || !b.host || b.host === "here" || keep.has(b.host));
+          process.stdout.write(`${keep.has("here") ? 1 : 0}\t${JSON.stringify(hosts)}\t${JSON.stringify(benches)}`);
+        ' 2>/dev/null || true)"
+        if [[ -n "$filtered" ]]; then
+          IFS=$'\t' read -r has_here f_hosts f_benches <<<"$filtered"
+          if [[ "$f_hosts" == "[]" && "$has_here" == "1" && ( "$choice" == "" || "$choice" == "auto" ) ]]; then
+            export ANA_CHECK_HOST=here
+          else
+            export ANA_HOSTS="$f_hosts"
+            export EVAL_RUNNER="$f_benches"
+          fi
+        fi
+      fi
+      ;;
+  esac
 fi
 exec "$bun" ${hosts[@]+"${hosts[@]}"} "$top/tools/runtime/router/run.ts" "$top" "$pin" "$task" "$@"

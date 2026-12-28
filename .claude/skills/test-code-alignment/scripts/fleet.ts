@@ -7,6 +7,7 @@ import { createLineReader, killProcessGroup, runCaptured, sshOptions } from "#sr
 import {
   benchesForRoot,
   checkHost,
+  checkHostsFor,
   type Host,
   hostsFor,
   remoteHostsFor,
@@ -57,7 +58,8 @@ async function placesFor(root: string, exclude: ReadonlySet<string>): Promise<Pl
   const asked = checkHost()?.trim() ?? "";
   const wanted = (...names: readonly string[]) =>
     !names.some((name) => exclude.has(name)) && (asked === "" || names.includes(asked));
-  const hosts = [...hostsFor(root), ...(boxable(root) ? remoteHostsFor(root) : [])];
+  const pool = asked === "" ? checkHostsFor(root) : { here: true, hosts: hostsFor(root) };
+  const hosts = [...pool.hosts, ...(boxable(root) ? remoteHostsFor(root) : [])];
   const benches = benchesForRoot(root);
   const joined = await Promise.all(
     hosts
@@ -77,7 +79,10 @@ async function placesFor(root: string, exclude: ReadonlySet<string>): Promise<Pl
         return [];
       }),
   );
-  const here = wanted(HERE) ? [{ name: HERE, workers: atOnce(availableParallelism()), is: hostKind() }] : [];
+  const here =
+    pool.here && wanted(HERE)
+      ? [{ name: HERE, workers: atOnce(availableParallelism()), is: hostKind() }]
+      : [];
   return [...here, ...joined.flat()];
 }
 

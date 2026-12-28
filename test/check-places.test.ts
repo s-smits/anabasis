@@ -29,7 +29,12 @@ function dealtInTurn(caps: readonly number[], slots: readonly number[], jobs: nu
 
 describe("where check tasks run", () => {
   it("deals every host list's slots in turn, or keeps one place where ANA_CHECK_HOST names one, no host is listed or a peer sent the verb", () => {
-    const saved = { hosts: Bun.env.ANA_HOSTS, check: Bun.env.ANA_CHECK_HOST, hop: Bun.env.ANA_HOP };
+    const saved = {
+      hosts: Bun.env.ANA_HOSTS,
+      check: Bun.env.ANA_CHECK_HOST,
+      pool: Bun.env.ANA_CHECK_HOSTS,
+      hop: Bun.env.ANA_HOP,
+    };
     const set = (key: string, value: string | undefined) => {
       if (value === undefined) Reflect.deleteProperty(Bun.env, key);
       else Bun.env[key] = value;
@@ -48,6 +53,7 @@ describe("where check tasks run", () => {
     );
     let dealt = 0;
     try {
+      set("ANA_CHECK_HOSTS", undefined);
       for (const { hosts, check, hop, jobs } of cases) {
         set("ANA_HOSTS", JSON.stringify(hosts));
         set("ANA_CHECK_HOST", check);
@@ -76,9 +82,46 @@ describe("where check tasks run", () => {
     } finally {
       set("ANA_HOSTS", saved.hosts);
       set("ANA_CHECK_HOST", saved.check);
+      set("ANA_CHECK_HOSTS", saved.pool);
       set("ANA_HOP", saved.hop);
     }
     expect([cases.length, dealt]).toEqual([85 * 7 * 2 * 11, 84 * 7 * 11]);
+  });
+
+  it("limits fleetPlaces to ANA_CHECK_HOSTS and falls back to here when none remain", () => {
+    const saved = {
+      hosts: Bun.env.ANA_HOSTS,
+      check: Bun.env.ANA_CHECK_HOST,
+      pool: Bun.env.ANA_CHECK_HOSTS,
+      hop: Bun.env.ANA_HOP,
+    };
+    const set = (key: string, value: string | undefined) => {
+      if (value === undefined) Reflect.deleteProperty(Bun.env, key);
+      else Bun.env[key] = value;
+    };
+    try {
+      set("ANA_HOP", undefined);
+      set("ANA_CHECK_HOST", undefined);
+      set(
+        "ANA_HOSTS",
+        JSON.stringify([
+          { name: "a", ssh: "a", tree: "/t", bun: "bun", checks: 2 },
+          { name: "b", ssh: "b", tree: "/t", bun: "bun", checks: 2 },
+        ]),
+      );
+      set("ANA_CHECK_HOSTS", "here,a");
+      expect(fleetPlaces("/nowhere", undefined)).toStrictEqual([{ remote: "a", slots: 2 }]);
+      set("ANA_CHECK_HOSTS", "here");
+      expect(fleetPlaces("/nowhere", 3)).toStrictEqual([{ slots: 3 }]);
+      set("ANA_HOP", "1");
+      set("ANA_CHECK_HOSTS", "here,a");
+      expect(fleetPlaces("/nowhere", 2)).toStrictEqual([{ slots: 2 }]);
+    } finally {
+      set("ANA_HOSTS", saved.hosts);
+      set("ANA_CHECK_HOST", saved.check);
+      set("ANA_CHECK_HOSTS", saved.pool);
+      set("ANA_HOP", saved.hop);
+    }
   });
 
   it("names each place with its slots, and sends a host's tasks there sparing held benchmarks, leaving the caller's own otherwise", () => {

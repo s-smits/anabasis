@@ -108,11 +108,26 @@ export const isLocalOnly = (
 export const checkHost = (): string | undefined => runtimeProcess.env.ANA_CHECK_HOST;
 export const checkSlots = (host: Host): number => host.checks ?? 2;
 
+export function hostPool(
+  name: string,
+  value: string | undefined,
+  known: readonly Host[],
+): ReadonlySet<string> | null {
+  const trimmed = value?.trim() ?? "";
+  if (trimmed === "" || trimmed === "all") return null;
+  const valid = new Set(["here", ...known.map((host) => host.name)]);
+  const chosen = trimmed.split(",").map((one) => one.trim());
+  if (chosen.some((one) => one === "" || !valid.has(one))) {
+    throw new Error(`${name} takes "all" or configured host names (${[...valid].join(", ")})`);
+  }
+  return new Set(chosen);
+}
+
 export const checkPlaces = (root: string, jobs: number | undefined): readonly Place[] =>
   (checkHost()?.trim() ?? "") === "" ? fleetPlaces(root, jobs) : [{ slots: jobs ?? 1 }];
 
 export function fleetPlaces(root: string, jobs: number | undefined): readonly Place[] {
-  const hosts = hostsFor(root).map((host) => ({ name: host.name, checks: checkSlots(host) }));
+  const hosts = checkHostsFor(root).hosts.map((host) => ({ name: host.name, checks: checkSlots(host) }));
   if (hosts.length === 0) return [{ slots: jobs ?? 1 }];
   const dealt = new Map(hosts.map((host) => [host, 0]));
   for (let left = jobs ?? Infinity; left > 0 && [...dealt].some(([h, s]) => s < h.checks);) {
@@ -272,6 +287,18 @@ function settings(root: string, keys: readonly string[]): Record<string, string 
 
 export function hostsFor(root: string): readonly Host[] {
   return hostsOf(settings(root, ["ANA_HOSTS"]).ANA_HOSTS ?? "");
+}
+
+export function checkHostsFor(root: string): { readonly here: boolean; readonly hosts: readonly Host[] } {
+  if (isLocalOnly()) return { here: true, hosts: [] };
+  const known = hostsFor(root);
+  const raw =
+    runtimeProcess.env.ANA_CHECK_HOSTS !== undefined || runtimeProcess.env.ANA_HOSTS !== undefined
+      ? runtimeProcess.env.ANA_CHECK_HOSTS
+      : readEnvRuns(root, ["ANA_CHECK_HOSTS"]).ANA_CHECK_HOSTS;
+  const allowed = hostPool("ANA_CHECK_HOSTS", raw, known);
+  if (allowed === null) return { here: true, hosts: known };
+  return { here: allowed.has("here"), hosts: known.filter((host) => allowed.has(host.name)) };
 }
 
 // SAFETY: a server outside takes no campaign, and a check only when named or when it needs Linux.

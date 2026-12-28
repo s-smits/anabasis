@@ -336,7 +336,7 @@ function pointsLine({ share, marks }: MarkedAnswer): string {
     : `${met}; missed ${missed.map(({ point, place }) => `${String(point)} (${boundText(place, PLACE_BYTES).text})`).join(", ")}`;
 }
 
-export function triesIn(events: readonly LogEvent[]) {
+function triesIn(events: readonly LogEvent[]) {
   const [verdicts, marked] = [verdictsOf(events), marksOf(events)];
   return (id: string) => {
     const { kind = null, checker = null, files = [] } = verdicts.get(id) ?? {};

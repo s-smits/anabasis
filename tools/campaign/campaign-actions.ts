@@ -471,7 +471,6 @@ async function review(c: CampaignContext, b: Bench, place: "before" | "after", c
       contract,
       reviewer,
       sharedDir: b.sharedDir,
-      examSharedDir: syncExamShared(c, events),
       trace: (solves) => traceTool(b, solves),
       signal: b.kill,
     }),

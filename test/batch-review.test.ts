@@ -65,10 +65,7 @@ const verify: Verifier = async (task, _answer, _signal, files) => {
 
 type Step = readonly [string, JsonObject] | { readonly error: string };
 const HEARD = [
-  ["referee.practice", { from: "practice-g-1-after-exam", to: "examiner", message: "An old fault." }],
-  ["comparison.reported", { session: "g-1" }],
-  ["referee.practice", { from: "practice-g-1-after-work", to: "both", message: "A slow tool." }],
-  ["referee.practice", { from: "practice-g-1-after-exam", to: "examiner", message: "Keys give it away." }],
+  ["referee.practice", { from: "practice-g-1-after-work", to: "builder", message: "A slow tool." }],
   ["comparison.reported", { session: "g-1" }],
 ] as const;
 async function review(
@@ -192,8 +189,7 @@ describe("the Auditor's review of new tasks", () => {
         FINISH,
       ],
     );
-    expect(said[0]).toContain("Keys give it away.");
-    expect(said[0]).not.toMatch(/An old fault|A slow tool/u);
+    expect(said[0]).not.toContain("A slow tool");
     expect(said[1]).toContain("has not changed");
     expect(said[3]).toContain("holds 2 points");
     expect(said[5]).toContain("no longer passes");

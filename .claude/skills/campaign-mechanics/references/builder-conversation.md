@@ -15,25 +15,21 @@ examples for practice and, after each comparison, every task of it.
 The same Builder conversation receives the result and continues across promotions.
 
 **The Practice Auditor reviews the campaign at two fixed places inside `compare`.** `compare` first
-waits for outstanding work. Before the freeze the work part reads the harnesses and practice work and
+waits for outstanding work. Before the freeze it reads the harnesses and practice work and
 writes to the Builder alone. `compare` returns the Builder’s warnings once, in the same notice as
 practice or releases that arrived meanwhile. If the Builder edits `harness/` to a new digest and
-calls `compare` again, the work part gets one recheck (`practice-<last>-before-2-work` with
+calls `compare` again, it gets one recheck (`practice-<last>-before-2-work` with
 `harnesses/previous/` staged alongside `harnesses/candidate/`); a third call, or a repeat of the
-same digest, goes ahead without another review. The Examiner reads its warnings at the top of its
-next writing request. After the report and the release the Auditor reviews again, and its warnings
+same digest, goes ahead without another review. After the report and the release the Auditor reviews again, and its warnings
 come with the result. At a pause it waits, since nobody would read it. A review that a pause or a
 restart prevented runs when the conversation opens again.
 
-After each comparison, and before the first freeze, a separate exam part runs and writes to the
-Examiner alone. The two parts keep independent persistent conversations across the campaign under
-`auditor/work` and `auditor/exam` (with separate Claude transcripts); neither inherits the other’s
-transcript or messages. A copy of the campaign without a part’s folder, or a seat on `agy`, starts
-that part afresh with only its own earlier messages. Each message is a `referee.practice` event of
-its own as soon as it is sent. The event that closes a part has a reader name with the last comparison, the place and the part
-(plus `-2-` for the single pre-freeze work recheck on a revised digest), and a part recorded under
-that name does not run again. A crash, a limit or a spent budget ends the review and never the
-comparison.
+It keeps one persistent conversation across the campaign under `auditor/work`. A copy of the campaign
+without that folder, or a seat on `agy`, starts afresh with only its own earlier messages. Each
+message is a `referee.practice` event of its own as soon as it is sent. The event that closes a visit
+has a reader name with the last comparison, the place (plus `-2-` for the single pre-freeze recheck on
+a revised digest) and the suffix `-work`, which older logs carry too, and a visit recorded under that name does not run again. A crash, a
+limit or a spent budget ends the review and never the comparison.
 
 **The Examiner conversation rests between requests.** An explicit `finish` records `exam.finished`
 and suspends the conversation even if no task was added. The clock stops until the next request.

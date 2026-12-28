@@ -17,7 +17,7 @@ import {
 } from "../kernel/log.ts";
 import { acceptedAnswers, calibrationsOf, contentOf, proposalsOf } from "../kernel/solves.ts";
 import { POINTS } from "../kernel/points.ts";
-import { canonicalFamily, lastReports, poolOf, releasedFamiliesOf } from "../kernel/reports.ts";
+import { canonicalFamily, poolOf, releasedFamiliesOf } from "../kernel/reports.ts";
 import { packageGate, type TaskPackage, taskVersion } from "../kernel/task.ts";
 import {
   formatFailureDetails,
@@ -364,18 +364,6 @@ function targetsOf(log: string, versions: readonly string[], objective: Contract
   });
 }
 
-const lastExam = (events: readonly LogEvent[]): string[] => {
-  const since = lastReports(events).at(-1)?.index ?? -1;
-  const said = eventsOf(events, "referee.practice").flatMap(({ index, event: { data } }) =>
-    index > since && textOf(data.from).endsWith("-exam") ? [textOf(data.message)] : [],
-  );
-  return said.length === 0
-    ? []
-    : [
-        `The Examiner wrote these tasks after hearing this about the earlier ones. Look whether the same faults return:\n${said.join("\n\n")}`,
-      ];
-};
-
 export async function reviewBatch(
   reader: AuditorConfig,
   given: BatchReview,
@@ -442,7 +430,6 @@ export async function reviewBatch(
                 : [
                     `How the plain agent did where it fell short:\n${gaps.map(({ gap }) => `- ${textOf(gap)}`).join("\n")}`,
                   ]),
-              ...lastExam(readCompact(log, TRACE_KINDS)),
               "Test edited copies of an answer in work/<task>/ or your own answers in probes/<name>/ with `verify_dir`.",
             ].join("\n\n"),
             log,

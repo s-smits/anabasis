@@ -1,6 +1,7 @@
 import { CODEX_AUTH } from "#src/agent/backends/antigravity-auth.ts";
 import { DELIVERABLES } from "#src/kernel/answer-files.ts";
 import { LOG_FILE, readFirstOfKind, truncatePartial } from "#src/kernel/log.ts";
+import { sha256, sha256OfFile, statEntries } from "#src/meta/digest.ts";
 import {
   cloneFile,
   existsSync,
@@ -72,6 +73,7 @@ interface RemoteRun {
   readonly kept: boolean;
   readonly stderr: string | null;
   readonly bytes: number | null;
+  readonly record?: string;
 }
 
 type Depth = "record" | "whole";
@@ -130,6 +132,24 @@ const PREPARED_HOST_MS = 180_000;
 const packagedOf = (printed: string): Set<string> =>
   new Set(printed === "" ? [] : parseJsonAs<string[]>(printed));
 
+export function recordDigest(dir: string): string {
+  if (fileStat(dir)?.isDirectory() !== true) return "";
+  const rows = readdirSync(dir)
+    .filter((name) => name === SEED_FILE || (name.startsWith("launch-") && name.endsWith(".json")))
+    .toSorted()
+    .flatMap((name) => {
+      const path = join(dir, name);
+      return lstatSync(path).isFile() ? [`r:${name}:${sha256OfFile(path)}`] : [];
+    });
+  const delivered = join(dir, DELIVERED);
+  if (fileStat(delivered)?.isDirectory() === true) {
+    for (const { path, stat } of statEntries(delivered)) {
+      rows.push(stat.isDirectory() ? `d:${path}` : `f:${path}:${String(stat.size)}`);
+    }
+  }
+  return sha256(rows.join("\n"));
+}
+
 export async function catalogue(): Promise<void> {
   const running = processes();
   const records = await Promise.all(
@@ -141,6 +161,7 @@ export async function catalogue(): Promise<void> {
       kept: keepers(run.name, running).length > 0,
       stderr: await stderrTail(run.path),
       bytes: lstatSync(run.path).size,
+      record: recordDigest(dirname(run.path)),
     })),
   );
   console.log(capturedJsonStringify(records));
@@ -157,7 +178,8 @@ function parseCatalogue(raw: JsonValue): RemoteRun[] | null {
       !isString(rec.path) ||
       !isBoolean(rec.open) ||
       (rec.project != null && !isString(rec.project)) ||
-      (rec.stderr !== null && !isString(rec.stderr))
+      (rec.stderr !== null && !isString(rec.stderr)) ||
+      (rec.record !== undefined && !isString(rec.record))
     )
       return null;
     out.push({
@@ -168,6 +190,7 @@ function parseCatalogue(raw: JsonValue): RemoteRun[] | null {
       kept: rec.kept === true,
       stderr: rec.stderr,
       bytes: asNumber(rec.bytes),
+      ...keyIfDefined("record", rec.record),
     });
   }
   return out;
@@ -235,7 +258,8 @@ function copyOrReuse(run: RemoteRun, into: string, depth: Depth) {
   const bytes = exists ? (fileStat(join(into, LOG_FILE))?.size ?? null) : null;
   const wholeBytes = exists ? observationAt(into)?.wholeBytes : undefined;
   const closedWhole = !run.open && !run.kept && isArchived(run) && wholeBytes === run.bytes;
-  if (run.bytes !== null && bytes === run.bytes && (depth === "record" || closedWhole)) {
+  const recordMatches = run.record === undefined || (exists && recordDigest(into) === run.record);
+  if (run.bytes !== null && bytes === run.bytes && recordMatches && (depth === "record" || closedWhole)) {
     recordObservation(into, run, wholeBytes);
     return null;
   }
@@ -282,12 +306,26 @@ async function stageTransfer(
   return truncatePartial(log);
 }
 
+function moveInto(src: string, dst: string): void {
+  mkdirSync(dst, { recursive: true });
+  for (const entry of readdirSync(src, { withFileTypes: true })) {
+    const [from, to] = [join(src, entry.name), join(dst, entry.name)];
+    const existing = lstatSync(to, { throwIfNoEntry: false });
+    if (entry.isDirectory() && existing?.isDirectory() === true) {
+      moveInto(from, to);
+    } else {
+      if (existing?.isDirectory() === true || (entry.isDirectory() && existing !== undefined)) {
+        rmSync(to, { recursive: true, force: true });
+      }
+      renameSync(from, to);
+    }
+  }
+}
+
 function publishSnapshot(folder: string, into: string, depth: Depth): void {
   if (depth === "record" && fileStat(into) !== undefined) {
-    const delivered =
-      fileStat(join(folder, DELIVERED)) === undefined ? [] : readdirSync(join(folder, DELIVERED));
-    if (delivered.length > 0) mkdirSync(join(into, DELIVERED), { recursive: true });
-    for (const kept of delivered) renameSync(join(folder, DELIVERED, kept), join(into, DELIVERED, kept));
+    const delivered = join(folder, DELIVERED);
+    if (fileStat(delivered)?.isDirectory() === true) moveInto(delivered, join(into, DELIVERED));
     const record = readdirSync(folder)
       .filter((name) => name !== "states")
       .toSorted((a, b) => Number(a === LOG_FILE) - Number(b === LOG_FILE));

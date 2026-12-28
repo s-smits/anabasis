@@ -341,6 +341,57 @@ console.log(JSON.stringify({ afterRecord, keptAfterWhole, modulesAfterWhole, rep
       readFileSync(resting("active", LOG_FILE), "utf8"),
     );
   });
+
+  it("refreshes record snapshots when receipts or nested deliverables change without log growth", async () => {
+    const remote = campaign();
+    const { made } = remote;
+    const remoteDir = join(made.root, "remote", "distant");
+    const localDir = join(made.main, "data", "runs", "runner", "distant");
+    const nested = join(remoteDir, "states", "deliverables", "nested");
+    mkdirSync(nested, { recursive: true });
+    writeFileSync(join(nested, "a.txt"), "v1");
+    const { recordDigest } = await import("../tools/runs/snapshots.ts");
+    const rsyncs = () => made.recorded().filter((call) => call.tool === "rsync").length;
+    const syncRecord =
+      'import { syncRuns } from "REPOSITORY/tools/runs/snapshots.ts"; await syncRuns(["distant"], { match: "exact", depth: "record" });';
+    const catalogueEnv = () => ({
+      FAKE_CATALOGUE: JSON.stringify([
+        {
+          name: "distant",
+          path: remote.log,
+          bytes: lstatSync(remote.log).size,
+          record: recordDigest(remoteDir),
+        },
+      ]),
+    });
+
+    expect((await made.runAsync(syncRecord, catalogueEnv())).code).toBe(0);
+    expect(rsyncs()).toBe(1);
+    expect((await made.runAsync(syncRecord, catalogueEnv())).code).toBe(0);
+    expect(rsyncs()).toBe(1);
+
+    writeFileSync(
+      join(remoteDir, "launch-run-2.json"),
+      JSON.stringify({ at: "2026-12-28T00:00:00Z", pid: 43, flags: [] }),
+    );
+    writeFileSync(join(nested, "a.txt"), "v2-updated");
+    writeFileSync(join(nested, "b.txt"), "extra");
+
+    const updated = await made.runAsync(syncRecord, catalogueEnv());
+    expect({ code: updated.code, err: updated.err }).toEqual({ code: 0, err: "" });
+    expect(rsyncs()).toBe(2);
+    expect((await made.runAsync(syncRecord, catalogueEnv())).code).toBe(0);
+    expect(rsyncs()).toBe(2);
+    expect(JSON.parse(readFileSync(join(localDir, "launch-run-2.json"), "utf8"))).toEqual({
+      at: "2026-12-28T00:00:00Z",
+      pid: 43,
+      flags: [],
+    });
+    expect(readFileSync(join(localDir, "states", "deliverables", "nested", "a.txt"), "utf8")).toBe(
+      "v2-updated",
+    );
+    expect(readFileSync(join(localDir, "states", "deliverables", "nested", "b.txt"), "utf8")).toBe("extra");
+  });
 });
 
 function ablation() {

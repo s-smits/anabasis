@@ -290,7 +290,8 @@ async function formatPracticeResults(
     [...(focused.records.get(version)?.values() ?? [])].flatMap(({ solves: ids }) => ids),
   );
   const calls = readSolveCalls(request.log, [...flat.map(({ solve }) => solve), ...openIds]);
-  const folded = { practice: focused, solves, verdicts: verdictsOf(events), marks: marksOf(events) };
+  const marks = new Map([...marksOf(events)].filter(([, { sealed }]) => !sealed));
+  const folded = { practice: focused, solves, verdicts: verdictsOf(events), marks };
   const last = new Map(flat.map(({ task }, at) => [task.version, at]));
   const programs = installedPrograms(ran.harness.toolTree);
   const modules = modulesOf(ran.dir).map(({ name: mod }) => mod);

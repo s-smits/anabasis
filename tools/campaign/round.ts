@@ -152,14 +152,21 @@ export function trialOf(campaign: Campaign, seats: Seats, seat: AgentConfig | nu
 
 export const readyNewTasks = async (
   { log, contract }: Pick<Campaign, "log" | "contract">,
-  { named, target }: Pick<AskedSetting, "named" | "target">,
+  {
+    named,
+    target,
+  }: { readonly named: { readonly limits: { readonly concurrency: number } }; readonly target: number },
   { tryTask, reviewTasks }: Pick<BuildRequest, "tryTask" | "reviewTasks">,
   kill?: AbortSignal,
-): Promise<boolean> =>
-  (await tryWritten(
-    { log, objective: contract.objective, target, trial: tryTask, concurrency: named.limits.concurrency },
-    kill,
-  )) || (await reviewWritten(log, reviewTasks, kill));
+): Promise<boolean> => {
+  const { objective } = contract;
+  const { concurrency } = named.limits;
+  for (let worked = false; ; worked = true) {
+    const tried = await tryWritten({ log, objective, target, trial: tryTask, concurrency }, kill);
+    const reviewed = await reviewWritten({ log, objective }, reviewTasks, kill);
+    if (!tried && !reviewed) return worked;
+  }
+};
 
 export const solved: Seated = (campaign, { builder }) => ({
   builder: builder === undefined ? null : { model: modelNamed(builder), models: campaign.seat },

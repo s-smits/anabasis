@@ -4502,6 +4502,7 @@ describe("harness file checks and practice task mentions", () => {
   it("reports handwork gaps, checks module imports and missing summaries, and shows every point of open practice, and gives a sealed fresh reading as totals", async () => {
     let n = 0;
     const marked: (readonly [string, boolean])[] = [];
+    const opened = new Set<string>();
     const sealed = {
       version: "v-sealed-1",
       task: { taskId: "t-sealed", family: "fam-sealed", publicInput: { prompt: "Unseen work." } },
@@ -4538,6 +4539,7 @@ describe("harness file checks and practice task mentions", () => {
         call("practice", { fresh: true }),
         call("read_trace", { solve: "s-fresh-6" }),
         call("read_trace", { solve: "s-fresh-8" }),
+        call("practice", { tasks: ["t-sealed"] }),
         finish,
       ],
       [],
@@ -4635,7 +4637,9 @@ describe("harness file checks and practice task mentions", () => {
           solve,
           share: isRef ? 0.4 : 0.9,
           marks: [],
+          shown: task.version !== sealed.version || opened.has(digest),
         });
+        if (task.version === sealed.version) opened.add(digest);
         append(s.request.log, SOLVE_FINISHED, {
           solve,
           ending: { outcome: "pass" },
@@ -4661,14 +4665,14 @@ describe("harness file checks and practice task mentions", () => {
     expect(traceBlocked?.isError).toBe(true);
     expect(traceOpened?.isError).toBe(false);
     expect(traceStillSealed?.isError).toBe(true);
-    const [openRef, openCand, freshCall] = calls.filter(({ tool: name }) => name === "practice");
+    const [openRef, openCand, freshCall, reopened] = calls.filter(({ tool: name }) => name === "practice");
     expect(openRef?.text).toContain("The marker gave no reading of this answer.");
     for (const task of s.request.tasks)
       expect(openCand?.text).toContain(`- MISSED, weight 2: point of ${task.version}`);
     expect(new Map(marked)).toEqual(
       new Map([
         ...s.request.tasks.map(({ version }) => [version, true] as const),
-        [sealed.version, false],
+        [sealed.version, true],
         [sealedRetry.version, false],
       ]),
     );
@@ -4695,6 +4699,10 @@ describe("harness file checks and practice task mentions", () => {
     expect(freshCall?.text).not.toContain("secret-point");
     expect(freshCall?.text).not.toContain("hidden-criterion");
     expect(freshCall?.text).not.toContain("Code vs reference");
+    expect(openCand?.text).toMatch(/Paired vs reference: (ahead|behind|level)/u);
+    expect(reopened?.text).toContain("point of v-sealed-1");
+    expect(reopened?.text).toContain("provisional across 2 tasks");
+    expect(reopened?.text).not.toMatch(/Paired vs reference: (ahead|behind|level)/u);
   });
 
   it("formats freshReadingSummary program usage for empty toolchains, failures, and multi-pair mixes", () => {
@@ -4778,7 +4786,9 @@ describe("harness file checks and practice task mentions", () => {
         pairs: one.pairs,
         solves: new Map(),
         verdicts: new Map(),
-        marks: new Map(Object.entries(one.shares ?? {}).map(([id, share]) => [id, { share, marks: [] }])),
+        marks: new Map(
+          Object.entries(one.shares ?? {}).map(([id, share]) => [id, { share, sealed: false, marks: [] }]),
+        ),
         calls: one.calls,
         programUsage: programUsageLine(
           one.pairs.map((p) => one.calls.get(p.freshSolve) ?? []),

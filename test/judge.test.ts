@@ -229,7 +229,9 @@ describe("the Judge", () => {
       if (said === null) expect(error).toBeNull();
       else expect(error).toContain(said);
       expect(events.filter(({ kind }) => kind === "campaign.waited")).toHaveLength(waits);
-      expect(data).toMatchObject(said === null ? { share: 1 } : { share: null, marks: [] });
+      expect(data).toMatchObject(
+        said === null ? { share: 1, shown: true } : { share: null, shown: false, marks: [] },
+      );
       expect(Number(data?.billed) > 0).toBe(calls > 0);
       expect(unfinished(events)).toEqual([]);
     }

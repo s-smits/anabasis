@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, it } from "bun:test";
+import type { AuditorConfig } from "../src/audit/auditor.ts";
 import type { Plan } from "../src/campaign/admission.ts";
 import { flying } from "../src/campaign/opening.ts";
 import { fellShort, ROOM, sessionsWithoutRoom, tryWritten } from "../src/campaign/room.ts";
@@ -12,6 +13,7 @@ import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
 import { isNumber, keyIfDefined } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
+import { type Campaign, type Seats, trialOf } from "../tools/campaign/round.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
 
 const root = mkdtempSync(join(tmpdir(), "ana-room-"));
@@ -104,6 +106,44 @@ const many = (prefix: string, count: number, outcome: Outcome) =>
   Object.fromEntries(Array.from({ length: count }, (_, at) => [`${prefix}${String(at)}`, outcome]));
 
 describe("room for a harness to win", () => {
+  it("has the named reviewer mark a plain try that passed, or else the seated marker", async () => {
+    const seat = { model: "claude/claude-opus-5-5", effort: "medium" };
+    // SAFETY: trialOf hands a reader on and never opens it.
+    const [own, seated] = [{}, {}] as [AuditorConfig, AuditorConfig];
+    const trial = (objective: Objective, judge?: AuditorConfig, reviewer: typeof seat | null = null) => {
+      const marked: string[] = [];
+      const outcomes = ["pass", "fail"];
+      const stub = {
+        log: campaign().log,
+        states: join(root, "states"),
+        contract: { objective },
+        packages: () => new Map([["v-1", {}]]),
+        reader: () => own,
+        reviewers: (by: AuditorConfig) => ({
+          mark: async (_task: object, { solve }: { readonly solve: string }) => {
+            marked.push(`${by === own ? "own" : "seated"} ${solve}`);
+          },
+        }),
+      };
+      const plain = async () => {
+        const outcome = outcomes.shift();
+        return { solve: `s-${String(outcome)}`, ending: { outcome } };
+      };
+      // SAFETY: trialOf reads these fields of a campaign and its seats, and no others.
+      const [made, seats] = [stub, { plain, judge }] as unknown as [Campaign, Seats];
+      return { run: trialOf(made, seats, reviewer), marked };
+    };
+    expect(trial(POINTS).run).toBeUndefined();
+    for (const [one, want] of [
+      [trial(POINTS, seated), ["seated s-pass"]],
+      [trial(POINTS, seated, seat), ["own s-pass"]],
+      [trial(CODE, seated, seat), []],
+    ] as const) {
+      for (const session of ["x-1", "x-2"]) await one.run?.("v-1", session, undefined);
+      expect<readonly string[]>(one.marked).toEqual(want);
+    }
+  });
+
   it("keeps every task the plain agent falls short on and a quarter of the target of those it solves, oldest first", async () => {
     const c = campaign();
     c.write("x-1", { ...many("easy-", 7, 1), edge: ROOM.below, below: 0.89, failed: "fail" });

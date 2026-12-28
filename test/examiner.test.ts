@@ -486,6 +486,37 @@ function admissionSaid(text: JsonValue | undefined): (string | number | null)[][
 }
 
 describe("a session that writes tasks", () => {
+  it("refuses another task of a kind of work whose points the Builder has read, however its name is written", async () => {
+    const s = seat("write", []);
+    const { log } = s.request;
+    const shown = s.versionOf("x-0-001", 9);
+    append(log, "task.proposed", {
+      version: shown,
+      taskId: "x-0-001",
+      session: "x-0",
+      task: { taskId: "x-0-001", family: "Bed plan", publicInput: {}, hidden: {} },
+    });
+    append(log, "task.gate", { version: shown, gate: 1, outcome: "passed" });
+    append(log, "task.state", { version: shown, state: "released" });
+    const ran = condition(shown, "h1");
+    append(log, "condition.recorded", { id: hashJsonValue(ran), condition: requireJsonValue(ran) });
+    append(log, "solve.started", { solve: "s-1", condition: hashJsonValue(ran) });
+    append(log, "solve.finished", { solve: "s-1", ending: { outcome: "pass" } });
+    const handedIn: Verifier = async (_task, _answer, _signal, files) =>
+      files?.length === 1 ? { kind: "pass" } : { kind: "fail", blocking: ["check-product"] };
+    const mode = writing({ ...s.request, verify: handedIn }, undefined);
+    const put = async (base: number, family: string) =>
+      JSON.stringify(
+        (await invoke(toolOf(mode, PROPOSE), "put", { add: [{ ...proving(base), family }] })).output,
+      );
+    expect(await put(7, "bed plan")).toContain("x-1-001: held out.");
+    append(log, "referee.marks", { solve: "s-1", comparison: "b-1", share: 0.5, marks: [], shown: true });
+    expect(await put(8, " BED plan ")).toContain(
+      "x-1-002: refused: the Builder has read the points of this kind of work; set another kind",
+    );
+    expect(await put(10, "Route plan")).toContain("x-1-003: held out.");
+  });
+
   it("takes a task once by its content, and proves it on the answer and the files that come with it", async () => {
     const reads: Verifier = async (_task, _answer, _signal, files) =>
       files?.length === 2 && files[1]?.text === "ok"

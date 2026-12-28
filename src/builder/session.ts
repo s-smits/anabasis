@@ -122,6 +122,13 @@ export interface BuildRequest {
     digest: string,
     kill: AbortSignal,
   ) => Promise<Practised>;
+  readonly markPractice?:
+    | ((
+        version: string,
+        asked: { readonly solve: string; readonly shown: boolean },
+        kill: AbortSignal,
+      ) => Promise<readonly string[]>)
+    | undefined;
   readonly practiceReviewer?: AuditorConfig | undefined;
   readonly tryTask?: TaskTrial | undefined;
   readonly reviewTasks?: TaskReview | undefined;

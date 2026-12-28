@@ -141,6 +141,7 @@ async function marked(said: Said, given: Given = {}) {
       log,
       comparison: "g-1",
       solve,
+      shown: true,
       task: { ...TASK, ...given.task },
       contract: given.contract ?? CONTRACT,
       ...(given.walled === true
@@ -173,7 +174,14 @@ describe("the Judge", () => {
     ] as const) {
       const { sent, error, data } = await marked(() => marking(met, ALL.toReversed()));
       expect([sent.length, error]).toEqual([1, null]);
-      expect(data).toMatchObject({ comparison: "g-1", task: "t-1", solve: "s-1", share, effort: "medium" });
+      expect(data).toMatchObject({
+        comparison: "g-1",
+        task: "t-1",
+        solve: "s-1",
+        shown: true,
+        share,
+        effort: "medium",
+      });
       expect(data?.marks).toEqual(marksOn(met));
     }
     const wrong = [ALL.slice(1), [...ALL, 6], [1, 1, 3, 4, 5, 6], [...ALL.slice(1), 7]];

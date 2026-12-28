@@ -1579,6 +1579,12 @@ describe.concurrent("a Builder session", () => {
             objective: 0.873,
             files: files.map((file) => ({ ...file })),
           });
+          append(log, "referee.marks", {
+            solve,
+            comparison: "b-1",
+            share: reference ? 0.5 : 0.75,
+            marks: [],
+          });
           append(log, SOLVE_FINISHED, {
             solve,
             ending: { outcome: "pass" },
@@ -1601,11 +1607,8 @@ describe.concurrent("a Builder session", () => {
     expect(second).toContain("mean cost of a solve on these tasks $0.10 vs $0.40.");
     expect(third).toContain("mean cost of a solve on these tasks $0.20 vs $0.40.");
     for (const result of [second, third]) {
-      expect(result).toContain(
-        "Code tied, qualitative work unassessed (under 2 solves per arm; weak evidence)",
-      );
+      expect(result).toContain("Paired vs reference: ahead (under 2 solves per arm; weak evidence)");
       expect(result).not.toMatch(/files seen only|mean failed calls/u);
-      expect(result).toContain("Validity and code only. Qualitative work unassessed. Paired vs reference");
       expect(result).not.toContain("0.873");
     }
     expect(s.sent.join(" ")).not.toContain(criterion);
@@ -1641,11 +1644,9 @@ describe.concurrent("a Builder session", () => {
       .of(BUILD_CALL)
       .flatMap(({ tool: toolName, text: told }) => (toolName === "practice" && isString(told) ? [told] : []));
     expect(practised).not.toContain("Measured ");
-    expect(practised).toContain("Validity only. Quality unassessed.");
     const paired = s.of(BUILD_CALL).findLast(({ tool: name }) => name === "practice")?.text;
-    expect(paired).toContain("Both valid, quality unassessed");
-    expect(paired).toContain("1 level on validity");
-    expect(paired).not.toContain("tied");
+    expect(paired).toContain("Reference: passed 1 of 1.");
+    expect(paired).not.toContain("Paired vs reference");
     expect(s.sent.join("\n")).not.toContain(criterion);
     const [opening] = s
       .of(BUILD_CALL)
@@ -1653,54 +1654,47 @@ describe.concurrent("a Builder session", () => {
     expect(opening).not.toContain(criterion);
   });
 
-  it("says what practice leaves open on a judged exam, whichever answers were valid", async () => {
-    const clarity = { id: "clarity", weight: 1, kind: "judge" as const, criterion: "clear" };
-    const weak = "Items vs reference (under 2 valid observations per arm; weak evidence): accuracy tied.";
+  it("reads a practice pair on a judged exam as a comparison would, whichever answers were valid", async () => {
+    const weak = "Paired vs reference: ahead (under 2 solves per arm; weak evidence).";
     const [ref, own] = ["reference", "harness"];
     const none = "Paired vs reference: no repeated pairs yet; ";
     const single = `${none}provisional across 1 task (unreplicated on at least one arm):`;
     const twice = "Paired vs reference across 1 repeated task:";
     const itself = "reference against itself on 1 repeated task:";
-    for (const [items, scope, runs] of [
+    const clarity = { id: "clarity", weight: 1, kind: "judge" as const, criterion: "clear" };
+    for (const [items, runs] of [
       [
         [clarity],
-        "Validity only. Quality unassessed.",
         [
-          [ref, false, "", ""],
-          [own, false, "Neither valid, quality unassessed", `${single} 0 won, 0 lost, 1 level on validity.`],
-          [own, true, "Validity ahead, quality unassessed", `${single} 1 won, 0 lost, 0 level on validity.`],
-          [
-            ref,
-            true,
-            "Equal validity rates, quality unassessed",
-            `${twice} 0 won, 0 lost, 1 level on validity; ${itself} 1 won, 0 lost, 0 level on validity.`,
-          ],
+          [ref, null, "", ""],
+          [own, null, "", `${single} 0 won, 0 lost, 1 tied.`],
+          [own, 0.5, weak, `${single} 1 won, 0 lost, 0 tied.`],
+          [ref, 0.5, "", `${twice} 0 won, 0 lost, 1 tied; ${itself} 1 won, 0 lost, 0 tied.`],
         ],
       ],
       [
+        [{ id: "accuracy", weight: 1 }, clarity],
         [
-          { id: "accuracy", weight: 1 },
-          { id: "clarity", kind: "judge", criterion: "clear" },
+          [ref, 0.5, "", ""],
+          [ref, 0.5, "", ""],
+          [own, null, "behind", `${single} 0 won, 1 lost, 0 tied; ${itself} 0 won, 0 lost, 1 tied.`],
+          [own, 1, "accuracy tied.", `${twice} 0 won, 1 lost, 0 tied; ${itself} 0 won, 0 lost, 1 tied.`],
         ],
-        "Validity and code only. Qualitative work unassessed.",
+      ],
+      [
+        [{ id: "accuracy", weight: 1 }, clarity],
         [
-          [ref, true, "", ""],
-          [ref, true, "", ""],
-          [
-            own,
-            false,
-            "Validity behind, quality unassessed",
-            `${single} 0 won, 1 lost, 0 tied; ${itself} 0 won, 0 lost, 1 tied.`,
-          ],
-          [own, true, weak, `${twice} 0 won, 1 lost, 0 tied; ${itself} 0 won, 0 lost, 1 tied.`],
-          [
-            own,
-            true,
-            "Items vs reference: accuracy tied.",
-            `${twice} 0 won, 1 lost, 0 tied; ${itself} 0 won, 0 lost, 1 tied.`,
-          ],
-          [ref, true, "", `${twice} 0 won, 1 lost, 0 tied; ${itself} 0 won, 0 lost, 1 tied.`],
-          [ref, false, "", `${twice} 0 won, 1 lost, 0 tied; ${itself} 0 won, 1 lost, 0 tied.`],
+          [ref, 0.5, "", ""],
+          [own, 0.9, "Paired vs reference: ahead", `${single} 1 won, 0 lost, 0 tied.`],
+          [ref, 1, "", `${single} 1 won, 0 lost, 0 tied; ${itself} 1 won, 0 lost, 0 tied.`],
+        ],
+      ],
+      [
+        [clarity],
+        [
+          [ref, "unread", "", ""],
+          [own, 0.9, "Reference: passed 1 of 1.", ""],
+          [ref, 0.5, "", `${single} 1 won, 0 lost, 0 tied.`],
         ],
       ],
     ] as const) {
@@ -1710,18 +1704,28 @@ describe.concurrent("a Builder session", () => {
       };
       const s = await setup(
         [edit, ...runs.map(([under]) => call("practice", { tasks: ["t-2"], under })), finish],
-        runs.map(([, valid]) => (valid ? { outcome: "pass" } : { outcome: "fail", kind: "rejected" })),
+        runs.map(([, share]) =>
+          share === null ? { outcome: "fail", kind: "rejected" } : { outcome: "pass" },
+        ),
         false,
         CHECK,
         contract,
       );
+      const shares = runs.map(([, share]) => share);
       const practise: BuildRequest["practise"] = async (task, ...rest) => {
-        const ran = await s.request.practise(task, ...rest);
+        const [ran, share] = [await s.request.practise(task, ...rest), shares.shift() ?? null];
         const { solve } = ran;
-        if (ran.ending.outcome === "fail")
-          append(s.request.log, "referee.finding", { solve, ruling: "solver-fail" });
-        else if (items.length === 2)
-          append(s.request.log, "verdict", { solve, kind: "pass", scores: { accuracy: 0.9 } });
+        if (share === null) append(s.request.log, "referee.finding", { solve, ruling: "solver-fail" });
+        else {
+          append(s.request.log, "verdict", {
+            solve,
+            kind: "pass",
+            objective: 0.9,
+            scores: { accuracy: 0.9 },
+          });
+          if (share !== "unread")
+            append(s.request.log, "referee.marks", { solve, comparison: "b-1", share, marks: [] });
+        }
         return ran;
       };
       await session(
@@ -1733,7 +1737,7 @@ describe.concurrent("a Builder session", () => {
       expect(told).toHaveLength(runs.length);
       for (const [i, run] of runs.entries()) {
         expect(told[i]).toContain(run[2]);
-        expect(told[i]).toContain(`${[scope, run[3]].filter(Boolean).join(" ")}\n`);
+        expect(told[i]).toContain(run[3]);
       }
     }
   });
@@ -4494,8 +4498,9 @@ describe("harness file checks and practice task mentions", () => {
     expect(allText).toContain("mean cost of a solve on these tasks $0.45 vs $0.70 (dearer on 1 of 2: t-2)");
   });
 
-  it("reports handwork gaps, checks module imports and missing summaries, and runs one-shot sealed fresh readings without leaking marks", async () => {
+  it("reports handwork gaps, checks module imports and missing summaries, and shows every point of open practice, and gives a sealed fresh reading as totals", async () => {
     let n = 0;
+    const marked: (readonly [string, boolean])[] = [];
     const sealed = {
       version: "v-sealed-1",
       task: { taskId: "t-sealed", family: "fam-sealed", publicInput: { prompt: "Unseen work." } },
@@ -4563,6 +4568,11 @@ describe("harness file checks and practice task mentions", () => {
         },
       },
       limits: { ...LIMITS, practiceSolves: 12, turns: 24 },
+      markPractice: async (version, { solve, shown }) => {
+        marked.push([version, shown]);
+        if (solve === "s-fresh-1") throw new Error("the marker is gone");
+        return ["Marked as in a comparison: 0.90 of 1.", `- MISSED, weight 2: point of ${version}`];
+      },
       practise: async (task, _dir, digest) => {
         n += 1;
         const solve = `s-fresh-${String(n)}`;
@@ -4650,7 +4660,19 @@ describe("harness file checks and practice task mentions", () => {
     expect(traceBlocked?.isError).toBe(true);
     expect(traceOpened?.isError).toBe(false);
     expect(traceStillSealed?.isError).toBe(true);
-    const [, openCand, freshCall] = calls.filter(({ tool: name }) => name === "practice");
+    const [openRef, openCand, freshCall] = calls.filter(({ tool: name }) => name === "practice");
+    expect(openRef?.text).toContain("The marker gave no reading of this answer.");
+    for (const task of s.request.tasks)
+      expect(openCand?.text).toContain(`- MISSED, weight 2: point of ${task.version}`);
+    expect(new Map(marked)).toEqual(
+      new Map([
+        ...s.request.tasks.map(({ version }) => [version, true] as const),
+        [sealed.version, false],
+        [sealedRetry.version, false],
+      ]),
+    );
+    expect(freshCall?.text).not.toContain("point of");
+    expect(freshCall?.text).toContain("Marks vs reference: 1 ahead, 0 behind, 0 level.");
     expect(openCand?.text).toContain("written again on several tasks: repeat_calc (2 tasks)");
     expect(openCand?.text).toContain("module good_mod imported in 2 of 2");
     expect(openCand?.text).toContain("module pkg.a imported in 2 of 2");
@@ -4712,6 +4734,7 @@ describe("harness file checks and practice task mentions", () => {
       readonly programs: readonly string[];
       readonly pairs: ReturnType<typeof pair>[];
       readonly calls: Map<string, ReturnType<typeof bash>[]>;
+      readonly shares?: Readonly<Record<string, number>>;
       readonly expectHas: readonly string[];
       readonly expectLacks: readonly string[];
     }[] = [
@@ -4719,8 +4742,9 @@ describe("harness file checks and practice task mentions", () => {
         programs: [],
         pairs: [pair(1)],
         calls: new Map([["f-1", [bash("f-1", "echo ok")]]]),
+        shares: { "f-1": 0.9 },
         expectHas: [],
-        expectLacks: ["Programs run", "\n\n"],
+        expectLacks: ["Programs run", "\n\n", "vs reference"],
       },
       {
         programs: ["calc", "unused"],
@@ -4738,7 +4762,11 @@ describe("harness file checks and practice task mentions", () => {
           ["f-1", [bash("f-1", "calc run"), bash("f-1", "probe --help")]],
           ["f-2", [bash("f-2", "calc --help")]],
         ]),
-        expectHas: ["Programs run: calc 1/2. Help-only: probe 1/2."],
+        shares: { "f-1": 0.9, "f-2": 0.9, "o-2": 0.5 },
+        expectHas: [
+          "Programs run: calc 1/2. Help-only: probe 1/2.",
+          "Marks vs reference: 1 ahead, 0 behind, 0 level.",
+        ],
         expectLacks: ["No direct call observed"],
       },
     ];
@@ -4749,6 +4777,7 @@ describe("harness file checks and practice task mentions", () => {
         pairs: one.pairs,
         solves: new Map(),
         verdicts: new Map(),
+        marks: new Map(Object.entries(one.shares ?? {}).map(([id, share]) => [id, { share, marks: [] }])),
         calls: one.calls,
         programUsage: programUsageLine(
           one.pairs.map((p) => one.calls.get(p.freshSolve) ?? []),

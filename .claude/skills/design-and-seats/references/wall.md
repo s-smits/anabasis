@@ -9,9 +9,12 @@ required by any diff.
 A released task never counts again. Its family may return in a task written after the release, with
 other files and results of its own (`computePool`, `src/kernel/reports.ts`). The Builder sees released
 practice tasks, their outcomes and traces. The host gives it a paired sign or tally against the
-reference, and a coarse band against the author only where code alone scores. Where a marker reads the
-work, that band would teach one author's taste. Exact scores could allow reconstruction of
-hidden values. Held-out feedback stays one tally, never which tasks a candidate won. The split
+reference, and a coarse band against the author only where code alone scores. Exact scores there could
+allow reconstruction of hidden values. Where a marker reads the work, the host marks each valid practice
+answer as a comparison would (`markPractice`), and the Builder reads the score, every point, whether it
+was met and why. Nothing is left to protect in that kind of work, so it closes: `update_taskset` refuses
+another task of it, and a waiting one leaves the pool (`shownFamiliesOf`). A `fresh` reading marks sealed tasks too and gives the tally
+alone. Held-out feedback stays one tally, never which tasks a candidate won. The split
 into practised and new kinds is for the operator, because it changes with the task that was won.
 
 The Examiner has no channel to the Builder. Older versions offered one, and the five campaigns read
@@ -25,5 +28,6 @@ messages of an older campaign’s exam part from the Builder.
 Treat a message as advice, never as a ruling.
 
 Hold message text and budget fixed in Rule 3 tests. Varying a hidden value, check, Judge criterion
-or held-out winner must leave every Builder and Solver message byte-identical. The Solver receives
+or held-out winner must leave every Builder and Solver message byte-identical, apart from the points and
+marks of open practice that the Builder solved and the tally of a `fresh` reading. The Solver receives
 no direct hints. See `test/builder-led.test.ts`, `test/builder.test.ts` and `test/wall-practice.test.ts`.

@@ -26,6 +26,7 @@ const HEADING_ROOM = 32;
 export interface MarkRequest {
   readonly comparison: string;
   readonly solve: string;
+  readonly shown?: boolean;
 }
 interface MarkCase extends MarkRequest {
   readonly log: string;
@@ -402,6 +403,7 @@ export async function markAnswer(reader: AuditorConfig, given: MarkCase): Promis
     comparison,
     task: task.taskId,
     solve,
+    ...keyIfDefined("shown", given.shown),
     extracts: answer.extracts,
     marks: (marks ?? []).map((mark) => ({ ...mark })),
     share: marks === undefined ? null : shareMet(points, met),

@@ -1,7 +1,8 @@
 import { settingId } from "../src/kernel/solves.ts";
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { FULL_CREDIT, wakeMessage } from "../src/examiner/prompt.ts";
-import { reviewsOf, taskHistory } from "../src/examiner/record.ts";
+import { markedLines, reviewsOf, taskHistory } from "../src/examiner/record.ts";
+import { poolOf, shownFamiliesOf } from "../src/kernel/reports.ts";
 import { examine } from "../src/examiner/session.ts";
 import { writing } from "../src/examiner/write.ts";
 import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
@@ -49,7 +50,7 @@ function logged() {
       add(TASK_STATE, { version: `v-${taskId}`, state: "refused" });
     },
     solved: (
-      comparison: string,
+      comparison: string | undefined,
       taskId: string,
       harness: string,
       valid: readonly (boolean | number | null)[],
@@ -60,7 +61,11 @@ function logged() {
       for (const [nth, pass] of valid.entries()) {
         solves += 1;
         const solve = `t-${String(solves)}`;
-        add("solve.started", { solve, condition: hashJsonValue(ran), comparison });
+        add("solve.started", {
+          solve,
+          condition: hashJsonValue(ran),
+          ...keyIfDefined("comparison", comparison),
+        });
         if (pass !== null) {
           const objective = isNumber(pass) ? pass : undefined;
           const kind = pass === false ? "fail" : "pass";
@@ -1772,6 +1777,50 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
     const pureJudgeTold = taskHistory(pureJudgeLog.events, [fixture("j-1")]);
     expect(pureJudgeTold.latestComparison).not.toContain("Ref headroom:");
     expect(pureJudgeTold.latestComparison).not.toContain("judge eligible");
+  });
+
+  it("words every mark of a practice answer, and closes only the kinds of work whose practice was marked", () => {
+    const log = logged();
+    log.add("campaign.opened", { starter: "h1", freshIncumbent: true });
+    log.hold(["p-1", "p-2"], "Bed plan");
+    log.hold(["t-1"], "Route plan");
+    const point = (text: string, weight: number) => ({ point: text, shown: "memo", source: "files", weight });
+    const hidden = {
+      points: [point("States the cost.", 1), point("Orders 40.", 2), point("Names the risk.", 1)],
+    };
+    const items = [
+      { id: "plan", weight: 1, kind: "code" as const },
+      { id: "reasons", weight: 1, kind: "judge" as const, criterion: "Reads the reasons." },
+    ];
+    const objective = { quantity: "quality", direction: "higher" as const, scale: "unit" as const, items };
+    log.solved("g-1", "t-1", "h1", [0.5]);
+    log.solved(undefined, "p-1", "h1", [0.6]);
+    const marks = [
+      { point: 1, met: true, place: "Page 1." },
+      { point: 2, met: false, place: "It orders 25." },
+      { point: 3, met: true, place: "Page 2." },
+    ];
+    expect(markedLines(log.events, objective, { hidden }, "t-2")).toEqual([]);
+    log.add("referee.marks", { solve: "t-1", comparison: "g-1", share: 0.5, marks });
+    log.add("referee.marks", { solve: "t-2", comparison: "b-1", share: 0.5, marks });
+    expect(shownFamiliesOf(log.events)).toEqual(new Set());
+    expect(poolOf(log.events).frontier).toContain("v-p-2");
+    const before = log.events.length - 1;
+    log.add("referee.marks", { solve: "t-2", comparison: "b-1", share: 0.5, marks, shown: true });
+    expect(shownFamiliesOf(log.events)).toEqual(new Set(["bed plan"]));
+    expect(shownFamiliesOf(log.events, before)).toEqual(new Set());
+    expect(poolOf(log.events).frontier).not.toContain("v-p-2");
+    const said = markedLines(log.events, objective, { hidden }, "t-2");
+    expect(said[0]).toContain("Marked as in a comparison: 0.55 of 1");
+    expect(said.slice(1)).toEqual([
+      "- met, weight 1: States the cost. Marker: Page 1.",
+      "- MISSED, weight 2: Orders 40. Marker: It orders 25.",
+      "- met, weight 1: Names the risk. Marker: Page 2.",
+    ]);
+    log.add("task.state", { versions: ["v-p-1", "v-p-2", "v-t-1"], state: "released" });
+    const { reviews } = taskHistory(log.events, []);
+    expect(reviews).toContain("Practised families: route plan.");
+    expect(reviews).toMatch(/refuses another task of them: bed plan\./u);
   });
 
   it("tells a woken Examiner which of its tasks went back for want of room, and no older refusal", () => {

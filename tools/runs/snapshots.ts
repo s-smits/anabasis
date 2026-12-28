@@ -1,13 +1,14 @@
 import { CODEX_AUTH } from "#src/agent/backends/antigravity-auth.ts";
 import { DELIVERABLES } from "#src/kernel/answer-files.ts";
 import { LOG_FILE, readFirstOfKind, truncatePartial } from "#src/kernel/log.ts";
-import { sha256, sha256OfFile, statEntries } from "#src/meta/digest.ts";
+import { sha256, sha256OfFile } from "#src/meta/digest.ts";
 import {
   cloneFile,
   existsSync,
   lstatSync,
   mkdirSync,
   readdirSync,
+  readlinkSync,
   renameSync,
   replaceFile,
   rmSync,
@@ -24,7 +25,7 @@ import {
   keyIfDefined,
 } from "#src/meta/json-shape.ts";
 import { dirname, isAbsolute, isSafePathSegment, join } from "#src/meta/path.ts";
-import { capturedSpawn, errorMessage, runtimeProcess, warn } from "#src/meta/process.ts";
+import { capturedSpawn, errorCode, errorMessage, runtimeProcess, warn } from "#src/meta/process.ts";
 import { scanText } from "../secrets/scan.ts";
 import { SYNCED_PROGRAMS_ONLY_MARKER } from "./bench-contract.ts";
 import {
@@ -118,12 +119,18 @@ const DELIVERED = join("states", DELIVERABLES.folder);
 const RECORD = [
   "--include=/log.jsonl",
   "--include=/states/",
+  `--exclude=/${DELIVERED}/in-*`,
   `--include=/${DELIVERED}/***`,
   "--exclude=/states/*",
   "--include=/launch-*.json",
   `--include=/${SEED_FILE}`,
   "--exclude=/*",
 ];
+const CONTENT_DIGEST_NAME = /^[0-9a-f]{64}$/u;
+const isRecordFile = (name: string): boolean =>
+  name === SEED_FILE || (name.startsWith("launch-") && name.endsWith(".json"));
+const isPrivateName = (name: string): boolean =>
+  name === ".env" || name.startsWith(".env.") || name.endsWith(".env") || name === CODEX_AUTH;
 const AT_ONCE = 6;
 const WAIT_MS = 200;
 const HOST_MS = 30_000;
@@ -132,20 +139,62 @@ const PREPARED_HOST_MS = 180_000;
 const packagedOf = (printed: string): Set<string> =>
   new Set(printed === "" ? [] : parseJsonAs<string[]>(printed));
 
+function deliverableEntryRow(full: string, rel: string, name: string, prefix: string): string[] {
+  const stat = lstatSync(full, { throwIfNoEntry: false });
+  if (stat === undefined) return [];
+  if (stat.isDirectory()) return [`d:${rel}`, ...deliverableDigestRows(full, rel)];
+  try {
+    if (stat.isSymbolicLink()) return [`l:${rel}:${readlinkSync(full)}`];
+    if (!stat.isFile()) return [];
+    const tag = prefix === "" && CONTENT_DIGEST_NAME.test(name) ? String(stat.size) : sha256OfFile(full);
+    return [`f:${rel}:${tag}`];
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") return [];
+    throw error;
+  }
+}
+
+function deliverableDigestRows(root: string, prefix = ""): string[] {
+  let entries;
+  try {
+    entries = readdirSync(root, { withFileTypes: true }).toSorted((a, b) =>
+      a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+    );
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") return [];
+    throw error;
+  }
+  const rows: string[] = [];
+  for (const entry of entries) {
+    if (isPrivateName(entry.name) || (prefix === "" && entry.name.startsWith("in-"))) continue;
+    const rel = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
+    rows.push(...deliverableEntryRow(join(root, entry.name), rel, entry.name, prefix));
+  }
+  return rows;
+}
+
 export function recordDigest(dir: string): string {
-  if (fileStat(dir)?.isDirectory() !== true) return "";
-  const rows = readdirSync(dir)
-    .filter((name) => name === SEED_FILE || (name.startsWith("launch-") && name.endsWith(".json")))
-    .toSorted()
-    .flatMap((name) => {
-      const path = join(dir, name);
-      return lstatSync(path).isFile() ? [`r:${name}:${sha256OfFile(path)}`] : [];
-    });
-  const delivered = join(dir, DELIVERED);
-  if (fileStat(delivered)?.isDirectory() === true) {
-    for (const { path, stat } of statEntries(delivered)) {
-      rows.push(stat.isDirectory() ? `d:${path}` : `f:${path}:${String(stat.size)}`);
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") return "";
+    throw error;
+  }
+  const rows: string[] = [];
+  for (const name of names.filter(isRecordFile).toSorted()) {
+    const path = join(dir, name);
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    if (stat?.isFile() !== true) continue;
+    try {
+      rows.push(`r:${name}:${sha256OfFile(path)}`);
+    } catch (error) {
+      if (errorCode(error) !== "ENOENT") throw error;
     }
+  }
+  const delivered = join(dir, DELIVERED);
+  if (lstatSync(delivered, { throwIfNoEntry: false })?.isDirectory() === true) {
+    rows.push(...deliverableDigestRows(delivered));
   }
   return sha256(rows.join("\n"));
 }
@@ -308,7 +357,12 @@ async function stageTransfer(
 
 function moveInto(src: string, dst: string): void {
   mkdirSync(dst, { recursive: true });
-  for (const entry of readdirSync(src, { withFileTypes: true })) {
+  const entries = readdirSync(src, { withFileTypes: true });
+  const keep = new Set(entries.map((entry) => entry.name));
+  for (const name of readdirSync(dst)) {
+    if (!keep.has(name)) rmSync(join(dst, name), { recursive: true, force: true });
+  }
+  for (const entry of entries) {
     const [from, to] = [join(src, entry.name), join(dst, entry.name)];
     const existing = lstatSync(to, { throwIfNoEntry: false });
     if (entry.isDirectory() && existing?.isDirectory() === true) {
@@ -326,9 +380,14 @@ function publishSnapshot(folder: string, into: string, depth: Depth): void {
   if (depth === "record" && fileStat(into) !== undefined) {
     const delivered = join(folder, DELIVERED);
     if (fileStat(delivered)?.isDirectory() === true) moveInto(delivered, join(into, DELIVERED));
+    else rmSync(join(into, DELIVERED), { recursive: true, force: true });
     const record = readdirSync(folder)
       .filter((name) => name !== "states")
       .toSorted((a, b) => Number(a === LOG_FILE) - Number(b === LOG_FILE));
+    const keepRecord = new Set(record.filter(isRecordFile));
+    for (const name of readdirSync(into)) {
+      if (isRecordFile(name) && !keepRecord.has(name)) rmSync(join(into, name), { force: true });
+    }
     for (const file of record) renameSync(join(folder, file), join(into, file));
     return;
   }

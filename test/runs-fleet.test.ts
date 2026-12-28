@@ -244,11 +244,14 @@ describe.concurrent("campaign snapshots", () => {
         { name: "distant", path: remote.log },
       ]),
     };
-    const [dupRes, escRes, misshapen, silent] = await Promise.all([
+    const [dupRes, escRes, misshapen, badRecord, silent] = await Promise.all([
       made.runAsync(sync, duplicate),
       made.runAsync(sync, { FAKE_CATALOGUE: JSON.stringify([{ name: "../escape", path: remote.log }]) }),
       made.runAsync(sync, {
         FAKE_CATALOGUE: JSON.stringify([{ name: "distant", path: remote.log, open: "yes" }]),
+      }),
+      made.runAsync(sync, {
+        FAKE_CATALOGUE: JSON.stringify([{ name: "distant", path: remote.log, record: 123 }]),
       }),
       made.runAsync(sync, { FAKE_OFFLINE: "1" }),
     ]);
@@ -256,6 +259,8 @@ describe.concurrent("campaign snapshots", () => {
     expect(escRes.code).toBe(1);
     expect(misshapen.code).toBe(1);
     expect(misshapen.err).toContain("runner: invalid campaign catalogue");
+    expect(badRecord.code).toBe(1);
+    expect(badRecord.err).toContain("runner: invalid campaign catalogue");
     expect(silent.code).toBe(0);
     expect(silent.err).toContain("runner: no campaign catalogue");
     expect(made.recorded().filter((call) => call.tool === "rsync")).toHaveLength(0);
@@ -342,7 +347,7 @@ console.log(JSON.stringify({ afterRecord, keptAfterWhole, modulesAfterWhole, rep
     );
   });
 
-  it("refreshes record snapshots when receipts or nested deliverables change without log growth", async () => {
+  it("refreshes record snapshots on receipt, same-size deliverable, and deletion changes without log growth", async () => {
     const remote = campaign();
     const { made } = remote;
     const remoteDir = join(made.root, "remote", "distant");
@@ -350,6 +355,8 @@ console.log(JSON.stringify({ afterRecord, keptAfterWhole, modulesAfterWhole, rep
     const nested = join(remoteDir, "states", "deliverables", "nested");
     mkdirSync(nested, { recursive: true });
     writeFileSync(join(nested, "a.txt"), "v1");
+    writeFileSync(join(remoteDir, "states", "deliverables", "in-staging"), "temp");
+    writeFileSync(join(nested, ".env"), "SECRET=1");
     const { recordDigest } = await import("../tools/runs/snapshots.ts");
     const rsyncs = () => made.recorded().filter((call) => call.tool === "rsync").length;
     const syncRecord =
@@ -367,19 +374,18 @@ console.log(JSON.stringify({ afterRecord, keptAfterWhole, modulesAfterWhole, rep
 
     expect((await made.runAsync(syncRecord, catalogueEnv())).code).toBe(0);
     expect(rsyncs()).toBe(1);
+    expect(existsSync(join(localDir, "states", "deliverables", "in-staging"))).toBe(false);
+    expect(existsSync(join(localDir, "states", "deliverables", "nested", ".env"))).toBe(false);
     expect((await made.runAsync(syncRecord, catalogueEnv())).code).toBe(0);
     expect(rsyncs()).toBe(1);
+
+    mkdirSync(join(localDir, "states", "whole-tree"), { recursive: true });
+    writeFileSync(join(localDir, "states", "whole-tree", "keep.txt"), "whole");
 
     writeFileSync(
       join(remoteDir, "launch-run-2.json"),
       JSON.stringify({ at: "2026-12-28T00:00:00Z", pid: 43, flags: [] }),
     );
-    writeFileSync(join(nested, "a.txt"), "v2-updated");
-    writeFileSync(join(nested, "b.txt"), "extra");
-
-    const updated = await made.runAsync(syncRecord, catalogueEnv());
-    expect({ code: updated.code, err: updated.err }).toEqual({ code: 0, err: "" });
-    expect(rsyncs()).toBe(2);
     expect((await made.runAsync(syncRecord, catalogueEnv())).code).toBe(0);
     expect(rsyncs()).toBe(2);
     expect(JSON.parse(readFileSync(join(localDir, "launch-run-2.json"), "utf8"))).toEqual({
@@ -387,10 +393,23 @@ console.log(JSON.stringify({ afterRecord, keptAfterWhole, modulesAfterWhole, rep
       pid: 43,
       flags: [],
     });
-    expect(readFileSync(join(localDir, "states", "deliverables", "nested", "a.txt"), "utf8")).toBe(
-      "v2-updated",
-    );
-    expect(readFileSync(join(localDir, "states", "deliverables", "nested", "b.txt"), "utf8")).toBe("extra");
+
+    writeFileSync(join(nested, "a.txt"), "v2");
+    expect((await made.runAsync(syncRecord, catalogueEnv())).code).toBe(0);
+    expect(rsyncs()).toBe(3);
+    expect(readFileSync(join(localDir, "states", "deliverables", "nested", "a.txt"), "utf8")).toBe("v2");
+    expect((await made.runAsync(syncRecord, catalogueEnv())).code).toBe(0);
+    expect(rsyncs()).toBe(3);
+
+    rmSync(join(remoteDir, "launch-run-2.json"));
+    rmSync(join(remoteDir, "states", "deliverables"), { recursive: true, force: true });
+    expect((await made.runAsync(syncRecord, catalogueEnv())).code).toBe(0);
+    expect(rsyncs()).toBe(4);
+    expect(existsSync(join(localDir, "launch-run-2.json"))).toBe(false);
+    expect(existsSync(join(localDir, "states", "deliverables"))).toBe(false);
+    expect(readFileSync(join(localDir, "states", "whole-tree", "keep.txt"), "utf8")).toBe("whole");
+    expect((await made.runAsync(syncRecord, catalogueEnv())).code).toBe(0);
+    expect(rsyncs()).toBe(4);
   });
 });
 

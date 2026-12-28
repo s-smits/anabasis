@@ -29,7 +29,7 @@ import { compareCodeUnits, hashJsonValue } from "../meta/digest.ts";
 import { decodeOutput, runSync } from "../meta/subprocess.ts";
 import { plural } from "../meta/text.ts";
 import { ending, text, tool } from "../tools/answer.ts";
-import { DIFFICULTY_SCALE } from "./difficulty.ts";
+import { COMMISSION } from "./commission.ts";
 import { ASKED, budgetLine, FAIR, ORACLE_GROUNDING, POINTED, type SolveBudget, TASK } from "./prompt.ts";
 import { fromHome } from "./shell.ts";
 
@@ -212,9 +212,9 @@ type CheckerSource = Pick<
 >;
 
 const LANE_CHOICE = `Rank valid work by what able solvers still do differently, because whatever they all get right ranks nobody!
-- Points alone suit work where the figures follow from standard methods and judgement decides, as in most analysis, reporting and advice. Declare one unweighted \`judge\` item, whose criterion says what the points of every task establish together. Omit \`evaluator\`, \`checks\` and \`reject_controls\` and list each task's required relative file paths in \`hidden.deliverables\`: the host supplies a fixed delivery check verifying every required file exists, is non-empty and opens cleanly, and a wrong figure that matters is a point.
-- Code alone suits work where measurable quantities under hard limits decide, as in much engineering and planning. Where the operator's prompt fixes one quantity with a true zero, such as spend, mass or time, declare it in its own unit without items and return it from \`objective(request, runtime)\`; where tasks can have different goals, read each task's goal from \`hidden\` (declare \`direction: "lower"\` and return \`1 / x\` where a higher positive value \`x\` is better, since the host compares relative gaps and no best value has to be guessed). Numerical ties then stand.
-- Both suit work whose judgement needs a reader while one continuous optimisation quantity keeps rewarding a better method, never a discrete choice or formula a weight-2 point already covers. Add weighted \`code\` items for that quantity alone. Valid work is then ranked by the mean of both.`;
+- Both suit a plan that comes with its reasons, so they suit most commissions. One weighted \`code\` item charges the plan its expected cost, and the points read what the recipient needs beside it: the figures the plan rests on, the advice and its limits. Valid work is then ranked by the mean of both. One small evaluator serves every such task when \`hidden\` holds the cost of each choice, worked out by you beforehand, with the limits the plan must keep.
+- Points alone suit work that ends without a plan anybody can charge, as in some review and advice. Declare one unweighted \`judge\` item, whose criterion says what the points of every task establish together. Omit \`evaluator\`, \`checks\` and \`reject_controls\` and list each task's required relative file paths in \`hidden.deliverables\`: the host supplies a fixed delivery check verifying every required file exists, is non-empty and opens cleanly, and a wrong figure that matters is a point.
+- Code alone suits work where measurable quantities under hard limits decide, as in much engineering and planning. Where the operator's prompt fixes one quantity with a true zero, such as spend, mass or time, declare it in its own unit without items and return it from \`objective(request, runtime)\`; where tasks can have different goals, read each task's goal from \`hidden\` (declare \`direction: "lower"\` and return \`1 / x\` where a higher positive value \`x\` is better, since the host compares relative gaps and no best value has to be guessed). Numerical ties then stand.`;
 const LANE_CODE =
   'This campaign has no judging reviewer. Score only verifiable consequences of a choice. Leave open judgements unscored and never enforce one preferred explanation. Use smooth `[0, 1]` `code` rubric items (`direction: "higher"` in `scores`), or a single scalar `objective` when one natural measure governs.';
 
@@ -237,14 +237,14 @@ ${lane === "judged" ? `- ${ASKED}\n- Where points rank the work, this is how the
 - Choose how to rank valid answers; treat any grading formula in the brief as a proposal.
 - Validity comes first; pairwise gaps below ${TIE_FLOOR} (of the larger magnitude or on [0, 1]) tie. ${lane === "judged" ? LANE_CHOICE : LANE_CODE}
 - ${ORACLE_GROUNDING} For a single positive quantity such as spend, mass or time, prefer declaring the raw scalar quantity without items; where \`[0, 1]\` code items score, scale averaged excess losses linearly (never \`1 / (1 + r)\`, \`exp(-c * r)\`, or flat-top deadbands).`,
-    `## Difficulty Calibration\n${DIFFICULTY_SCALE}`,
+    `## Commissions\n${COMMISSION}`,
     `## Check Program
 ${lane === "judged" ? "- On a points-only exam (one `judge` item, no code items), omit `evaluator`, `checks` and `reject_controls`, and put each task's required relative file paths in `hidden.deliverables`: the host supplies the fixed delivery check.\n" : ""}- Where code scores (or a domain requires hard-limit checks beyond deliverable readability), write \`evaluator.py\` in Python: \`check(check_id, request, runtime)\`, and where code scores, \`score(item_id, request, runtime)\` in \`[0, 1]\` or scalar \`objective(request, runtime)\`. \`CHECKS\`/\`SCORES\` dicts take precedence.
 - This one evaluator scores every task of the campaign, and none can be added later, so keep it small and sure! A few plain readers that each do one thing well carry every kind of work the commission calls for. Later tasks ask for other files than these examples do, so the check that a required file is there passes a workbook, a Word report, slides and a PDF as readily as text. Where code scores, let it read figures, dates, identifiers and a choice whose exact words the request gives.${lane === "judged" ? " What it asks for in free words or a free layout needs no code: make a point of the mistake that would matter there, since a marker reads it far better." : ""} Read each task's file names and field names, requested results, references, options, payoffs, limits and tolerances from \`hidden\`, never from a family name. Answer an audit finding with a simpler reader or none, never with one more special case. What a removed reader covered ${lane === "judged" ? "becomes a point" : "leaves the request too"}. Every required file is read by code${lane === "judged" ? " or by a point" : ""}, and no tolerance rests on a reference that can be zero.
 - Checks run offline under the installed \`python3\` of your shell, with its libraries but without anything you add to it. Where \`openpyxl\` is there, a check opens a workbook as easily as a CSV file. Let the reader of a delivery decide its form, never the scorer.
 - The host copies each file the Solver adds or changes to \`submitted/\` inside read-only \`request["dir"]\`, and the task's own files stand in \`workspace/\`. So a file that the request and your controls call \`memo.docx\` is read at \`submitted/memo.docx\`, and no request names either folder. Install OSS engines into \`.toolchain/bin/<engine>\` (\`<= ${String(PER_CHECK_MS / 60_000)} min\`, deterministic). Return \`{"pass": False, "detail": ...}\` for invalid submissions.`,
     `## Examples, Controls & Acceptance
-- Your examples go to practice, and ${lane === "judged" ? "their kinds of work may return later on new files" : "their kinds of work return in half of the exam on new files"}. So choose work that comes back in this profession, month after month. Here it is still new, so set it as high on the difficulty scale as you can.
+- Your examples go to practice, and ${lane === "judged" ? "their kinds of work may return later on new files" : "their kinds of work return in half of the exam on new files"}. So choose plans that this profession makes again and again. Here they are still new, so set them as described under Commissions.
 - Supply >= ${plural(EXAMPLES, "distinct example task")} (each with \`hidden\`), one specialist \`accept_controls\` entry per example, >= 1 \`reject_controls\` entry per check, and for quantitative objectives a valid but lesser \`baseline_controls\` entry, which must score below accept beyond ${TIE_FLOOR}. It shows that the score moves. How much room the task leaves shows in the reference's own try.
 - \`draft_exam\` checks determinism, coverage, empty-workspace rejection, file/basename/swap/hidden probes and baseline separation before Draft Auditor review. When the budget allows, the reference tries each example before the review. You see how it did${lane === "judged" ? ", with any points marked," : ""} before the review and may revise. The trial refuses nothing.`,
   ].join("\n\n");
@@ -480,10 +480,10 @@ export function drafting(
           const judgeClause = !judged
             ? ""
             : hasCode
-              ? " Drop any code item the trial nearly saturates and any point beside the decision that plain work already meets."
+              ? " Drop any code item that only repeats figures the points read, and any point beside the decision that plain work already meets."
               : " Drop any point beside the decision that plain work already meets.";
           return text(
-            `${trialText(trial)}${noteBlock}\nWhere this try already scores nearly full, no harness can show that it works better: replace saturated work with a choice the files leave open (not more rows or steps)${codeClause}.${judgeClause} Revise the exam where this shows a problem, or put the same draft again to go on to the review. This one is not counted.`,
+            `${trialText(trial)}${noteBlock}\nWhere this try already scores nearly full, no harness can show that it works better: give the recipient a bigger decision, with more units under one limit, a scarcer resource or a more lopsided payoff${codeClause}.${judgeClause} Revise the exam where this shows a problem, or put the same draft again to go on to the review. This one is not counted.`,
           );
         }
         if (unformed.length === 0) tries += 1;

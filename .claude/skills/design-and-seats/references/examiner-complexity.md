@@ -15,11 +15,11 @@ Before reading outcomes, use only public inputs and rules. Identify what the rec
 | 6 | A realistic pitfall a specialist might miss on a first pass |
 | 7 | Coupled specialist work where an upstream error breaks a constraint or reverses a decision |
 
-Check the estimate against `bun run wri reader aim --log <run>`. Inspect validity, code, qualitative decisions and repeat variation separately. A high grade cannot establish real room for improvement. The Examiner aims by the scale in `src/examiner/difficulty.ts`, which is anchored to what the reference already solves: its grade 0 starts at about grade 5 here. Name the scale when you report a grade. Never ask it to grade its own tasks: no decision reads the grade, and the Judge would see it in `hidden`.
+Check the estimate against `bun run wri reader aim --log <run>`. Inspect validity, code, qualitative decisions and repeat variation separately. A high grade cannot establish real room for improvement. The Examiner has no scale of its own. It commissions plans that code can charge (`src/examiner/commission.ts`), and what counts is how much less a better plan costs. Never ask it to grade its own tasks: no decision reads the grade, and the Judge would see it in `hidden`.
 
 ## 2. Edit the shared guidance
 
-`src/examiner/difficulty.ts` owns the scale and its examples, and stays its own file. `src/examiner/prompt.ts` owns task writing and comparison feedback. `src/examiner/draft.ts` applies the same scale before the contract freezes. `test/draft.test.ts` checks both prompts and keeps evaluated domains out of the examples. For new examples, have two independent readers assess their depth blind and revise any that depend on unstated information.
+`src/examiner/commission.ts` owns what a new kind of work is and its examples, and stays its own file. `src/examiner/prompt.ts` owns task writing and comparison feedback. `src/examiner/draft.ts` gives the same text before the contract freezes. `test/draft.test.ts` checks both prompts and keeps evaluated domains out of the examples. For new examples, have two independent readers assess their depth blind and revise any that depend on unstated information.
 
 ## 3. Validate via prompt diff, paired seats & fresh campaigns
 
@@ -34,6 +34,7 @@ bun run wri reader aim --log <campaign folder>
 
 Check these before changing a brief, the draft gate or the contract.
 
+- **Traps instead of work.** Asked for what a careful generalist would miss, an Examiner plants a hidden rule, a faulty file or a disputed convention. The gap it leaves is then mostly its own key: of `32` late `jobstat` tasks on which the plain agent fell short twice, `6` keys were sound. Ask for a bigger decision with a stated payoff, and charge the plan its cost, never its distance from the author's plan.
 - **Turn-0 contract narrowing.** Freezing the contract and the checker together tempts the Examiner to reduce multi-artefact work (`.xlsx` workbooks, `.sqlite`, `.ipynb`, figures, `.docx`/`.pdf`/`.md` memos) to 1–3 flat CSV numbers that are easy to grade. Later variety between families cannot restore the lost workflow depth (about 7–9 solver turns, against about 28 in external work). Keep contracts open to deliverables that suit each family, and interpret hidden checkpoints per task instead of through one fixed schema.
 - **Latent-parameter shortcuts.** An analytical brief built around unstated parameters of a data-generating process steers the Examiner towards synthetic parameter recovery. Coupling between stages, diagnostics, figures and justification then become optional. Open a brief as a coherent commission (`"Build a harness for..."` with `Workflow`, `Harness` and `Evaluation` sections), without bare fragments or benchmark leaks.
 - **Prompt drift.** Where revised briefs share one external baseline, stay within about 400 words, with at most 30% added or removed and at most 30% replaced against the original text. Beyond that the runs no longer answer the same question.

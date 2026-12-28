@@ -35,6 +35,23 @@ even after a neutral ballot. A numerical contract uses the witness and attainabl
 The count cannot exceed scored coverage. Only the paired reading decides a step.
 Below the floor, distinguish a reference with no valid answer from one with too little room.
 
+## What room allowed so far
+
+Room is one minus the mean score of the plain agent, per comparison against it. Counted from the
+archived logs in December 2026:
+
+| Comparisons | Median room | Harness ahead by `0.05` or more |
+| --- | ---: | ---: |
+| `jobstat`, 19 November to 17 December | `0.066` | `6` of `65` |
+| `jobstat` since 18 December | `0.032` | `2` of `41` |
+| `buffer`, 19 November to 17 December | `0.247` | `16` of `25` |
+
+Equal totals can hide two movements. Over `134` marked `jobstat` tasks in five campaigns the plain agent
+met `1,725` of `2,016` marks and the harnesses `1,724`. On the `239` points whose text asks what would
+change the answer, harnesses won `29` marks net (95% `11` to `47`). On the other `769` they lost `30`
+(`-63` to `+4`). The rule that split the points uses their wording and no outcome, but it was
+written after the points had been read. Take the split as a lead.
+
 ## When ties come from the exam
 
 Rule these out before blaming the Builder for a comparison with few untied tasks.

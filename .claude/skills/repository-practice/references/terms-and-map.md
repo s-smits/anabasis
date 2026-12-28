@@ -22,15 +22,17 @@ Expands `AGENTS.md` §14 (held-out task, practice task, valid answer, reference 
 
 **Sed**: copy upstream source verbatim (preserving identifiers/messages), cite path & commit, change only what repo rules strictly require, and document every local edit.
 
-## Map (subdirectories of `AGENTS.md` §14)
+## Source map
 
 ```text
 src/meta/       runtime wrappers (HABITS.md 12.8)
+src/kernel/     log, verifier (`verify.ts`, `check-child.py`), scoring (`compare.ts`), points, folds
 src/sandbox/    OS sandboxing (Seatbelt on macOS, Bubblewrap on Linux, sandbox-root)
 src/agent/      agent session runner (`runAgent`, `AgentSpec`, `AgentRun`) and backends
 src/audit/      Auditor (`auditor.ts`, `batch.ts`, `draft-audit.ts`, `practice-audit.ts`, `judge.ts`, `agreement.ts`, `probe.ts`)
 src/tools/      command (`runSandboxed`), coding (pi tools), answer (submit)
 src/harness/    starter harness, open, shim
+src/solver/     Solver prompt and one solve (`run.ts`)
 src/builder/    Builder session, tools, checkpoint `store.ts`
 src/examiner/   draft, `prompt.ts`, `record.ts` (`taskHistory`), shell (sandboxed Examiner home)
 src/campaign/   `scheduler.ts` (`nextAction`), `opening.ts`, `round.ts`, `comparison.ts`, `admission.ts`, `climb.ts`, `summary.ts`
@@ -38,6 +40,11 @@ tools/eval/     accept, examine, draft
 tools/campaign/ campaign commands, solve queue (host)
 tools/runs/     registry, `summary.ts`, receipts, logins, hosts
 tools/runtime/  test, lint, commit check, gate, pre-push, land, moments
+tools/wri/      investigation readers, lanes, debrief
+tools/oxlint/   lint plugin, simplify census, HABITS.md
+tools/loc/      size and layer policy
+tools/secrets/  secret scan
+vendor/         upstream copies with provenance
 packages/ui/    loopback fold server (src/server), four panes (src/views); DESIGN.md
 studies/        standalone studies (studies/README.md)
 .claude/skills/ procedures & scripts; main/ = shared library (cli, logs, runs, stats)

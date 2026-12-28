@@ -696,6 +696,12 @@ export function draw(versions: readonly string[], count: number, seed: string): 
     .map(({ version }) => version);
 }
 
+export function solveScore(judge: JudgeWeights | undefined, code: number | null, share: number | null) {
+  if (judge === undefined) return code;
+  if (share === null || judge.code === 0) return share;
+  return code === null ? null : (judge.code * code + judge.judge * share) / (judge.code + judge.judge);
+}
+
 export function pairArms(
   events: readonly LogEvent[],
   versions: readonly string[],
@@ -750,12 +756,7 @@ function collectPairs(
   const codeOf = (id: string) => objectiveOf(verdicts?.get(id)?.checker);
   const shares = judge?.marks === true ? marksOf(events, upTo) : null;
   const shareOf = (id: string) => shares?.get(id)?.share ?? null;
-  const totalOf = (id: string) => {
-    const [code, share] = [codeOf(id), shareOf(id)];
-    if (judge === undefined || share === null) return null;
-    if (judge.code === 0) return share;
-    return code === null ? null : (judge.code * code + judge.judge * share) / (judge.code + judge.judge);
-  };
+  const totalOf = (id: string) => solveScore(judge, codeOf(id), shareOf(id));
   const short: string[] = [];
   const cast = judge === undefined || shares !== null ? null : votesIn(events, comparison, upTo);
   const pairs = versions.flatMap((task, place): Paired[] => {

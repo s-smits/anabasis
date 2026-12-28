@@ -138,6 +138,9 @@ export function wakeMessage(tasks: HistoryView, limits: SessionLimits): string {
       : comparisonFeedback(tasks.latestComparison),
     tasks.reviews,
     tasks.groups.length === 0 ? null : `Newly compared tasks:\n${grouped(tasks.groups)}`,
+    tasks.refused.length === 0
+      ? null
+      : `Tasks that went back:\n${tasks.refused.map((line) => `- ${line}`).join("\n")}`,
     tasks.promoted,
     limitsLine(limits, "From here the session has"),
   ]

@@ -8,6 +8,7 @@ import { asArray, isString, numberOf, textOf } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
 import { fixedIn, judgingLeft, NO_LABELS, rejections, solvesUnder } from "./comparison.ts";
 import { awaitingPromotion, draftRecord, openingOf } from "./opening.ts";
+import { ROOM, sessionsWithoutRoom } from "./room.ts";
 import {
   campaignState,
   crashedRun,
@@ -276,6 +277,12 @@ function decision(state: CampaignState): Move | null {
   if (asked !== null) return asked;
   const missing = shortBy(state);
   if (missing > 0 && state.supply.held < poweredFloor(state.plan.wanted.level, state.plan.wanted.target)) {
+    const spent = sessionsWithoutRoom(state.events);
+    if (spent >= ROOM.sessions)
+      return end(
+        "no-room",
+        `${plural(spent, "Examiner session")} for one candidate left only ${plural(state.supply.held, "new task")}: the plain agent already does the others well, or its gap there was the task's own fault`,
+      );
     return examine(state, `write ${plural(missing, "new task")} for the frozen candidate and incumbent`);
   }
   return {

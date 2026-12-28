@@ -1,0 +1,213 @@
+import { afterAll, describe, expect, it } from "bun:test";
+import type { Plan } from "../src/campaign/admission.ts";
+import { flying } from "../src/campaign/opening.ts";
+import { fellShort, ROOM, sessionsWithoutRoom, tryWritten } from "../src/campaign/room.ts";
+import { nextAction } from "../src/campaign/scheduler.ts";
+import type { Objective } from "../src/kernel/contract.ts";
+import { append, eventsOf, read } from "../src/kernel/log.ts";
+import { poolOf } from "../src/kernel/reports.ts";
+import { countedSolves, practiceRan } from "../src/kernel/solves.ts";
+import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
+import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
+import { isNumber, keyIfDefined } from "../src/meta/json-shape.ts";
+import { tmpdir } from "../src/meta/os.ts";
+import { join } from "../src/meta/path.ts";
+import { conditionOf } from "./helpers/logged-round.ts";
+
+const root = mkdtempSync(join(tmpdir(), "ana-room-"));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+const STARTER = "starter-h";
+const CODE: Objective = { quantity: "accuracy", direction: "higher", scale: "unit" };
+const POINTS: Objective = {
+  quantity: "use",
+  direction: "higher",
+  items: [{ id: "use", kind: "judge", criterion: "Usable at once." }],
+};
+const PLAN: Plan = {
+  patience: 6,
+  unprepared: false,
+  practice: null,
+  wanted: { target: 20, level: 0.15, solves: 2, judged: false },
+  prompted: false,
+  admits: [],
+  left: null,
+  promotions: null,
+};
+
+type Outcome = number | "fail" | "non-result" | { readonly share: number; readonly code?: number };
+
+function campaign(options: { readonly frozen?: boolean; readonly dollars?: number } = {}) {
+  const { frozen = true, dollars } = options;
+  const log = join(mkdtempSync(join(root, "log-")), "log.jsonl");
+  if (dollars !== undefined) append(log, "campaign.opened", { budget: { dollars, reserve: 1 } });
+  append(log, "checker.read", { contract: "c", checks: "k", faults: [] });
+  append(log, "contract.frozen", { contract: "c", checks: "k" });
+  if (frozen) append(log, "build.checkpoint", { session: "b-1", harness: "h-1", incumbent: STARTER });
+  const outcomes = new Map<string, readonly Outcome[]>();
+  const tried: string[] = [];
+  let solves = 0;
+  return {
+    log,
+    tried,
+    write(session: string, tasks: Readonly<Record<string, Outcome | readonly Outcome[]>>) {
+      append(log, "exam.started", { session });
+      for (const [version, outcome] of Object.entries(tasks)) {
+        outcomes.set(version, [outcome].flat());
+        append(log, "task.proposed", { version, taskId: `id-${version}`, session, family: version });
+        append(log, "task.gate", { version, gate: 1, outcome: "passed" });
+      }
+      append(log, "exam.finished", { session, ended: "finished", held: Object.keys(tasks) });
+    },
+    ready: (objective: Objective | undefined = CODE, target = 20, kill?: AbortSignal, concurrency = 1) =>
+      tryWritten(
+        {
+          log,
+          objective,
+          target,
+          concurrency,
+          trial: async (version, comparison) => {
+            tried.push(version);
+            await flying(log, () => Bun.sleep(5));
+            const [outcome = "non-result", ...later] = outcomes.get(version) ?? [];
+            if (later.length > 0) outcomes.set(version, later);
+            const condition = { ...conditionOf(version, STARTER), side: "calibrate" as const };
+            const id = hashJsonValue(condition);
+            const solve = `s-${String((solves += 1))}`;
+            append(log, "condition.recorded", { id, condition: requireJsonValue(condition) });
+            append(log, "solve.started", { solve, condition: id, comparison });
+            const passed = outcome !== "fail" && outcome !== "non-result";
+            if (passed)
+              append(log, "verdict", {
+                solve,
+                kind: "pass",
+                ...keyIfDefined("objective", isNumber(outcome) ? outcome : outcome.code),
+              });
+            append(log, "solve.finished", {
+              solve,
+              ending: { outcome: passed ? "pass" : outcome },
+              billed: 1,
+            });
+            if (passed && !isNumber(outcome))
+              append(log, "referee.marks", { solve, comparison, share: outcome.share, marks: [] });
+          },
+        },
+        kill,
+      ),
+    held: () => poolOf(read(log)).frontier,
+    reasons: () =>
+      eventsOf(read(log), "task.gate").flatMap(({ event: { data } }) =>
+        data.gate === 3 ? [[data.version, data.reason]] : [],
+      ),
+  };
+}
+const many = (prefix: string, count: number, outcome: Outcome) =>
+  Object.fromEntries(Array.from({ length: count }, (_, at) => [`${prefix}${String(at)}`, outcome]));
+
+describe("room for a harness to win", () => {
+  it("keeps every task the plain agent falls short on and a quarter of the target of those it solves, oldest first", async () => {
+    const c = campaign();
+    c.write("x-1", { ...many("easy-", 7, 1), edge: ROOM.below, below: 0.89, failed: "fail" });
+    expect(await c.ready()).toBe(true);
+    expect(c.held()).toEqual(["easy-0", "easy-1", "easy-2", "easy-3", "easy-4", "below", "failed"]);
+    expect(c.reasons().map(([version]) => version)).toEqual(["easy-5", "easy-6", "edge"]);
+    expect(c.reasons()[0]?.[1]).toContain("1.00 of 1 on its first try");
+    expect(await c.ready()).toBe(false);
+    expect(c.tried).toHaveLength(10);
+    c.write("x-2", { late: 0.95, room: 0.2 });
+    expect(await c.ready()).toBe(true);
+    expect([c.held().includes("late"), c.held().includes("room")]).toEqual([false, true]);
+  });
+
+  it("reads points where a Judge marks, and code and points together where both count", async () => {
+    const c = campaign();
+    c.write("x-1", { met: { share: 0.92 }, missed: { share: 0.6 } });
+    expect(await c.ready(POINTS, 0)).toBe(true);
+    expect(c.held()).toEqual(["missed"]);
+    const both = { ...CODE, items: [{ id: "fit", weight: 1 }, ...(POINTS.items ?? [])] } satisfies Objective;
+    const mixed = campaign();
+    mixed.write("x-1", { half: { share: 1, code: 0.6 }, unmarked: 1 });
+    await expect(mixed.ready(both)).rejects.toThrow("no result on 1 new task");
+    expect([...fellShort(read(mixed.log), both).keys()]).toEqual(["half"]);
+  });
+
+  it("leaves the trials out of practice and of every count that prices or reads a comparison", async () => {
+    const c = campaign();
+    c.write("x-1", { a: 0.5 });
+    await c.ready();
+    const events = read(c.log);
+    expect(eventsOf(events, "solve.finished")).toHaveLength(1);
+    expect([countedSolves(events), practiceRan(events)]).toEqual([[], []]);
+  });
+
+  it("tries nothing before a pair is frozen, on a quantity without a scale, without a trial, or once stopped or out of money", async () => {
+    const before = campaign({ frozen: false });
+    before.write("x-1", { a: 1 });
+    expect(await before.ready()).toBe(false);
+    const c = campaign();
+    c.write("x-1", { a: 1 });
+    expect(await c.ready({ quantity: "loss", direction: "lower" })).toBe(false);
+    expect(await c.ready({ quantity: "gain", direction: "higher" })).toBe(false);
+    const given = { log: c.log, objective: CODE, target: 0, concurrency: 1, trial: undefined };
+    expect(await tryWritten(given)).toBe(false);
+    expect(await c.ready(CODE, 0, AbortSignal.abort())).toBe(false);
+    const poor = campaign({ dollars: 0.5 });
+    poor.write("x-1", { a: 1 });
+    expect(await poor.ready(CODE, 0)).toBe(false);
+    expect([before.tried, c.tried, poor.tried]).toEqual([[], [], []]);
+  });
+
+  it("tries a task again after no result, and stops rather than guess when there is still none", async () => {
+    const c = campaign();
+    c.write("x-1", { a: ["non-result", 0.4], b: 0.3 });
+    expect(await c.ready()).toBe(true);
+    expect([c.tried, c.held()]).toEqual([
+      ["a", "b", "a"],
+      ["a", "b"],
+    ]);
+    const silent = campaign();
+    silent.write("x-1", { a: "non-result" });
+    await expect(silent.ready()).rejects.toThrow("no result on 1 new task in 2 tries");
+    expect(silent.held()).toEqual(["a"]);
+  });
+
+  it("tries every task on a budget that affords fewer solves at once than the setting asks for", async () => {
+    const c = campaign({ dollars: 4 });
+    c.write("x-1", many("room-", 3, 0.5));
+    await c.ready(CODE, 20, undefined, 4);
+    expect(c.tried.toSorted()).toEqual(["room-0", "room-1", "room-2"]);
+  });
+
+  it("does not take a draft that failed its own checks for work without room", async () => {
+    const c = campaign();
+    for (let session = 1; session <= ROOM.sessions + 1; session += 1) {
+      const version = `draft-${String(session)}`;
+      append(c.log, "task.proposed", {
+        version,
+        taskId: version,
+        session: `x-${String(session)}`,
+        family: "f",
+      });
+      append(c.log, "task.gate", { version, gate: 1, outcome: "refused", reason: "its answer fails" });
+    }
+    expect(sessionsWithoutRoom(read(c.log))).toBe(0);
+    expect(nextAction(read(c.log), PLAN)).toMatchObject({ move: "examine" });
+  });
+
+  it("ends the campaign once several writing sessions for one candidate left too little room", async () => {
+    const c = campaign();
+    for (let session = 1; session <= ROOM.sessions; session += 1) {
+      const events = read(c.log);
+      expect(nextAction(events, PLAN)).toMatchObject({ move: "examine" });
+      expect(sessionsWithoutRoom(events)).toBe(session - 1);
+      c.write(`x-${String(session)}`, {
+        ...many(`easy-${String(session)}-`, 7, 1),
+        [`room-${String(session)}`]: 0.5,
+      });
+      await c.ready();
+    }
+    expect(nextAction(read(c.log), PLAN)).toMatchObject({ move: "end", ending: "no-room" });
+    c.write("x-9", many("found-", 12, 0.5));
+    await c.ready();
+    expect(nextAction(read(c.log), PLAN)).toMatchObject({ move: "compare" });
+  });
+});

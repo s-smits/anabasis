@@ -821,7 +821,14 @@ describe("where each task and harness stands", () => {
       })}\n${capturedJsonStringify({
         at: "2026-12-19T22:00:04.000Z",
         kind: "referee.batch",
-        data: { reviewed: ["v1"], repaired: 1, returned: 0, walled: true, error: "session-wall" },
+        data: {
+          reviewed: ["v1"],
+          repaired: 1,
+          returned: 0,
+          plainErrors: { "t-1": "PLANTED-PLAIN-ERROR" },
+          walled: true,
+          error: "session-wall",
+        },
       })}\n${capturedJsonStringify({
         at: "2026-12-19T22:00:05.000Z",
         kind: "campaign.move",
@@ -835,13 +842,13 @@ describe("where each task and harness stands", () => {
       ...Object.values(told),
       "Practice audit · work · before · recheck · 3 turns · cut",
       "New tasks attacked · failed",
-      "New tasks attacked · 1 stand · 1 repaired · 0 returned · failed",
+      "New tasks attacked · 1 stand · 1 repaired · 0 returned · 1 plain error shown · failed",
       "Move: draft",
     ]);
     const examTimeline = await ask("log", { key }, "exam", root);
     expect(examTimeline.answer.rows.slice(-3).map(({ what }) => what)).toEqual([
       "New tasks attacked · check-quartz failed",
-      "New tasks attacked · 1 stand · 1 repaired · 0 returned · session-wall",
+      "New tasks attacked · 1 stand · 1 repaired · 0 returned · 1 plain error shown · session-wall",
       "Move: draft · re-auditing the frozen draft: PLANTED-DRAFT-ERROR",
     ]);
     const row = timeline.answer.rows.find(({ what }) => what === "Task checker admitted");

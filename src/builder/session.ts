@@ -28,6 +28,7 @@ import { errorMessage } from "../meta/process.ts";
 import { plural } from "../meta/text.ts";
 import type { AuditFinding, AuditorConfig } from "../audit/auditor.ts";
 import type { TaskReview } from "../audit/batch.ts";
+import type { TaskTrial } from "../campaign/room.ts";
 import { type CommandSandbox, linkInput, networkReach, sandboxBase } from "../tools/command.ts";
 import { endingWith, type PublicResource, tavilySearchTools } from "../tools/answer.ts";
 import { sandboxedEnv } from "../tools/env.ts";
@@ -122,6 +123,7 @@ export interface BuildRequest {
     kill: AbortSignal,
   ) => Promise<Practised>;
   readonly practiceReviewer?: AuditorConfig | undefined;
+  readonly tryTask?: TaskTrial | undefined;
   readonly reviewTasks?: TaskReview | undefined;
   readonly auditor?:
     ((solve: string, task: PracticeTask, kill: AbortSignal) => Promise<AuditFinding>) | undefined;

@@ -1,5 +1,6 @@
-import { passed, proposalsOf, ranUnder, recordCondition } from "../src/kernel/solves.ts";
+import { calibrationsOf, passed, proposalsOf, ranUnder, recordCondition } from "../src/kernel/solves.ts";
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
+import { ROOM } from "../src/campaign/room.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { crashedRun, short } from "../src/campaign/admission.ts";
 import { isAblationPaused, pendingSignals } from "../src/campaign/opening.ts";
@@ -44,11 +45,13 @@ import type { Seated } from "../tools/campaign/round.ts";
 import { settleCommand } from "../tools/campaign/settle.ts";
 import { wordCommand } from "../tools/campaign/signal.ts";
 import { scriptedSeats } from "../tools/runs/rehearse.ts";
-import { answered, withFirstTurnCompaction } from "./helpers/examiner-seat.ts";
+import { answered, control, pythonCheck, withFirstTurnCompaction } from "./helpers/examiner-seat.ts";
 import {
   FINISH_IDLE,
+  fixtureDraft,
   fixtureTasks,
   gradedOf,
+  layOutDraft,
   layOutPack,
   OPENED_FROM,
   proposing,
@@ -334,6 +337,44 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     expect(said(name, "compare")).toHaveLength(1);
     expect(said(name, "compare")[0]).not.toContain("check-product");
     expect(of(name, FINISHED).map(({ session }) => session)).toEqual(["b-1"]);
+  });
+
+  it("compares only on tasks that leave a harness room to win, and ends without a comparison where the plain agent does them all", async () => {
+    const scored = async (stem: string, old: "none" | "pass") => {
+      const name = `${STEM}-${stem}`;
+      names.push(name);
+      const plain = fixtureDraft(TASKS);
+      layOutDraft(folderOf(name), {
+        ...plain,
+        objective: { quantity: "accuracy", direction: "higher", scale: "unit" },
+        evaluator: pythonCheck(
+          "given.isdigit()",
+          `def objective(request, runtime):
+    return 1 if _given(request) == str(request["publicTask"]["publicInput"]["base"] * 6) else 0.5
+`,
+        ),
+        baseline: [{ task: 0, ...control("13") }],
+        reject: [{ task: 0, ...control("wrong"), check: "check-product" }],
+      });
+      writeFileSync(join(folderOf(name), "seed.json"), `${JSON.stringify({ from: null, events: 0 })}\n`);
+      await harnessBuilder([...flagsFor(name), "--admit", "objective", ...FLAGS], {
+        seated: builderScript(scriptedSeats({ held: { old, fresh: "pass" }, starter: "none" }, GRADED, []), [
+          CHANGE_GUIDE,
+          COMPARE,
+          ...IDLE,
+        ]),
+        examine: supplying(6),
+      });
+      const [gates, tried] = [of(name, "task.gate"), calibrationsOf(logOf(name))];
+      return { name, tried, returned: gates.filter(({ gate }) => gate === 3) };
+    };
+    const [open, full] = await Promise.all([scored("room", "none"), scored("no-room", "pass")]);
+    expect([open.tried.length, open.returned.length]).toEqual([6, 0]);
+    expect(of(open.name, REPORTED)).toMatchObject([{ reading: "step" }]);
+    expect(of(full.name, "campaign.ended")).toMatchObject([{ ending: "no-room" }]);
+    expect(of(full.name, COMPARED)).toEqual([]);
+    expect(of(full.name, EXAMINED)).toHaveLength(ROOM.sessions);
+    expect(full.returned).toHaveLength(full.tried.length - 1);
   });
 
   it("refuses unchanged and already-read compares, and has tasks written for each frozen pair while a move is left to compare them", async () => {

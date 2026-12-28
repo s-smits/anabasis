@@ -3,11 +3,13 @@ import { antigravityVendor, servedByAntigravity } from "#src/agent/backends/anti
 import { servedByClaude } from "#src/agent/backends/claude.ts";
 import { admitComparison, admitSession, comparisonsOf, Refused, stopRule } from "#src/campaign/admission.ts";
 import { fixedIn, judgeWeightsFor, predicted, type Report } from "#src/campaign/comparison.ts";
-import { type AgentConfig, assertContinuable, openingOf } from "#src/campaign/opening.ts";
+import { type AgentConfig, assertContinuable, flying, openingOf } from "#src/campaign/opening.ts";
+import { type TaskTrial, tryWritten } from "#src/campaign/room.ts";
 import { checkpoint, type CheckpointRequest, refuseTerms, scoredSet } from "#src/campaign/round.ts";
 import { build, type BuildRequest, type Practised, sessionOnce } from "#src/builder/session.ts";
 import { publicView } from "#src/solver/prompt.ts";
 import type { AuditorConfig } from "#src/audit/auditor.ts";
+import { reviewWritten } from "#src/audit/batch.ts";
 import type { RubricLane } from "#src/examiner/draft.ts";
 import {
   DEFAULT_LEVEL,
@@ -54,6 +56,7 @@ export interface Seats {
     kill: AbortSignal | undefined,
     comparison?: string,
   ) => Promise<Practised>;
+  readonly plain?: Seats["solve"];
   readonly setting: string;
   readonly builder: Pick<BuildRequest, "model" | "models"> | null;
   readonly practiceReviewer?: AuditorConfig;
@@ -110,10 +113,37 @@ const reviewersNamed = (campaign: Campaign, seat: AgentConfig | null): Reviewers
 export const taskReviewOf = (campaign: Campaign, seat: AgentConfig | null, seated?: AuditorConfig) =>
   (seated === undefined ? reviewersNamed(campaign, seat) : campaign.reviewers(seated))?.reviewTasks;
 
+export function trialOf(campaign: Campaign, seats: Seats, seat: AgentConfig | null): TaskTrial | undefined {
+  const { plain, judge } = seats;
+  const judged = hasJudge(campaign.contract.objective);
+  const marker = reviewersNamed(campaign, seat) ?? (judge === undefined ? null : campaign.reviewers(judge));
+  if (plain === undefined || (judged && marker === null)) return undefined;
+  const packageOf = packaged(campaign);
+  return async (version, session, kill = new AbortController().signal) => {
+    const task = packageOf(version);
+    const { solve, ending } = await plain(task, await starter(campaign), kill, session);
+    if (!judged || marker === null || ending.outcome !== "pass") return;
+    await flying(campaign.log, () => marker.mark(task, { comparison: session, solve }, kill));
+  };
+}
+
+export const readyNewTasks = async (
+  { log, contract }: Pick<Campaign, "log" | "contract">,
+  { named, target }: Pick<AskedSetting, "named" | "target">,
+  { tryTask, reviewTasks }: Pick<BuildRequest, "tryTask" | "reviewTasks">,
+  kill?: AbortSignal,
+): Promise<boolean> =>
+  (await tryWritten(
+    { log, objective: contract.objective, target, trial: tryTask, concurrency: named.limits.concurrency },
+    kill,
+  )) || (await reviewWritten(log, reviewTasks, kill));
+
 export const solved: Seated = (campaign, { builder }) => ({
   builder: builder === undefined ? null : { model: modelNamed(builder), models: campaign.seat },
   solve: (task, harness, kill, comparison) =>
     campaign.solveOnce(task, harness, campaign.test, kill, comparison),
+  plain: (task, harness, kill, comparison) =>
+    campaign.solveOnce(task, harness, { ...campaign.test, side: "calibrate" }, kill, comparison),
   setting: campaign.setting(campaign.test),
   paid: true,
 });
@@ -378,6 +408,7 @@ export async function runSession(input: {
     ...keyIfDefined("externalWebSearch", openingOf(events)?.externalWebSearch),
     otherTrees: campaign.trees,
     practiceReviewer: seats.practiceReviewer ?? reviewers?.practiceReviewer,
+    tryTask: trialOf(campaign, seats, input.reviewer),
     reviewTasks: taskReviewOf(campaign, input.reviewer, seats.practiceReviewer),
     practise: (task, dir, digest, kill) => seats.solve(packageOf(task.version), { dir, digest }, kill),
     auditor:

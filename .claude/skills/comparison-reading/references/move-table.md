@@ -21,3 +21,12 @@ single incumbent decision.
 no task it can use. At `--patience` the campaign ends as `exam`. A session that was killed does not
 count, and a usable new task starts the count again. As many comparisons in a row without headroom
 end it as `no-room`.
+
+## Room before a comparison
+
+On a `0` to `1` or marked scale the plain agent tries every new task of a frozen pair once
+(`tryWritten`, `src/campaign/room.ts`). These solves are on the `calibrate` side, so no comparison,
+practice or price counts them. A task it scores `0.9` or more on goes back at gate `3`, except the
+first quarter of the target, which shows harm on work that needs no harness. The Auditor then rules
+on the gap in the others. After `4` Examiner sessions with returned tasks for one pair, and still
+fewer tasks than `poweredFloor` needs, the campaign ends as `no-room`.

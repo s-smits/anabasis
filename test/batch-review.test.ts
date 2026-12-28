@@ -12,7 +12,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "../src/meta/files
 import { asRecord, type JsonObject, textOf } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join, resolve } from "../src/meta/path.ts";
+import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
 import { scriptedModel } from "./helpers/fixture-pack.ts";
+import { conditionOf } from "./helpers/logged-round.ts";
 
 const root = mkdtempSync(join(tmpdir(), "ana-batch-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -77,9 +79,10 @@ async function review(
     readonly idle?: number;
     readonly walled?: boolean;
     readonly budget?: { readonly dollars: number; readonly reserve: number };
+    readonly shares?: Readonly<Record<string, number | null>>;
   } = {},
 ) {
-  const { idle = 8, walled = false, budget } = options;
+  const { idle = 8, walled = false, budget, shares = {} } = options;
   const log = join(mkdtempSync(join(root, "log-")), "log.jsonl");
   if (budget !== undefined) append(log, "campaign.opened", { budget });
   for (const [kind, data] of HEARD) append(log, kind, data);
@@ -107,6 +110,25 @@ async function review(
         })),
       });
     append(log, "task.gate", { version, gate: 1, outcome: "passed" });
+    const share = shares[id];
+    if (share !== undefined) {
+      const condition = { ...conditionOf(version, "starter-h"), side: "calibrate" as const };
+      const [solve, under] = [`plain-${id}`, hashJsonValue(condition)];
+      append(log, "condition.recorded", { id: under, condition: requireJsonValue(condition) });
+      append(log, "solve.started", { solve, condition: under, comparison: "x-1", task: id });
+      const files = textFiles([{ path: "span.txt", text: "eleven" }]);
+      if (share !== null)
+        append(log, "verdict", {
+          solve,
+          task: id,
+          kind: "pass",
+          answer: { files: ["span.txt"] },
+          files: keepAnswerFiles(log, files).map((file) => ({ ...file })),
+        });
+      const ending = share === null ? { outcome: "fail", kind: "no-answer" } : { outcome: "pass" };
+      append(log, "solve.finished", { solve, ending, turns: 4 });
+      if (share !== null) append(log, "referee.marks", { solve, comparison: "x-1", share, marks: [] });
+    }
     return version;
   });
   const before = read(log).length;
@@ -198,6 +220,82 @@ describe("the Auditor's review of new tasks", () => {
     expect(practiceAdvice(events, "examiner")).toContain("Returned t-2 (family-t-2): The files give");
     expect(practiceAdvice(events, "examiner")).not.toContain("A slow tool.");
     expect(practiceAdvice(events, "builder")).toBe("A slow tool.");
+  });
+
+  it("shows the plain agent's work where it fell short, and keeps such a task only with the error in that work named", async () => {
+    const shares = { "t-1": 0.4, "t-2": 0.5, "t-3": 0.95, "t-4": null };
+    const [report, error] = ["Three hold.", "It left out the last bay: 12 metres, as my script shows."];
+    const ruled = (...tasks: readonly string[]): Step => [
+      "finish_review",
+      { report, plainErrors: tasks.map((task) => ({ task, error })) },
+    ];
+    const { said, tools, events, batch, versions } = await review(
+      Object.keys(shares),
+      [
+        ["bash", { command: "ls case/*/plain; cat case/t-1/plain/span.txt" }],
+        ["finish_review", { report }],
+        ["set_aside", { task: "t-3", why: "Dull." }],
+        ["set_aside", { task: "t-2", why: "Its key contradicts the drawing." }],
+        ruled("t-1"),
+        ruled("t-1", "t-4"),
+      ],
+      false,
+      { shares, walled: true },
+    );
+    expect(said[0]).toContain("t-1: valid");
+    expect(said[0]).toContain("t-4: no valid answer");
+    expect(said[0]).not.toContain("t-3: valid");
+    expect(said[1]).toContain("eleven");
+    expect(said[1]).toContain("case/t-4/plain");
+    expect(said[1]).not.toContain("case/t-3/plain");
+    expect(said[2]).toContain("what the plain agent got wrong in t-1, t-2, t-4");
+    expect(said[3]).toContain("t-3 counts next");
+    expect(said[5]).toContain("what the plain agent got wrong in t-4");
+    expect(tools.has("set_aside")).toBe(true);
+    expect(batch).toMatchObject({ returned: 1, plainErrors: { "t-1": error, "t-4": error } });
+    expect(taskSets(events).held).toEqual(versions.filter((_, at) => at !== 1));
+  });
+
+  it("takes a repair as the answer to a gap, and looks again at the repaired task unless the error is named", async () => {
+    const [share, better] = [{ "t-1": 0.4 }, { span: 12, points: pointsOf(7) }];
+    const repaired = taskVersion(pack(taskOf("t-1", better)));
+    const mend: readonly Step[] = [
+      edited("t-1", better),
+      ["repair_task", { task: "t-1", why: "The key left out the last bay." }],
+    ];
+    const open = await review(["t-1"], [...mend, FINISH], true, { shares: share });
+    expect(open.batch).toMatchObject({ reviewed: [], repaired: 1, returned: 0 });
+    expect(taskSets(open.events).held).toEqual([repaired]);
+    expect(toReview(open.log)).toEqual([repaired]);
+    const plainErrors = [{ task: "t-1", error: "It also took the wrong rate." }];
+    const named = await review(
+      ["t-1"],
+      [...mend, ["finish_review", { report: "Holds now.", plainErrors }]],
+      true,
+      { shares: share },
+    );
+    expect(named.batch.reviewed).toEqual([repaired]);
+    const blank = [{ task: "t-1", error: "  " }];
+    const empty = await review(
+      ["t-1"],
+      [["finish_review", { report: "Holds.", plainErrors: blank }], FINISH],
+      true,
+      { shares: share },
+    );
+    expect(empty.said[1]).toContain("what the plain agent got wrong in t-1");
+  });
+
+  it("returns a task whose gap nobody explained before the review ran out", async () => {
+    const { events, batch, versions } = await review(["t-1"], [], true, {
+      idle: 200,
+      shares: { "t-1": 0.4 },
+    });
+    expect(batch).toMatchObject({ reviewed: [], returned: 1 });
+    expect(textOf(batch.message)).toContain("Nobody could show what the plain agent got wrong");
+    expect(taskSets(events).held).toEqual([]);
+    const solved = await review(["t-1"], [], true, { idle: 200, shares: { "t-1": 0.95 } });
+    expect(solved.batch).toMatchObject({ reviewed: solved.versions, returned: 0 });
+    expect(versions).toEqual(solved.versions);
   });
 
   it("offers no return once the Examiner has replaced tasks", async () => {

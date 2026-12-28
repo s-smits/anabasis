@@ -6,6 +6,7 @@ import { examine } from "../src/examiner/session.ts";
 import { writing } from "../src/examiner/write.ts";
 import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
 import type { Ending } from "../src/kernel/solve.ts";
+import { ROOM_GATE } from "../src/kernel/task.ts";
 import { keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "../src/meta/filesystem.ts";
 import { parseJsonAs } from "../src/meta/json-runtime.ts";
@@ -1771,6 +1772,20 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
     const pureJudgeTold = taskHistory(pureJudgeLog.events, [fixture("j-1")]);
     expect(pureJudgeTold.latestComparison).not.toContain("Ref headroom:");
     expect(pureJudgeTold.latestComparison).not.toContain("judge eligible");
+  });
+
+  it("tells a woken Examiner which of its tasks went back for want of room, and no older refusal", () => {
+    const log = logged();
+    log.add("campaign.opened", { starter: "h1", freshIncumbent: true });
+    log.refuse("t-0", "its answer fails");
+    const cut = log.events.length;
+    log.hold(["t-1", "t-2"]);
+    const reason = "the plain agent scored 0.95 on it";
+    log.add(TASK_ADMISSION, { version: "v-t-1", gate: ROOM_GATE, outcome: "refused", reason });
+    const { wake } = taskHistory(log.events, ["t-1", "t-2"].map(fixture), { wakeAfter: cut });
+    const said = wake === undefined ? "" : wakeMessage(wake, { wallSeconds: 600, turns: 10, puts: 5 });
+    expect(said).toContain(`${reason}: t-1 (fixture)`);
+    expect(said).not.toMatch(/t-0|t-2 \(/u);
   });
 
   it("asks for fresh tasks once a candidate is frozen", () => {

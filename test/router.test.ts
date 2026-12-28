@@ -24,7 +24,7 @@ import { waitFor } from "./helpers/processes.ts";
 import { lay } from "./helpers/lay.ts";
 
 const ROUTER = join(import.meta.dir, "..", "tools", "runtime", "router");
-const ROUTER_ENTRY = `import ${JSON.stringify(join(ROUTER, "run.ts"))}; // hostsFor\n`;
+const ROUTER_ENTRY = `import ${JSON.stringify(join(ROUTER, "run.ts"))}; // hostsFor checkHostsFor\n`;
 const realPs = Bun.which("ps") ?? "/bin/ps";
 const MACHINE = execTextSync("uname", ["-n"]).trim().split(".")[0] ?? "";
 const root = realpathSync(mkdtempSync(join(tmpdir(), "ana-router-")));
@@ -75,7 +75,7 @@ exit "$status"
 `;
 
 const RECORDING_BUN = `#!/bin/bash
-case "$*" in *router/run.ts*) exec ${capturedExecPath} "$@" ;; esac
+case "$*" in *router/run.ts*|*" -e "*) exec ${capturedExecPath} "$@" ;; esac
 if [[ "\${1-}" == --version ]]; then echo 1.4.2; exit 0; fi
 if [[ "\${1-}" == install ]]; then exit 0; fi
 printf 'bun=%s\\tactive=%s\\tstrict=%s\\tworkers=%s\\tbail=%s\\tclimb=%s\\tpaths=%s\\thostLoad=%s\\thosts=%s\\targs=%s\\n' "$0" "\${ANA_RUNNER_ACTIVE-}" \\
@@ -546,17 +546,36 @@ describe.concurrent("which host runs a task", () => {
         const sb = makeCase();
         sb.loaded("fake-mac", 4, 0);
         sb.loaded("fake-linux", 4, 0);
-        const named = await sb.run(["test"], { ANA_CHECK_HOST: "zbook", ANA_CHECK_HOSTS: "here,m1" });
+        const named = await sb.run(["test"], { ANA_CHECK_HOST: "zbook", ANA_CHECK_HOSTS: "ghost" });
         expect(named.status, named.stderr).toBe(0);
         expect(sb.ran("fake-linux")).toBe(true);
       })(),
       (async () => {
         const sb = makeCase();
-        sb.loaded("fake-mac", 4, 0);
+        sb.loaded("fake-mac", 4, 400);
         const onlyRemote = await sb.run(["test"], { ANA_CHECK_HOST: "auto", ANA_CHECK_HOSTS: "m1" });
         expect(onlyRemote.status, onlyRemote.stderr).toBe(0);
         expect(sb.ran("fake-mac")).toBe(true);
-        expect(onlyRemote.stderr).not.toContain("local ");
+        expect(onlyRemote.stderr).not.toContain(MACHINE);
+      })(),
+      (async () => {
+        const sb = makeCase();
+        writeFileSync(join(sb.hostHome("fake-mac"), "down"), "");
+        const noneUp = await sb.run(["test"], { ANA_CHECK_HOST: "auto", ANA_CHECK_HOSTS: "m1" });
+        expect(noneUp.status).toBe(69);
+        expect(calls(sb.home)).toEqual([]);
+      })(),
+      (async () => {
+        const sb = makeCase();
+        sb.loaded("fake-mac", 4, 0);
+        writeFileSync(join(sb.hostHome("fake-mac"), "no-chrome"), "");
+        const noChrome = await sb.run(["test", "packages/ui/test/browser-a.test.ts"], {
+          ANA_CHECK_HOST: "auto",
+          ANA_CHECK_HOSTS: "m1",
+        });
+        expect(noChrome.status, noChrome.stderr).toBe(0);
+        expect(noChrome.stderr).not.toContain("running locally");
+        expect(calls(sb.home)).toEqual([]);
       })(),
       (async () => {
         const sb = makeCase();
@@ -566,10 +585,48 @@ describe.concurrent("which host runs a task", () => {
       })(),
       (async () => {
         const sb = makeCase();
-        sb.loaded("fake-linux", 4, 0);
+        sb.loaded("fake-mac", 4, 0, "Darwin");
+        sb.loaded("fake-linux", 4, 0, "Linux");
         const noLinux = await sb.run(["test"], { ANA_CHECK_HOST: "linux", ANA_CHECK_HOSTS: "here,m1" });
         expect(noLinux.status).toBe(69);
         expect(sb.connections().some(({ host }) => host === "fake-linux")).toBe(false);
+      })(),
+      (async () => {
+        const sb = makeCase({ copySource: true });
+        mkdirSync(join(sb.source, "test"), { recursive: true });
+        writeFileSync(join(sb.source, "test/a.test.ts"), "");
+        sb.loaded("fake-mac", 4, 0, "Darwin");
+        sb.loaded("fake-linux", 4, 0, "Linux");
+        const all = await sb.run(["test"], { ANA_CHECK_HOST: "all", ANA_CHECK_HOSTS: "here,m1" });
+        expect(all.status, all.stderr).toBe(0);
+        expect(sb.connections().some(({ host }) => host === "fake-linux")).toBe(false);
+      })(),
+      (async () => {
+        const sb = makeCase({ copySource: true });
+        writeFileSync(
+          join(sb.source, ".env.runs"),
+          `ANA_HOSTS='${HOSTS}'\nEVAL_RUNNER='[{"name":"bench","host":"zbook","store":"s","sitting":"s","packs":["p"]}]'\nANA_CHECK_HOSTS=here,m1\n`,
+        );
+        sb.loaded("fake-mac", 4, 0, "Darwin");
+        sb.loaded("fake-linux", 4, 0, "Linux");
+        const fromFile = await sb.run(["test"], { ANA_HOSTS: undefined, ANA_CHECK_HOST: "auto" });
+        expect(fromFile.status, fromFile.stderr).toBe(0);
+        expect(sb.connections().some(({ host }) => host === "fake-linux")).toBe(false);
+        writeFileSync(
+          join(sb.source, "tools/runtime/router/run.ts"),
+          "// hostsFor\nconsole.log(process.env.ANA_CHECK_HOST ?? '', process.env.ANA_HOSTS ?? '', process.env.EVAL_RUNNER ?? '');",
+        );
+        const bridged = await sb.run(["test"], { ANA_HOSTS: undefined, ANA_CHECK_HOST: "  all  " });
+        expect(bridged.status, bridged.stderr).toBe(0);
+        expect(bridged.stdout).toContain('"name":"m1"');
+        expect(bridged.stdout).not.toContain('"name":"zbook"');
+        const hereOnly = await sb.run(["test"], {
+          ANA_HOSTS: undefined,
+          ANA_CHECK_HOST: "  auto  ",
+          ANA_CHECK_HOSTS: "here",
+        });
+        expect(hereOnly.status, hereOnly.stderr).toBe(0);
+        expect(hereOnly.stdout.trim()).toBe("here");
       })(),
     ]);
   });

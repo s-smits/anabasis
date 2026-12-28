@@ -51,6 +51,9 @@ export const NOT_FOR_TESTS: ReadonlySet<string> = new Set([
   "GIT_COMMON_DIR",
   "GIT_INDEX_FILE",
   "GIT_OBJECT_DIRECTORY",
+  "ANA_HOSTS",
+  "ANA_CHECK_HOSTS",
+  "EVAL_RUNNER",
 ]);
 const GRACE_MS = 15_000;
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;

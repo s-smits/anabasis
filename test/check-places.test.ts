@@ -113,6 +113,9 @@ describe("where check tasks run", () => {
       expect(fleetPlaces("/nowhere", undefined)).toStrictEqual([{ remote: "a", slots: 2 }]);
       set("ANA_CHECK_HOSTS", "here");
       expect(fleetPlaces("/nowhere", 3)).toStrictEqual([{ slots: 3 }]);
+      set("ANA_HOP", "1");
+      set("ANA_CHECK_HOSTS", "here,a");
+      expect(fleetPlaces("/nowhere", 2)).toStrictEqual([{ slots: 2 }]);
     } finally {
       set("ANA_HOSTS", saved.hosts);
       set("ANA_CHECK_HOST", saved.check);

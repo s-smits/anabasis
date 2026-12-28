@@ -118,11 +118,11 @@ interface Listed {
 function listed(root: string, choice: string): Listed {
   try {
     const apart = choice === "" || choice === "auto";
-    const { here: checkHere, hosts: checkHosts } = checkHostsFor(root);
+    const pool = ANY_HOST.has(choice) || choice === LINUX ? checkHostsFor(root) : { here: true, hosts: [] };
     return {
       hosts: hostsFor(root),
-      checkHere,
-      checkHosts,
+      checkHere: pool.here,
+      checkHosts: pool.hosts,
       remote: apart ? [] : remoteHostsFor(root),
       benches: benchesForRoot(root),
     };
@@ -162,13 +162,13 @@ async function linuxHosts(
 async function placesFor(
   root: string,
   shards: boolean,
-): Promise<{ places: readonly Place[]; picked: boolean; linux: readonly Host[] }> {
+): Promise<{ places: readonly Place[]; picked: boolean; linux: readonly Host[]; allowHere: boolean }> {
   const choice = checkHost()?.trim() ?? "";
-  const here = { places: [undefined], picked: false, linux: [] };
+  const here = { places: [undefined], picked: false, linux: [], allowHere: true };
   if (choice === "here") return here;
   const all = listed(root, choice);
   const { hosts, checkHere, checkHosts, remote, benches } = all;
-  if (choice === "" && checkHosts.length === 0) return here;
+  if (choice === "" && checkHere && checkHosts.length === 0) return here;
   const waitMs = setting("ANA_RUNNER_PICK_WAIT", 5) * 1000;
   if (choice === LINUX) {
     const places = await linuxHosts(
@@ -176,7 +176,7 @@ async function placesFor(
       all,
       waitMs,
     );
-    if (places.length > 0) return { places, picked: true, linux: [] };
+    if (places.length > 0) return { places, picked: true, linux: [], allowHere: false };
     throw new Refusal("no Linux host answers that no benchmark holds; no task started", EXIT.unavailable);
   }
   if (ANY_HOST.has(choice)) {
@@ -215,6 +215,12 @@ async function placesFor(
     const cool =
       choice === "all" ? ranked.filter(({ share, campaigns }) => share < COOL && campaigns <= 1) : ranked;
     const kept = cool.length === 0 ? ranked.slice(0, 1) : cool;
+    if (kept.length === 0 && !checkHere) {
+      throw new Refusal(
+        "no configured check host answers; ANA_CHECK_HOST=here runs the task here",
+        EXIT.unavailable,
+      );
+    }
     const spare = read.filter(
       ({ host, share }) => share < COOL || (host !== undefined && remote.includes(host)),
     );
@@ -222,6 +228,7 @@ async function placesFor(
       places: kept.length === 0 ? [undefined] : kept.map(({ host }) => host),
       picked: true,
       linux: shards ? await linuxHosts(spare, all, waitMs) : [],
+      allowHere: checkHere,
     };
   }
   const named = [...hosts, ...remote];
@@ -237,7 +244,7 @@ async function placesFor(
     if (held && spare) {
       throw new Refusal(`no task started on ${host.name}; an arm holds it`, EXIT.unavailable);
     }
-    return { places: [host], picked: false, linux: [] };
+    return { places: [host], picked: false, linux: [], allowHere: false };
   }
   const names = named.map((each) => each.name).join(", ");
   throw new Refusal(
@@ -561,7 +568,11 @@ const lacksOf = async (place: Place, needs: readonly Need[], timeoutMs: number):
   return needs.flatMap(({ name }, at) => (held[at] === true ? [] : [name]));
 };
 
-async function ablePlaces(places: readonly Place[], task: readonly string[]): Promise<readonly Place[]> {
+async function ablePlaces(
+  places: readonly Place[],
+  task: readonly string[],
+  allowHere: boolean,
+): Promise<readonly Place[]> {
   const needs = NEEDS.filter(({ wants }) => wants(task));
   const waitMs = setting("ANA_RUNNER_PICK_WAIT", 5) * 1000;
   const asked = await Promise.all(
@@ -574,7 +585,9 @@ async function ablePlaces(places: readonly Place[], task: readonly string[]): Pr
     say(`skipping ${named.join(", ")}`);
     return asked.filter(({ lacks }) => lacks.length === 0).map(({ place }) => place);
   }
-  if (checkHost()?.trim() === LINUX || (await lacksOf(undefined, needs, waitMs)).length > 0) return places;
+  if (!allowHere || checkHost()?.trim() === LINUX || (await lacksOf(undefined, needs, waitMs)).length > 0) {
+    return places;
+  }
   say(`no selected host has what the task needs: ${named.join(", ")}; running locally`);
   return [undefined];
 }
@@ -601,8 +614,8 @@ async function main(argv: readonly string[]): Promise<number> {
   const isPath = (arg: string): boolean =>
     TEST_FILE.test(arg) || statSync(join(root, arg), { throwIfNoEntry: false })?.isDirectory() === true;
   const shards = all && task[0] === "test" && task.slice(1).every(isPath);
-  const { places: rawPlaces, picked, linux } = await placesFor(root, shards);
-  const places = picked ? await ablePlaces(rawPlaces, task) : rawPlaces;
+  const { places: rawPlaces, picked, linux, allowHere } = await placesFor(root, shards);
+  const places = picked ? await ablePlaces(rawPlaces, task, allowHere) : rawPlaces;
   let commit: string | null = null;
   const commitOf = (): string => (commit ??= snapshotTree(root, "runner snapshot"));
   if (shards) return await sharded(job, places, linux, commitOf);

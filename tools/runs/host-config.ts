@@ -290,6 +290,7 @@ export function hostsFor(root: string): readonly Host[] {
 }
 
 export function checkHostsFor(root: string): { readonly here: boolean; readonly hosts: readonly Host[] } {
+  if (isLocalOnly()) return { here: true, hosts: [] };
   const known = hostsFor(root);
   const raw =
     runtimeProcess.env.ANA_CHECK_HOSTS !== undefined || runtimeProcess.env.ANA_HOSTS !== undefined

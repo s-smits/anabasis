@@ -146,7 +146,7 @@ function systemPromptOf({
         : "Read the evaluator line by line. Try sound pandas/openpyxl formats (`4.0` for `4`) and ordinary rounding. Where code reads free wording, ask for it to go, not a synonym. Probe likely mistakes and in-tolerance shifts that flip a decision.",
     ...(judge
       ? [
-          `A marker reads each answer alone against \`hidden.points\`, and what a point covers needs no code. It opens every delivered file (with extracted text of office and PDF files) and the rest of \`hidden\`, and never sees a point’s source or weight. ${judgeFocus}${code === undefined ? "" : " Where both code and points score, check whether the code item is nearly saturated on `solver` or locks later tasks into one layout when points already cover the decision; if so, ask for the code item to go as a `coverage-defect`."}`,
+          `A marker reads each answer alone against \`hidden.points\`, and what a point covers needs no code. It opens every delivered file (with extracted text of office and PDF files) and the rest of \`hidden\`, and never sees a point’s source or weight. ${judgeFocus}${code === undefined ? "" : " Where both code and points score, the code item charges a plan what it costs. Where it only repeats figures that points already read, or locks later tasks into one layout, ask for it to go as a `coverage-defect`."}`,
         ]
       : []),
     "Challenge any grading formula, even in the brief, that rewards worse work.",
@@ -166,7 +166,7 @@ function systemPromptOf({
     ...(narrowReAudit || hostDelivery
       ? []
       : [
-          "Record `sound` when the exam can tell good work from worse. Block only what changes the outcome on work a competent solver would really hand in: sound work is refused or loses credit, a likely mistake ties or beats sound work, a required file or hard limit goes unchecked, an essential part of the brief goes unscored, or a code item is nearly saturated beside points that already cover the decision. List all at once. Rare cases go in `summary`.",
+          "Record `sound` when the exam can tell good work from worse. Block only what changes the outcome on work a competent solver would really hand in: sound work is refused or loses credit, a likely mistake ties or beats sound work, a required file or hard limit goes unchecked, an essential part of the brief goes unscored, or a code item only repeats figures that points already read. List all at once. Rare cases go in `summary`.",
         ]),
     "- `check-defect` — work that one fair reading of the public files allows is refused or makes a check throw.",
     "- `vacuous-pass` — work passes without a required file, or with a decision that a stated limit forbids. Where the exam also ranks valid work, incomplete contents and wrong or contradicting figures cost credit there and are no `vacuous-pass`.",

@@ -21,7 +21,7 @@ SOURCE_SUFFIX = (".ts", ".tsx", ".mts", ".js", ".mjs", ".py", ".sh")
 PROMPT_FILES = (
     "src/builder/prompt.ts", "src/builder/reading.ts", "src/builder/tools.ts",
     "src/builder/session.ts", "src/examiner/prompt.ts", "src/examiner/difficulty.ts",
-    "src/examiner/draft.ts", "src/examiner/session.ts", "src/examiner/write.ts",
+    "src/examiner/commission.ts", "src/examiner/draft.ts", "src/examiner/session.ts", "src/examiner/write.ts",
     "src/examiner/shell.ts", "src/examiner/record.ts", "src/solver/prompt.ts",
     "src/harness/starter.ts", "src/tools/answer.ts",
     "src/solver/run.ts", "src/audit/auditor.ts", "src/audit/batch.ts", "src/audit/draft-audit.ts",

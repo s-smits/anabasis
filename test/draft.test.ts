@@ -14,7 +14,7 @@ import { DRAFT_NOTES_HEADING, draftOf } from "../src/campaign/opening.ts";
 import { draftExpectsDeliverables } from "../tools/wri/rejections.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { type Draft, draftContentDigest, draftFaults, drafting } from "../src/examiner/draft.ts";
-import { DIFFICULTY_SCALE } from "../src/examiner/difficulty.ts";
+import { COMMISSION } from "../src/examiner/commission.ts";
 import { ASKED, POINTED, systemPrompt } from "../src/examiner/prompt.ts";
 import { taskHistory } from "../src/examiner/record.ts";
 import { examine, type Session } from "../src/examiner/session.ts";
@@ -371,11 +371,7 @@ describe("draft shape and session gate", () => {
       expect(mode.opening.split("\n\n")).toHaveLength(4 + 2 * extra.length);
       expect(mode.opening).toContain(prompt);
       expect(mode.system).toContain("treat any grading formula in the brief as a proposal");
-      for (const text of [
-        "Points alone suit work where the figures follow from standard methods",
-        ASKED,
-        POINTED,
-      ])
+      for (const text of ["Both suit a plan that comes with its reasons", ASKED, POINTED])
         expect(mode.system.includes(text)).toBe(lane === "judged");
       const put = toolOf(mode);
       expect(/judge/iu.test(JSON.stringify(put.parameters))).toBe(lane === "judged");
@@ -478,10 +474,10 @@ describe("draft shape and session gate", () => {
     const draftPrompt = mode.system;
     const examined =
       /buffer|ledger|invoice|reconcil|statist|regress|cohort|survey|codebook|truss|beam|column|esp32|gpio|pin map|microcontroller|kernel|memory.safety|overflow|double.free|C11|chemi|reaction|circuit|impedance|seating|guest|timetabl|roster/iu;
-    for (const text of [DIFFICULTY_SCALE, draftPrompt]) expect(examined.exec(text)).toBeNull();
+    for (const text of [COMMISSION, draftPrompt]) expect(examined.exec(text)).toBeNull();
     expect([
-      systemPrompt().includes(DIFFICULTY_SCALE),
-      draftPrompt.includes(DIFFICULTY_SCALE),
+      systemPrompt().includes(COMMISSION),
+      draftPrompt.includes(COMMISSION),
       draftPrompt.includes(`${String(TIE_TOLERANCE * 100)}%`),
       systemPrompt(OBJECTIVE).includes("of the larger measure"),
       systemPrompt(RUBRIC_OBJECTIVE).includes("on the [0, 1] scale"),
@@ -866,7 +862,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       "ex-003: no result, which says nothing about the exam",
     ];
     for (const line of lines) expect(told).toContain(line);
-    expect(told).toContain("replace saturated work with a choice the files leave open");
+    expect(told).toContain("give the recipient a bigger decision");
     expect(told).not.toContain("let the quantity reward a better method further");
     expect(told).not.toContain("Drop any point");
     for (const [tag, objective, wantCode, wantMixed] of [
@@ -906,10 +902,10 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       await laneTrial.run("d-1");
       const [laneTold = ""] = callTexts(laneTrial.log);
       expect([
-        laneTold.includes("replace saturated work with a choice the files leave open"),
+        laneTold.includes("give the recipient a bigger decision"),
         laneTold.includes("let the quantity reward a better method further"),
         laneTold.includes("Drop any point beside the decision"),
-        laneTold.includes("Drop any code item the trial nearly saturates"),
+        laneTold.includes("Drop any code item that only repeats figures the points read"),
       ]).toEqual([true, wantCode, !wantMixed, wantMixed]);
     }
     const second = await trial.run("d-2", 2);

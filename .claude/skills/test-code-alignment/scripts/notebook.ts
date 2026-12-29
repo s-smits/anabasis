@@ -172,7 +172,7 @@ export function openNotebook(folder: string, msOf: (test: string) => number) {
       refresh();
     },
     of: (fault: Pick<Fault, "id" | "code">): Known => known.get(keyOf(fault)) ?? UNKNOWN,
-    // SAFETY: a test that costs over an hour of running for each fault it noticed, and none in this file, only slows the answer where another test enters the function.
+    // SAFETY: a test that costs over ten minutes of running for each fault it noticed, and none in this file, only slows the answer where another test enters the function; the sweep of a change asks it too, after the likelier ones.
     isPasserBy: (file: string, test: string): boolean => {
       const { runs, catches } = yieldOf(test);
       return yieldOf(file, test).catches === 0 && (runs * msOf(test)) / Math.max(1, catches) > DEAR_MS;

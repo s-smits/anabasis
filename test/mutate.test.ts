@@ -127,6 +127,34 @@ describe("the sweep over a small repository", () => {
     expect((await mutate("status", tree)).stdout).toMatch(/1 answered, 0 missed, 0 lost, 0 waiting/u);
     expect((await mutate("status", tree, "--diff", "nowhere")).exitCode).not.toBe(0);
   }, 180_000);
+
+  it("leaves a dear test out of a whole sweep and asks it last about a change", async () => {
+    const tree = repository("dear", { "package.json": '{"name":"dear","packageManager":"bun@1.5.0"}' });
+    const slow = LABEL.replace("() => expect", "async () => { await Bun.sleep(150); return expect").replace(
+      /\);$/u,
+      "});",
+    );
+    lay(tree, {
+      "src/limits.ts": LIMITS,
+      "test/weak.test.ts": suite('it("says few", () => expect(label(1)).toBe("few"));', EDGE),
+      "test/slow.test.ts": suite(slow),
+    });
+    save(tree);
+    const runs = Array.from({ length: 9000 }, (_, at) =>
+      JSON.stringify({
+        id: `src/limits.ts:${String(at)}:old`,
+        code: "old",
+        fn: "old",
+        passed: { "test/slow.test.ts": "old" },
+      }),
+    );
+    lay(join(tree, ".git"), { "ana-mutants/facts.jsonl": `${runs.join("\n")}\n` });
+    const whole = await mutate("sweep", tree, "src/limits.ts");
+    expect(whole.stdout).toMatch(/src\/limits\.ts label\n[^]*missed {2}\[> -> >=\]/u);
+    const change = await mutate("sweep", tree, "--diff", "HEAD~1");
+    expect(change.stdout).not.toContain("src/limits.ts label");
+    expect(change.stdout).toMatch(/ 0 lost, 0 waiting\n$/u);
+  }, 180_000);
 });
 
 it.skipIf(inBox())(

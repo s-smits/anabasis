@@ -1218,8 +1218,13 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
     await harnessBuilder(stalled.flags, {
       host: fastHost,
       seated: builderScript(winning(), [CHANGE_GUIDE, COMPARE, COMPARE, CHANGE_AGAIN, ...IDLE]),
-      examine: (request, wall) =>
-        examine({ ...request, ...scripted([proposing(9, 200), FINISH_IDLE]), rest: request.rest }, wall),
+      examine: async (request, wall) => {
+        await waitFor(() => of(stalled.name, FROZEN).length > 0);
+        return examine(
+          { ...request, ...scripted([proposing(9, 200), FINISH_IDLE]), rest: request.rest },
+          wall,
+        );
+      },
     });
     const stalledEvents = logOf(stalled.name);
     expect(pendingDecision(stalledEvents)).not.toBeNull();

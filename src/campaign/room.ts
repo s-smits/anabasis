@@ -53,11 +53,13 @@ const newTasks = (events: readonly LogEvent[]): readonly string[] =>
 
 function solvedByPlain(events: readonly LogEvent[], objective: Objective | undefined, target: number) {
   const tries = plainTries(events, objective);
-  return newTasks(events)
-    .flatMap((version) => {
-      const { score = 0 } = tries.get(version) ?? {};
-      return score < ROOM.below ? [] : [{ version, score }];
-    })
+  const sessions = new Map(proposalsOf(events).map(({ version, session }) => [version, session]));
+  const solved = newTasks(events).flatMap((version) => {
+    const tried = tries.get(version);
+    return tried === undefined || tried.score < ROOM.below ? [] : [{ version, score: tried.score }];
+  });
+  return [...Map.groupBy(solved, ({ version }) => sessions.get(version)).values()]
+    .flatMap((written) => written.toSorted((a, b) => a.score - b.score))
     .slice(Math.floor(target * ROOM.solvedShare));
 }
 

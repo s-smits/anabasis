@@ -140,18 +140,19 @@ describe("room for a harness to win", () => {
     }
   });
 
-  it("keeps every task the plain agent falls short on and a quarter of the target of those it solves, oldest first", async () => {
+  it("keeps every task the plain agent falls short on and a quarter of the target of those it solves, by session, lowest score and then oldest first", async () => {
     const c = campaign();
     c.write("x-1", { ...many("easy-", 7, 1), edge: ROOM.below, below: 0.89, failed: "fail" });
     expect(await c.ready()).toBe(true);
-    expect(c.held()).toEqual(["easy-0", "easy-1", "easy-2", "easy-3", "easy-4", "below", "failed"]);
-    expect(c.reasons().map(([version]) => version)).toEqual(["easy-5", "easy-6", "edge"]);
+    expect(c.held()).toEqual(["easy-0", "easy-1", "easy-2", "easy-3", "edge", "below", "failed"]);
+    expect(c.reasons().map(([version]) => version)).toEqual(["easy-4", "easy-5", "easy-6"]);
     expect(c.reasons()[0]?.[1]).toContain("1.00 of 1 on its first try");
     expect(await c.ready()).toBe(false);
     expect(c.tried).toHaveLength(10);
     c.write("x-2", { late: 0.95, room: 0.2 });
     expect(await c.ready()).toBe(true);
-    expect([c.held().includes("late"), c.held().includes("room")]).toEqual([false, true]);
+    expect(c.held()).toEqual(["easy-0", "easy-1", "easy-2", "easy-3", "edge", "below", "failed", "room"]);
+    expect(c.reasons().at(-1)?.[0]).toBe("late");
   });
 
   it("reads points where a Judge marks, and code and points together where both count", async () => {
@@ -274,7 +275,7 @@ describe("room for a harness to win", () => {
       for (let session = 1; session <= PLAN.patience; session += 1) {
         expect(nextAction(read(dry.log), PLAN)).toMatchObject({ move: "examine" });
         if (ending === "no-room") {
-          dry.write(`x-${String(session)}`, many(`easy-${String(session)}-`, 3, 1));
+          dry.write(`x-${String(session)}`, many(`easy-${String(session)}-`, 3, 1 - session / 100));
           await dry.ready();
           continue;
         }

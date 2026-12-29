@@ -220,13 +220,11 @@ function summarizeProof(
           if (!fresh) return true;
           if (capped === true) return false;
           const compStart = startedAt.get(session) ?? -1;
-          const ckptAt =
-            checkpoints.findLast(
-              ({ index: i, event }) => i > prevPromoAt && i < compStart && event.data.harness === f,
-            )?.index ?? -1;
-          const scored = asStrings(versions);
           const unseen = new Set(poolOf(events, compStart).frontier);
-          return ckptAt !== -1 && scored.length > 0 && scored.every((version) => unseen.has(version));
+          const frozen = checkpoints.some(
+            ({ index: i, event }) => i > prevPromoAt && i < compStart && event.data.harness === f,
+          );
+          return frozen && asStrings(versions).every((version) => unseen.has(version));
         });
       return matched ? [index] : [];
     }),

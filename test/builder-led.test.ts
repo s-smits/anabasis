@@ -1722,6 +1722,38 @@ describe.concurrent("a campaign's endings", () => {
     },
   );
 
+  it("starts no further Examiner session until a pause has passed", async () => {
+    const name = `${STEM}-paused-writing`;
+    const flags = await prepared(name);
+    let [now, slept] = [Date.now(), 0];
+    const at: number[] = [];
+    await harnessBuilder(flags, {
+      host: {
+        ...HOST,
+        now: () => now,
+        sleep: async () => {
+          now += 2_000_000;
+          slept += 1;
+        },
+      },
+      seated: builderScript(winning(), [
+        {
+          wait: async () => {
+            await waitFor(() => of(name, EXAMINED).length > 1);
+            return FINISH_IDLE;
+          },
+        },
+        ...IDLE,
+      ]),
+      examine: async (request, wall) => {
+        at.push(slept);
+        if (at.length === 1) append(logFile(name), "campaign.word", { word: "pause", why: "operator" });
+        return supplying(1)(request, wall);
+      },
+    });
+    expect(at[1]).toBeGreaterThan(at[0] ?? 0);
+  });
+
   it("stops the Builder at its next turn where a pause falls while it still builds, and goes on after a restart", async () => {
     const name = `${STEM}-paused-building`;
     const flags = await prepared(name);

@@ -57,7 +57,7 @@ import { taskSets } from "#src/kernel/task.ts";
 import { comparisonToolErrors, isHighToolErrorRate } from "#src/kernel/trace.ts";
 import { asString, isString, keyIfDefined } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
-import { errorMessage } from "#src/meta/process.ts";
+import { errorMessage, raceTimed } from "#src/meta/process.ts";
 import { plural } from "#src/meta/text.ts";
 import { endingWith, text, tool } from "#src/tools/answer.ts";
 import { runExamine } from "../eval/examine.ts";
@@ -253,8 +253,7 @@ async function examined(
     return ended?.session === session && ended.ended !== "killed" && ended.ended !== "stopped";
   } catch (error) {
     if (await waitedFor(c.log, error, c.seats.host, { kill, exam: session })) return true;
-    if (!kill.aborted) failMove(c, b, "examine", error);
-    return false;
+    throw error;
   } finally {
     c.examining = false;
   }
@@ -298,13 +297,6 @@ async function candidateOf(
   }
 }
 
-const live = (c: CampaignContext, b: Bench, signal?: AbortSignal) =>
-  signal?.aborted !== true &&
-  !b.kill.aborted &&
-  !c.over.signal.aborted &&
-  c.failed === null &&
-  b.fatal === null;
-
 async function freezePair(
   c: CampaignContext,
   b: Bench,
@@ -312,7 +304,7 @@ async function freezePair(
   before: readonly LogEvent[],
 ) {
   const candidate = async () => {
-    if (!live(c, b, signal)) return null;
+    if (b.halt.signal.aborted) return null;
     const { turn, decided } = actionTurn(c);
     if (decided.move === "end") return null;
     const named = await candidateOf(c, b, turn.events, signal);
@@ -350,15 +342,13 @@ async function attacked(c: CampaignContext, b: Bench, kill: AbortSignal): Promis
     );
   } catch (error) {
     if (await waitedFor(c.log, error, c.seats.host, { kill })) return true;
-    if (!kill.aborted) failMove(c, b, "examine", error);
-    return false;
+    throw error;
   }
 }
 
-async function supply(c: CampaignContext, b: Bench): Promise<void> {
-  const kill = AbortSignal.any([b.kill, c.over.signal]);
+async function supply(c: CampaignContext, b: Bench, kill: AbortSignal): Promise<void> {
   const { host } = c.seats;
-  const goesOn = () => live(c, b) && !spent(c, b) && !pausedAt(c);
+  const goesOn = () => !kill.aborted && !spent(c, b) && !pausedAt(c);
   while (goesOn()) {
     if (await waitPaused(c.log, c.began, c.campaign.limits.wallSeconds, { host, signal: kill })) continue;
     const { turn, decided } = supplyTurn(c, b);
@@ -374,10 +364,11 @@ async function supply(c: CampaignContext, b: Bench): Promise<void> {
 }
 
 function keepSupplied(c: CampaignContext, b: Bench): void {
-  if (c.supplying != null || !live(c, b)) return;
-  c.supplying = supply(c, b)
+  if (c.supplying != null) return;
+  const kill = AbortSignal.any([b.kill, c.over.signal]);
+  c.supplying = supply(c, b, kill)
     .catch((error: unknown) => {
-      failMove(c, b, "examine", error);
+      if (!kill.aborted) failMove(c, b, "examine", error);
     })
     .finally(() => {
       c.supplying = null;
@@ -385,21 +376,14 @@ function keepSupplied(c: CampaignContext, b: Bench): void {
 }
 
 async function supplyPair(c: CampaignContext, b: Bench, signal: AbortSignal | undefined) {
-  if (!live(c, b, signal) || pendingDecision(turnOf(c).events) === null) return;
+  if (pendingDecision(turnOf(c).events) === null) return;
   if (c.examining === true) c.seats.onExamWait?.();
   const supplied = (async () => {
     await c.supplying;
-    if (live(c, b, signal)) keepSupplied(c, b);
+    keepSupplied(c, b);
     await c.supplying;
   })();
-  const { promise: left, resolve } = Promise.withResolvers<void>();
-  const leave = () => {
-    resolve();
-  };
-  signal?.addEventListener("abort", leave, { once: true });
-  if (signal?.aborted === true) leave();
-  await Promise.race([supplied, left]);
-  signal?.removeEventListener("abort", leave);
+  await raceTimed(supplied, { ms: null, signal: signal ?? null, onAbort: STOPPED, onTimeout: STOPPED });
 }
 
 async function applyPendingPromotions(c: CampaignContext, b: Bench): Promise<string[]> {
@@ -473,10 +457,9 @@ async function settleCompare(c: CampaignContext, b: Bench, id: string) {
       b.sealedTasks.length > 0
         ? `New practice tasks from this comparison were released (${String(b.tasks.length)} open in shared/practice/, ${String(b.sealedTasks.length)} sealed for practice({ fresh: true })).`
         : "New practice tasks from this comparison are in shared/practice/.";
-  const pauseHit = checkAblationPause(c.log, c.values) !== null || pausedAt(c);
-  if (!pauseHit) await review(c, b, "after");
-  if (!pauseHit) keepSupplied(c, b);
-  else if (actionTurn(c).decided.move !== "end") b.halt.abort();
+  checkAblationPause(c.log, c.values);
+  if (!pausedAt(c)) await review(c, b, "after");
+  keepSupplied(c, b);
   const started = startOf(ev, id);
   const digest = asString(started?.fresh);
   const errs =
@@ -509,12 +492,12 @@ async function runCompare(c: CampaignContext, b: Bench, signal: AbortSignal | un
   const notice = await b.within(async () => {
     const before = readCompact(c.log, TRACE_KINDS);
     await b.practising;
+    if (b.fatal !== null) return PRACTICE_FAULT;
     const said = pendingDecision(before) === null ? await freezePair(c, b, signal, before) : null;
     if (said === null) await supplyPair(c, b, signal);
     return said;
   });
   if (notice !== null) return text(notice);
-  if (b.fatal !== null) return text(PRACTICE_FAULT);
   const done = Promise.withResolvers<void>();
   const prev = c.releasing;
   c.releasing = done.promise;
@@ -529,12 +512,12 @@ async function runCompare(c: CampaignContext, b: Bench, signal: AbortSignal | un
       b.halt.abort();
       return text(PAUSE_POINT);
     };
-    if (pausedAt(c) || c.used >= c.maxMoves) return halt();
     const { turn, decided } = actionTurn(c);
     if (decided.move === "end") {
       b.halt.abort();
       return text(`The campaign is at its ${decided.ending} gate; no action may start.`);
     }
+    if (pausedAt(c) || spent(c, b)) return halt();
     let begun: number | null = null;
     return await within(async () => {
       try {
@@ -565,7 +548,6 @@ async function runCompare(c: CampaignContext, b: Bench, signal: AbortSignal | un
         await waitCrashed(c.log, host);
         return text(await settleCompare(c, b, built.session));
       } catch (error) {
-        if (error instanceof Refused && pausedAt(c)) return halt();
         if (await waitedFor(c.log, error, host, { ...keyIfDefined("kill", signal), build: b.request.id }))
           return text(
             "The provider or network ended the compare action, and the host has waited it out: call compare again.",

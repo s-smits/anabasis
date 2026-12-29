@@ -20,7 +20,7 @@ const GATE = "task.gate";
 const TRIES = 2;
 const SUBSTITUTED = 3;
 
-const hasScale = (objective: Objective | undefined): boolean =>
+export const hasScale = (objective: Objective | undefined): boolean =>
   judgeWeightsFor(objective) !== undefined ||
   (objective?.scale === "unit" && objective.direction === "higher");
 

@@ -389,13 +389,13 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
             event(0.4, "solve.finished", { solve: `s-${version}`, ending: { outcome: "pass" } }),
           ]),
     ];
-    const written = (scores: readonly (number | null)[]) => [
+    const written = (scores: readonly (number | null)[], scale = "unit") => [
       opening(),
       event(0.05, "campaign.setting", { target: 8 }),
       event(0.1, "draft.started", { session: "d-1" }),
       event(0.1, "exam.drafted", {
         session: "d-1",
-        draft: { objective: { quantity: "share", direction: "higher", scale: "unit" } },
+        draft: { objective: { quantity: "share", direction: "higher", scale } },
       }),
       ...task("example", undefined, 0.2),
       event(0.2, "contract.frozen"),
@@ -416,6 +416,25 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
     const little = look([0.95, 1, 1, 1], three.seen);
     expect(little.said).toContain("⚠ little room: the plain agent fell short on 0 of 4 new tasks");
     expect(look([0.95, 1, 1, 1, 1], little.seen).said).toEqual([]);
+    const roomier = look([0.4, 0.4, 1, 1], little.seen);
+    expect(look([0.4, 1, 1, 1, 1], roomier.seen).said).toEqual([]);
+
+    const later = (tail: readonly LogEvent[], before = little.seen) =>
+      pulse(run, [...written([0.4, 0.4, 1, 1]), ...tail], life, before, { now: OPENED + 3 * HOUR });
+    const compared = [
+      event(1, "comparison.started", { session: "g-1" }),
+      event(1.1, "comparison.reported", { session: "g-1", reading: "no-step" }),
+    ];
+    const second = [1, 1, 1, 0.2, 1].flatMap((score, nth) => task(`u-${String(nth)}`, "x-2", score));
+    expect(later(compared).status).not.toContain("new task");
+    expect(later([...compared, ...second]).said).toContain(
+      "⚠ little room: the plain agent fell short on 1 of 5 new tasks",
+    );
+    const repaired = event(1.3, "referee.repair", { from: "u-3", to: "u-4" });
+    expect(later([...compared, ...second, repaired]).status).toContain("fell short on 0 of 4 new tasks");
+
+    const unscaled = pulse(run, written([null, null], "none"), life, undefined, { now: OPENED + HOUR });
+    expect(unscaled.status).toContain("· 2 of 8 tasks ready to compare · $");
     expect(
       pulse(run, written([0.4]), { writing: false, kept: false }, undefined, { now: OPENED }).status,
     ).not.toContain("ready to compare");
@@ -429,16 +448,30 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
       }).status;
     expect(after(4.9)).not.toContain("last event");
     expect(after(5)).toContain("0.1 h since the start · 5m since the last event");
-    const read = (old: string, differences: readonly number[]) =>
+    const closed = pulse(
+      run,
+      [opening(), event(2, "build.started")],
+      { writing: false, kept: false },
+      undefined,
+      { now: OPENED + 9 * HOUR },
+    );
+    expect(closed.status).toContain("ran 2.0 h · 420m since the last event");
+    const read = (
+      old: string | undefined,
+      differences: readonly number[],
+      starter: string | undefined = "s",
+    ) =>
       reportLine({
         reading: "no-step",
-        old,
-        starter: "s",
+        ...(old === undefined ? {} : { old }),
+        ...(starter === "" ? {} : { starter }),
         level: 0.15,
         scored: { wins: 1, losses: 1, ties: 0, differences },
       });
     expect(read("s", [100, -40])).toContain("mean lead +0.030 over the plain agent");
     expect(read("h", [40, -100])).toContain("mean lead -0.030 over the reference harness");
+    expect(read("s", [-1, 0, 0])).toContain("mean lead +0.000 over the plain agent");
+    expect(read(undefined, [100, -40], "")).toContain("over the reference harness");
     expect(reportLine({ reading: "no-step", scored: { wins: 0, losses: 0, ties: 0 } })).not.toContain("lead");
   });
 

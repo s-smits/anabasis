@@ -114,11 +114,12 @@ export function reportLine(data: JsonObject, method: StepTest = stepTestIn(data)
     scores !== undefined &&
     !omittedAa &&
     isStepResult(scores, level, aaMethod, noise?.vetoed === true, noise?.thrifty === true);
-  const lead = scored === null ? null : mean(scoresIn(scored));
+  const average = scored === null ? null : mean(scoresIn(scored));
+  const lead = average === null ? null : Math.round(average);
   const parts = [
     lead === null
       ? ""
-      : `mean lead ${lead < 0 ? "" : "+"}${(lead / POINTS_SCALE).toFixed(3)} over ${data.old === data.starter ? "the plain agent" : "the reference harness"}`,
+      : `mean lead ${lead < 0 ? "" : "+"}${(lead / POINTS_SCALE).toFixed(3)} over ${isString(data.starter) && data.old === data.starter ? "the plain agent" : "the reference harness"}`,
     isNumber(informative)
       ? `supply ${String(informative)}/${word(data.tasks)} informative (floor ${String(floor)})`
       : "",

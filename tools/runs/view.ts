@@ -1,4 +1,4 @@
-import { conditionsOf, proposalsOf, writtenTasks } from "#src/kernel/solves.ts";
+import { conditionsOf, writtenTasks } from "#src/kernel/solves.ts";
 import {
   type Called,
   calledBy,
@@ -19,7 +19,7 @@ import {
   openingOf,
   planOf,
 } from "#src/campaign/opening.ts";
-import { plainTries, ROOM } from "#src/campaign/room.ts";
+import { hasScale, plainTries, ROOM } from "#src/campaign/room.ts";
 import { nextAction } from "#src/campaign/scheduler.ts";
 import { type Campaign, campaignOf, type CampaignStep, openSteps } from "#src/campaign/summary.ts";
 import { formatHarnessInventory, latestHarnessInventory } from "#src/harness/programs.ts";
@@ -222,14 +222,21 @@ export async function view(args: readonly string[]): Promise<void> {
 
 export function examSupply(events: readonly LogEvent[]) {
   if (eventsOf(events, "contract.frozen").length === 0) return null;
-  const tries = plainTries(events, draftObjectiveOf(events));
+  const objective = draftObjectiveOf(events);
+  const tries = plainTries(events, objective);
   const hard = (version: string) => (tries.get(version)?.score ?? 1) < ROOM.below;
   const { frontier } = poolOf(events);
-  const tried = proposalsOf(events).flatMap(({ session, version }) =>
-    isString(session) && tries.has(version) ? [version] : [],
+  const round = eventsOf(events, "comparison.started").at(-1)?.index ?? -1;
+  const repaired = new Set(eventsOf(events, "referee.repair").map(({ event }) => event.data.from));
+  const tried = eventsOf(events, "task.proposed").flatMap(({ index, event: { data } }) =>
+    index > round && isString(data.session) && isString(data.version) && !repaired.has(data.version)
+      ? [data.version].filter((version) => tries.has(version))
+      : [],
   );
   const { level, target } = planOn(events).wanted;
   return {
+    round,
+    scaled: hasScale(objective),
     held: frontier.length,
     needed: poweredFloor(level, target),
     hard: frontier.filter(hard).length,

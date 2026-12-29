@@ -79,7 +79,7 @@ interface Seen {
   readonly open: boolean;
   readonly quiet: boolean;
   readonly heldOff?: boolean;
-  readonly easy?: boolean;
+  readonly easy?: number;
   readonly due?: boolean | string;
   readonly state?: string;
   readonly pause?: string;
@@ -221,8 +221,11 @@ type ExamSupply = NonNullable<ReturnType<typeof examSupply>>;
 const triesText = ({ short: hard, tried }: Pick<ExamSupply, "short" | "tried">) =>
   `the plain agent fell short on ${String(hard)} of ${plural(tried, "new task")}`;
 
-const supplyText = ({ held, needed, hard, untried, ...tries }: ExamSupply) =>
-  `${String(held)} of ${String(needed)} tasks ready to compare (${String(hard)} hard, ${String(held - hard - untried)} easy, ${String(untried)} untried)${tries.tried === 0 ? "" : `, ${triesText(tries)}`}`;
+const supplyText = ({ scaled, held, needed, hard, untried, ...tries }: ExamSupply) =>
+  [
+    `${String(held)} of ${String(needed)} tasks ready to compare${scaled ? ` (${String(hard)} hard, ${String(held - hard - untried)} easy, ${String(untried)} untried)` : ""}`,
+    ...(tries.tried === 0 ? [] : [triesText(tries)]),
+  ].join(", ");
 
 function status(
   run: Run,
@@ -260,6 +263,7 @@ function status(
   }
   const [first, last] = [log[0], log.at(-1)];
   const silent = last === undefined ? 0 : now - Date.parse(last.at);
+  const ran = first === undefined ? 0 : (now - Date.parse(first.at) - (open ? 0 : silent)) / HOUR_MS;
   return [
     `${run.name}${run.seed === true ? " (a seed)" : ""}  ${stage(log, stand, state, open)}`,
     `${calOnly ? "cal" : "solves"} ${said.join(", ") || "none"}`,
@@ -268,7 +272,9 @@ function status(
     dollars(billedAll(log)),
     first === undefined
       ? "no events"
-      : `${((now - Date.parse(first.at)) / HOUR_MS).toFixed(1)} h since the start`,
+      : open
+        ? `${ran.toFixed(1)} h since the start`
+        : `ran ${ran.toFixed(1)} h`,
     ...(silent >= SILENT_MS ? [`${minutes(silent)} since the last event`] : []),
   ].join(" · ");
 }
@@ -458,8 +464,11 @@ export function pulse(
   }
   const supply = open ? examSupply(log) : null;
   const easy =
-    supply !== null && supply.tried >= LITTLE_ROOM.tried && supply.short < supply.tried * LITTLE_ROOM.share;
-  if (supply !== null && easy && before?.easy !== true) lines.push(`⚠ little room: ${triesText(supply)}`);
+    read &&
+    supply !== null &&
+    supply.tried >= LITTLE_ROOM.tried &&
+    supply.short < supply.tried * LITTLE_ROOM.share;
+  if (easy && before?.easy !== supply.round) lines.push(`⚠ little room: ${triesText(supply)}`);
   return {
     state,
     status: status(run, log, { stand, state, open, now, pauseLabel }, supply),
@@ -471,7 +480,7 @@ export function pulse(
       state: state.kind,
       ...keyIfDefined("pause", pauseLabel ?? undefined),
       ...keyIfDefined("due", due?.dueKey ?? before?.due),
-      ...keyIfDefined("easy", easy ? true : undefined),
+      ...keyIfDefined("easy", easy ? supply.round : before?.easy),
       ...keyIfDefined("heldOff", delay?.long === true || before?.heldOff === true ? true : undefined),
     },
   };

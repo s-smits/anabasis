@@ -58,6 +58,7 @@ type DraftSeen = NonNullable<Awaited<ReturnType<typeof draftReading>>["read"]>;
 export interface Scripted {
   readonly examiner: Partial<Parameters<Session<"draft">>[0]>;
   readonly solver: Partial<Parameters<ReturnType<typeof solvePath>["solveOnce"]>[2]>;
+  readonly marker?: AuditorConfig;
 }
 interface DraftReview {
   readonly prompt: string;
@@ -131,7 +132,7 @@ function referenceTrialOf(
       const packed = packageOf(checks, task);
       await flying(log, async () => {
         const { solve, ending } = await solveOnce(packed, harness, by, signal, session);
-        if (marker === null || ending.outcome === "non-result" || !hasJudge(contract.objective)) return;
+        if (marker === null || ending.outcome !== "pass" || !hasJudge(contract.objective)) return;
         await markAnswer(
           { ...marker, ...keyIfDefined("kill", signal) },
           { log, task: packed, contract, comparison: session, solve, sandbox: sandboxOf({ checks, bundle }) },
@@ -345,7 +346,7 @@ export async function runDraft(input: {
   const recovered = await recoverStandingDraft({ ...review, events, jobs });
   if (recovered !== null) return recovered;
   const solves = session === examine && (setting.named.solver ?? opening?.solver ?? null) !== null;
-  const marker = auditor === reviewDraft ? auditReader : null;
+  const marker = input.scripted?.marker ?? (auditor === reviewDraft ? auditReader : null);
   const plain = plainAnswers(log);
   const runTrial = draftTrialGate(
     log,

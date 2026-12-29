@@ -21,7 +21,7 @@ import {
   TRACE_KINDS,
 } from "../kernel/log.ts";
 import { checkCouldNotRun } from "../kernel/solve.ts";
-import { type Contract, sharedContractHash } from "../kernel/contract.ts";
+import { type Contract, hasJudge, sharedContractHash } from "../kernel/contract.ts";
 import {
   type Call,
   callList,
@@ -306,6 +306,7 @@ async function formatPracticeResults(
     under,
   );
   const digest = handworkDigest({
+    judged: hasJudge(request.contract.objective),
     openVersions,
     practice: focused,
     candidateDigest: under === "reference" ? null : ran.harness.digest,
@@ -545,7 +546,7 @@ export function practiceTool(bench: Bench): AgentTool {
   const { request } = bench;
   return tool({
     name: "practice",
-    description: `Run the solver on released tasks. Pass tasks:[...] for open practice, or fresh:true for a one-shot paired reading (1 solve per side, totals only) on sealed unseen tasks, which then open into shared/practice/. Broken harnesses spend nothing. Returns solve IDs for read_trace, cost, time, turns, calls, files, validity, handwork gaps and how it was marked. A single solve is weak evidence. Each delivery lands in delivered/<task>/<name>/, and delivered/<task>/sides.json says which harness made it.`,
+    description: `Run the solver on released tasks. Pass tasks:[...] for open practice, or fresh:true for a one-shot paired reading (1 solve per side, totals only) on sealed unseen tasks, which then open into shared/practice/. Broken harnesses spend nothing. Returns solve IDs for read_trace, cost, time, turns, calls, files, validity, tool use and how it was marked. A single solve is weak evidence. Each delivery lands in delivered/<task>/<name>/, and delivered/<task>/sides.json says which harness made it.`,
     parameters: Type.Object({
       tasks: Type.Optional(
         Type.Array(Type.String(), { minItems: 1, description: "Open practice task ids." }),

@@ -909,8 +909,8 @@ describe("a campaign against its bars", () => {
       promotions: null,
     });
     const unjudgedLog = [...promotedBase, ...billedSolve];
-    expect(campaignState(unjudgedLog, planAt(80)).refused.has("cap-short")).toBe(false);
-    expect(campaignState(unjudgedLog, planAt(79)).refused.has("cap-short")).toBe(true);
+    expect(campaignState(unjudgedLog, planAt(60)).refused.has("cap-short")).toBe(false);
+    expect(campaignState(unjudgedLog, planAt(59)).refused.has("cap-short")).toBe(true);
     const rebuilt = event("build.checkpoint", { session: "b-9", harness: "h9" });
     const reference = referenceOf(unjudgedLog);
     const against = (old: string | null, challenger: string) => {
@@ -949,16 +949,16 @@ describe("a campaign against its bars", () => {
     expect(planOf(judgedLog, { unprepared: false, level: 0.02 }).wanted.judged).toBe(true);
     const drawJudged = drawLines(
       [
-        event("campaign.opened", { freshIncumbent: true, patience: 2, budget: { dollars: 81, reserve: 1 } }),
+        event("campaign.opened", { freshIncumbent: true, patience: 2, budget: { dollars: 72, reserve: 1 } }),
         ...judgedLog.slice(1),
       ],
       { target: 20, level: 0.02 },
     ).join("\n");
-    expect(drawJudged).toContain("next comparison at target 20: 20 frontier tasks");
+    expect(drawJudged).toContain("next comparison at target 20: 15 frontier tasks");
     expect(drawJudged).toContain("refused cap-short");
-    expect(campaignState(judgedLog, planAt(80, true)).refused.has("cap-short")).toBe(true);
-    expect(campaignState(judgedLog, planAt(125, true)).refused.has("cap-short")).toBe(false);
-    expect(campaignState(unjudgedLog, planAt(80, true)).refused.has("cap-short")).toBe(true);
-    expect(campaignState(unjudgedLog, planAt(125, true)).refused.has("cap-short")).toBe(false);
+    expect(campaignState(judgedLog, planAt(71, true)).refused.has("cap-short")).toBe(true);
+    expect(campaignState(judgedLog, planAt(72, true)).refused.has("cap-short")).toBe(false);
+    expect(campaignState(unjudgedLog, planAt(71, true)).refused.has("cap-short")).toBe(true);
+    expect(campaignState(unjudgedLog, planAt(72, true)).refused.has("cap-short")).toBe(false);
   });
 });

@@ -732,7 +732,7 @@ describe("a round", () => {
     expect(s.of("build.started")[0]).toMatchObject({ parent: s.starter.digest });
     expect(s.asked).toHaveLength(16);
     expect(s.asked.every(({ side }) => side !== "old")).toBe(true);
-    expect(stopRule(read(s.log))).toEqual({ sinceStep: 0, stop: false });
+    expect(stopRule(read(s.log))).toEqual({ sinceStep: 1, stop: false });
     await expect(checkpoint(s.compare("aa", { fresh: { dir: s.parent, digest: s.old } }))).rejects.toThrow(
       "a comparison sets two harnesses against each other, and both sides are",
     );
@@ -773,7 +773,7 @@ describe("a round", () => {
     }
   });
 
-  it("sets every rejection aside where no reviewer is seated, which reads not scored and is no test that found no gain, and reads it once a person has labelled them", async () => {
+  it("sets every rejection aside where no reviewer is seated, which reads not scored, and reads it once a person has labelled them", async () => {
     const s = await setup([edit, finish], rejecting);
     const report = await s.built();
     expect(report).toMatchObject({
@@ -785,7 +785,7 @@ describe("a round", () => {
     });
     expect(s.asked).toHaveLength(16);
     expect(s.of(COMPARISON_REPORTED)[0]).toMatchObject({ tasks: 4, reading: NOT_SCORED, reviewFaults: [] });
-    expect(stopRule(read(s.log))).toMatchObject({ sinceStep: 0 });
+    expect(stopRule(read(s.log))).toMatchObject({ sinceStep: 1 });
     const asked = toLabel(read(s.log), "b-1");
     expect(asked.aside).toHaveLength(8);
     expect(asked.others).toEqual([]);
@@ -1201,7 +1201,7 @@ describe("a round", () => {
       const oneMoved = new Map([...labelled(asked.aside, "check-defect"), [one, "solver-fail"] as const]);
       expect(() => settleReading(defect.log, "b-1", oneMoved)).toThrow(`(${one})`);
       expect(defect.of(COMPARISON_REPORTED)).toHaveLength(2);
-      expect(stopRule(read(defect.log))).toMatchObject({ sinceStep: 0 });
+      expect(stopRule(read(defect.log))).toMatchObject({ sinceStep: 1 });
 
       const earned = await ruledOn();
       await checkpoint(earned.compare("g-2"));
@@ -1543,10 +1543,10 @@ describe("a round", () => {
     expect(reached.filter((version) => version in ruled)).toHaveLength(2);
     expect(last in ruled).toBe(true);
     expect([...new Set([...before, tries(last)])]).toEqual([4]);
-    expect(stopRule(read(s.log))).toEqual({ sinceStep: 0, stop: false });
+    expect(stopRule(read(s.log))).toEqual({ sinceStep: 1, stop: false });
   });
 
-  it("counts towards the stop only the comparisons that left room: three harnesses without a step stop at the improvement patience, and none counts where nobody answered or every answer was valid", async () => {
+  it("counts every harness without a step towards the stop, also where nobody answered or every answer was valid", async () => {
     {
       const half: Table = (_version, _side, nth) => (nth % 2 === 0 ? PASS : LATE);
       const s = await setup([], half);
@@ -1581,7 +1581,7 @@ describe("a round", () => {
         valid: { old: valid, fresh: valid, informative: { old: 0, fresh: 0 } },
         reading: NO_STEP,
       });
-      expect(stopRule(read(s.log))).toEqual({ sinceStep: 0, stop: false });
+      expect(stopRule(read(s.log))).toEqual({ sinceStep: 1, stop: false });
     }
   });
 

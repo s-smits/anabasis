@@ -11,6 +11,7 @@ import {
   Refused,
   stopRule,
   supplyOf,
+  tasksAfforded,
 } from "../src/campaign/admission.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
@@ -296,7 +297,7 @@ describe("admission invariants", () => {
     expect(admitSession(faulty, { id: "s-5", wanted, seats: "scripted" })).toEqual([]);
   });
 
-  it("counts distinct harnesses compared since the epoch's last step, over every log of up to four moves", () => {
+  it("counts every comparison since the epoch's last step, a repeated harness too, over every log of up to four moves", () => {
     const moves = ["step", "flat", "again", "promote"] as const;
     const logsOf = (length: number): (typeof moves)[number][][] =>
       length === 0 ? [[]] : logsOf(length - 1).flatMap((head) => moves.map((one) => [...head, one]));
@@ -326,7 +327,7 @@ describe("admission invariants", () => {
       });
       const promotedAt = order.lastIndexOf("promote");
       const lastStep = order.slice(promotedAt + 1).lastIndexOf("step");
-      expect(stopRule(log).sinceStep).toBe(new Set(names.slice(promotedAt + 1).slice(lastStep + 1)).size);
+      expect(stopRule(log).sinceStep).toBe(order.length - promotedAt - 2 - lastStep);
       logs += 1;
     }
     expect(logs).toBe(1 + 4 + 16 + 64 + 256);
@@ -397,6 +398,29 @@ describe("admission invariants", () => {
     };
     expect(refusals(codeSupply, codeWanted).map(({ code }) => code)).toEqual(["cap-short"]);
     expect(refusals(codeSupply, { ...codeWanted, cap: { dollars: 26, reserve: 3 } })).toEqual([]);
+
+    for (const [held, billed, judged] of [
+      [20, 1, false],
+      [20, 1, true],
+      [17, 0.5, true],
+      [30, 2, false],
+    ] as const) {
+      const supply = { ...supplyOf([checked(), frozen(), ...heldTasks(held)]), billed, markCost: 0.25 };
+      const each = 4 * (billed + (judged ? 0.25 : 0));
+      const wanted = { target: 20, level: 0.15, solves: 2, judged };
+      for (let dollars = 10 * each; dollars <= 21 * each; dollars += each / 2) {
+        const cap = { dollars, reserve: billed };
+        const paid = Math.floor(dollars / each);
+        expect(tasksAfforded(supply, { ...wanted, cap })).toBe(Math.min(held, 20, Math.max(15, paid)));
+        expect(refusals(supply, { ...wanted, cap }).map(({ code }) => code)).toEqual(
+          paid < 15 ? ["cap-short"] : [],
+        );
+      }
+      expect(tasksAfforded(supply, { ...wanted, cap: null })).toBe(Math.min(held, 20));
+      expect(tasksAfforded({ ...supply, billed: null }, { ...wanted, cap: { dollars: 1, reserve: 1 } })).toBe(
+        Math.min(held, 20),
+      );
+    }
 
     const baseCondition: Omit<Condition, "harness"> = {
       contract: "c",

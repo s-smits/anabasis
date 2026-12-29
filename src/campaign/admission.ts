@@ -12,7 +12,6 @@ import { billedBetween } from "../kernel/meter.ts";
 import {
   activePromotionAt,
   type Cap,
-  headroomStatus,
   INTERRUPTED,
   lastReports,
   latestBuilt,
@@ -22,28 +21,18 @@ import {
   referenceOf,
 } from "../kernel/reports.ts";
 import { countedSolves, ended } from "../kernel/solves.ts";
-import {
-  asArray,
-  asString,
-  asStrings,
-  isNumber,
-  isString,
-  type JsonObject,
-  numberOf,
-  textOf,
-} from "../meta/json-shape.ts";
+import { asArray, asString, isNumber, isString, type JsonObject, numberOf } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
 import { pendingSignals } from "./opening.ts";
 
 export interface Supply {
   readonly held: number;
-  readonly freshHeld?: number;
   readonly released: number;
   readonly faults: number | null;
   readonly frozen: boolean;
   readonly billed: number | null;
   readonly markCost: number;
-  readonly roundSetup?: number;
+  readonly roundSetup: number;
   readonly stop: ReturnType<typeof stopRule>;
 }
 interface CompareRequest {
@@ -166,16 +155,12 @@ export function stopRule(events: readonly LogEvent[]): { sinceStep: number; stop
     const data = reportAt.get(index);
     return data !== undefined &&
       data.fresh !== data.starter &&
-      data.reading !== "not-scored" &&
-      asArray(data.versions).length > 0 &&
-      (data.reading === "step" || data.screened === true || headroomStatus(data) === "open")
+      !(data.reading === "not-scored" && data.capped === true)
       ? [data]
       : [];
   });
   const lastStep = moves.findLastIndex((data) => data.reading === "step");
-  const sinceStep =
-    new Set(moves.slice(lastStep + 1).map(({ old, fresh }) => `${textOf(old)} ${textOf(fresh)}`)).size +
-    (lastStep === -1 ? reverts.length : 0);
+  const sinceStep = moves.length - 1 - lastStep + (lastStep === -1 ? reverts.length : 0);
   return { sinceStep, stop: sinceStep >= maxStalledRoundsOf(events) };
 }
 
@@ -195,16 +180,8 @@ function roundSetupCost(events: readonly LogEvent[]): number {
 export function supplyOf(events: readonly LogEvent[]): Supply {
   const { frontier, released } = poolOf(events);
   const reading = eventsOf(events, "checker.read").at(-1)?.event.data.faults;
-  const used = new Set(
-    comparisonsOf(events).flatMap(({ report }) => (report === null ? [] : asStrings(report.versions))),
-  );
-  const freshHeld =
-    pendingDecision(events) === null
-      ? frontier.filter((version) => !used.has(version)).length
-      : frontier.length;
   return {
     held: frontier.length,
-    freshHeld,
     released,
     faults: Array.isArray(reading) ? reading.length : null,
     frozen: frozenChecker(events) !== null,
@@ -215,38 +192,46 @@ export function supplyOf(events: readonly LogEvent[]): Supply {
   };
 }
 
-function sizeOf(
-  supply: Supply,
-  wanted: Pick<CompareRequest, "target" | "level" | "solves" | "judged" | "freshRound">,
-) {
-  const scored = Math.min(wanted.target, supply.held);
-  const available = wanted.freshRound === true ? (supply.freshHeld ?? supply.held) : supply.held;
-  const floor = comparisonFloor(wanted.level);
-  const marks = wanted.judged ? 2 * wanted.solves : 0;
-  const priced = Math.max(Math.min(wanted.target, available), poweredFloor(wanted.level, wanted.target));
-  const setup = wanted.freshRound === true && available < floor ? (supply.roundSetup ?? 0) : 0;
-  return {
-    scored,
-    floor,
-    test: 2 * priced * wanted.solves,
-    judging: marks * supply.markCost * priced,
-    setup,
-  };
+function priceOf(
+  {
+    billed,
+    reserve,
+    markCost,
+  }: { readonly billed: number; readonly reserve: number; readonly markCost: number },
+  { solves, judged }: CompareRequest,
+  tasks: number,
+): number {
+  const test = 2 * tasks * solves;
+  const judging = judged ? test * markCost : 0;
+  return test * billed + judging + Math.max(0, reserve - billed - judging);
+}
+
+export function tasksAfforded({ held, billed, markCost }: Supply, wanted: CompareRequest): number {
+  const { target, level, cap } = wanted;
+  let tasks = Math.min(target, held);
+  if (cap === null || billed === null) return tasks;
+  const least = poweredFloor(level, target);
+  while (tasks > least && priceOf({ ...cap, billed, markCost }, wanted, tasks) > cap.dollars) tasks -= 1;
+  return tasks;
 }
 
 const stopped = ({ stop }: Supply) =>
   [
     stop.stop,
-    `${String(stop.sinceStep)} candidate harnesses compared with room left to gain, and reverts, in a row since the last promotion showed no improvement (patience limit reached). Relaunch with a higher --patience to continue`,
+    `${String(stop.sinceStep)} comparisons and reverts in a row since the last promotion showed no improvement (patience limit reached). Relaunch with a higher --patience to continue`,
   ] as const;
 
 export function refusals(supply: Supply, wanted: CompareRequest) {
-  const { scored, floor, test, judging, setup } = sizeOf(supply, wanted);
   const { cap } = wanted;
+  const { billed, markCost } = supply;
+  const [scored, floor, least] = [
+    Math.min(wanted.target, supply.held),
+    comparisonFloor(wanted.level),
+    poweredFloor(wanted.level, wanted.target),
+  ];
+  const setup = wanted.freshRound === true ? supply.roundSetup : 0;
+  const test = cap === null || billed === null ? null : priceOf({ ...cap, billed, markCost }, wanted, least);
   const [size = ""] = sizeLines(scored, wanted.level);
-  const cushion =
-    cap !== null && supply.billed !== null ? Math.max(0, cap.reserve - supply.billed - judging) : 0;
-  const price = supply.billed === null ? null : test * supply.billed + judging + cushion + setup;
   const rows = [
     [
       "no-held",
@@ -264,14 +249,14 @@ export function refusals(supply: Supply, wanted: CompareRequest) {
   ] as const;
   return [
     ...rows.flatMap(([code, holds, why]) => (holds ? [{ code, why }] : [])),
-    ...(cap !== null && price !== null && cap.dollars < price
+    ...(cap !== null && test !== null && cap.dollars < test + setup
       ? [
           {
             code: "cap-short" as const,
             why:
               setup > 0
-                ? `budget cap of $${cap.dollars.toFixed(2)} is below the estimated $${price.toFixed(2)} needed for another round ($${setup.toFixed(2)} prior pre-comparison spend plus $${(price - setup).toFixed(2)} for ${String(test)} comparison solves)`
-                : `budget cap of $${cap.dollars.toFixed(2)} is below the estimated $${price.toFixed(2)} needed for ${String(test)} comparison solves (based on mean spend so far): comparison would be cut short and unscored`,
+                ? `budget cap of $${cap.dollars.toFixed(2)} is below the estimated $${(test + setup).toFixed(2)} needed for another round ($${setup.toFixed(2)} prior pre-comparison spend plus $${test.toFixed(2)} for a comparison of ${plural(least, "task")})`
+                : `budget cap of $${cap.dollars.toFixed(2)} is below the estimated $${test.toFixed(2)} needed for a comparison of ${plural(least, "task")} (based on mean spend so far): comparison would be cut short and unscored`,
           },
         ]
       : []),
@@ -311,8 +296,10 @@ export function admitComparison(
     return [];
   }
   return admitStart(log, { id, kind: STARTED, own }, (supply) => {
-    const { scored, test, judging } = sizeOf(supply, wanted);
     const { cap } = wanted;
+    const scored = tasksAfforded(supply, wanted);
+    const test = 2 * scored * wanted.solves;
+    const judging = wanted.judged ? test * supply.markCost : 0;
     const afforded = cap === null ? test : Math.max(0, Math.floor((cap.dollars - judging) / cap.reserve));
     return {
       refusals: [

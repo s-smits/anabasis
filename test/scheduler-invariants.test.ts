@@ -63,6 +63,8 @@ const compared = (
   }),
 ];
 
+const opened = (patience = 2) => ev("campaign.opened", { freshIncumbent: true, patience });
+
 describe("scheduler decision boundaries", () => {
   it("answers stop at its own index, enforces reserve strictly below, and pins row precedence", () => {
     const base = [CHECKED, FROZEN, ...manyHeld("t", 8), released("t-0")];
@@ -95,7 +97,7 @@ describe("scheduler decision boundaries", () => {
     const again = compared("g-3", STARTER, "h-1", "check-defects");
     expect(nextAction([...defectLog, ...scored, ...again], PLAN).move).not.toBe("end");
     const unscored = compared("g-2", STARTER, "h-1", "not-scored");
-    expect(nextAction([...defectLog, ...unscored, ...again], PLAN)).toMatchObject({ ending: "exam" });
+    expect(nextAction([opened(), ...defectLog, ...unscored], PLAN)).toMatchObject({ ending: "stop" });
 
     const cappedNotScored = [
       ...base,
@@ -147,12 +149,13 @@ describe("scheduler decision boundaries", () => {
     expect(
       nextAction(
         [
+          opened(),
           ...uncappedNotScored,
           ...compared("g-2", STARTER, "h-1", "not-scored", { capped: false, valid: roomBoth() }),
         ],
         PLAN,
       ),
-    ).toMatchObject({ move: "end", ending: "exam" });
+    ).toMatchObject({ move: "end", ending: "stop" });
 
     const unfinishedOverPractice = [
       CHECKED,
@@ -206,9 +209,9 @@ describe("scheduler decision boundaries", () => {
     ];
     expect(nextAction(noRoomSincePromotion, PLAN)).toMatchObject({ move: "build" });
     const second = compared("g-3", "h-1", "h-3", "no-step", { valid: full });
-    expect(nextAction([...noRoomSincePromotion, ...second], PLAN)).toMatchObject({
+    expect(nextAction([opened(), ...noRoomSincePromotion, ...second], PLAN)).toMatchObject({
       move: "end",
-      ending: "no-room",
+      ending: "stop",
     });
 
     const stepOverRevert = [
@@ -527,10 +530,18 @@ describe("scheduler decision boundaries", () => {
       const read = compared("g-1", STARTER, "h-1", "no-step", { valid: roomBoth() });
       expect(tasksToAskFor([...pending, ...read], PLAN)).toBe(0);
     }
+    const small = { ...PLAN, practice: null, wanted: { ...PLAN.wanted, level: 0.02, target: 6 } };
+    for (const [written, asked, move] of [
+      [6, 2, "examine"],
+      [7, 1, "examine"],
+      [8, 0, "compare"],
+    ] as const) {
+      const pending = [...start, FROZEN_PAIR, ...manyHeld("n", written)];
+      expect([tasksToAskFor(pending, small), nextAction(pending, small).move]).toEqual([asked, move]);
+    }
   });
 
   it("keeps the promoted harness as opponent across ties, losses, vetoes and screens, and counts screened reports toward patience", () => {
-    const opened = (patience = 2) => ev("campaign.opened", { freshIncumbent: true, patience });
     const tally = (wins: number, losses: number) => ({
       scored: { wins, losses, ties: 20 - wins - losses },
       valid: roomBoth(),
@@ -590,9 +601,12 @@ describe("scheduler decision boundaries", () => {
     expect(nextAction(revertedWithRoom, PLAN)).toMatchObject({ move: "build" });
   });
 
-  it("ends on the exam after two check-defects readings in a row, over every tail of up to four Examiner sessions", () => {
+  it("counts every comparison without a step towards one patience, whatever it read and whoever wrote after it", () => {
     const defectLog = [CHECKED, FROZEN, ...manyHeld("t", 8), released("t-0"), checkpoint("b-1", "h-1")];
-    const reading = ["g-1", "g-2"].flatMap((id) => compared(id, STARTER, "h-1", "check-defects"));
+    const reading = [
+      ...compared("g-1", STARTER, "h-1", "check-defects"),
+      ...compared("g-2", STARTER, "h-2", "not-scored"),
+    ];
     const endings = ["finished", "killed"] as const;
     const tailsOf = (length: number): (typeof endings)[number][][] =>
       length === 0 ? [[]] : tailsOf(length - 1).flatMap((head) => endings.map((one) => [...head, one]));
@@ -605,46 +619,40 @@ describe("scheduler decision boundaries", () => {
           ...reading,
           ...tail.map((ended, at) => examFin(`x-${String(at)}`, [], ended)),
         ];
-        expect(nextAction(log, { ...PLAN, patience: 9 })).toMatchObject({
+        expect(nextAction([opened(2), ...log], PLAN)).toMatchObject({
           code: "bound",
           move: "end",
-          ending: "exam",
+          ending: "stop",
         });
+        expect(nextAction([opened(3), ...log], PLAN).move).not.toBe("end");
         checked += 1;
       }
     }
     expect(checked).toBe(2 * (1 + 2 + 4 + 8 + 16));
-    const roomValid = { old: [2, 2, 4], fresh: [2, 2, 4], informative: { old: 2, fresh: 2 } };
-    const noRoomValid = { old: [0, 0, 8], fresh: [0, 0, 8], informative: { old: 0, fresh: 0 } };
-    expect(
-      nextAction(
-        [...defectLog, ...compared("g-1", STARTER, "h-1", "no-step", { valid: noRoomValid }), examFin("x-1")],
-        { ...PLAN, patience: 1 },
-      ).why,
-    ).toStartWith("1 comparison in a row left no scoring headroom (g-1 saturated)");
-    expect(
-      nextAction([...defectLog, ...compared("g-1", STARTER, "h-1", "no-step", { valid: roomValid })], PLAN)
-        .why,
-    ).toContain("comparison g-1 read no-step");
-    const lowRoomAt002 = [
-      ...defectLog,
-      ...compared("g-1", STARTER, "h-1", "no-step", {
-        level: 0.02,
-        valid: { old: [0, 5, 10], fresh: [0, 5, 10], informative: { old: 5, fresh: 5 } },
-      }),
+    const room = { old: [2, 2, 4], fresh: [2, 2, 4], informative: { old: 2, fresh: 2 } };
+    const full = { old: [0, 0, 8], fresh: [0, 0, 8], informative: { old: 0, fresh: 0 } };
+    for (const valid of [room, full]) {
+      const log = [...defectLog, ...compared("g-1", STARTER, "h-1", "no-step", { valid })];
+      expect(nextAction(log, PLAN)).toMatchObject({ code: "build", move: "build" });
+      expect(nextAction(log, PLAN).why).toContain("comparison g-1 read no-step");
+      expect(nextAction([opened(1), ...log], PLAN)).toMatchObject({ code: "bound", ending: "stop" });
+    }
+  });
+
+  it("starts the count of idle Examiner sessions again when an ended campaign is continued", () => {
+    const pair = [
+      CHECKED,
+      FROZEN,
+      ev("build.checkpoint", { session: "b-1", harness: "h-1", incumbent: STARTER }),
     ];
-    const strict = { ...PLAN, patience: 1, wanted: { ...PLAN.wanted, target: 20, level: 0.02 } };
-    expect(nextAction(lowRoomAt002, strict)).toMatchObject({ code: "no-room", move: "end" });
-    const enoughRoomAt002 = [
-      ...defectLog,
-      ...compared("g-1", STARTER, "h-1", "no-step", {
-        level: 0.02,
-        valid: { old: [0, 6, 9], fresh: [0, 6, 9], informative: { old: 6, fresh: 6 } },
-      }),
-    ];
-    expect(nextAction(enoughRoomAt002, { ...strict, patience: 2 })).toMatchObject({
-      code: "build",
-      move: "build",
+    const idle = [examFin("x-1"), examFin("x-2")];
+    const ended = ev("campaign.ended", { ending: "exam" });
+    const wants = { ...PLAN, patience: 2, wanted: { ...PLAN.wanted, target: 6 } };
+    expect(nextAction([...pair, ...idle], wants)).toMatchObject({ move: "end", ending: "exam" });
+    expect(nextAction([...pair, ...idle, ended], wants)).toMatchObject({ move: "examine" });
+    expect(nextAction([...pair, ...idle, ended, examFin("x-3")], wants)).toMatchObject({ move: "examine" });
+    expect(nextAction([...pair, ...idle, ended, examFin("x-3"), examFin("x-4")], wants)).toMatchObject({
+      move: "end",
     });
   });
 });

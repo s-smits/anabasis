@@ -1,7 +1,15 @@
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import { antigravityVendor, servedByAntigravity } from "#src/agent/backends/antigravity-auth.ts";
 import { servedByClaude } from "#src/agent/backends/claude.ts";
-import { admitComparison, admitSession, comparisonsOf, Refused, stopRule } from "#src/campaign/admission.ts";
+import {
+  admitComparison,
+  admitSession,
+  comparisonsOf,
+  Refused,
+  stopRule,
+  supplyOf,
+  tasksAfforded,
+} from "#src/campaign/admission.ts";
 import { fixedIn, judgeWeightsFor, predicted, type Report } from "#src/campaign/comparison.ts";
 import { type AgentConfig, assertContinuable, flying, openingOf } from "#src/campaign/opening.ts";
 import { type TaskTrial, tryWritten } from "#src/campaign/room.ts";
@@ -22,7 +30,7 @@ import {
   testOf,
 } from "#src/kernel/compare.ts";
 import { codeObjective, hasJudge, publicContractHash, sharedContractHash } from "#src/kernel/contract.ts";
-import { eventsOf, type LogEvent, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
+import { CALL_KINDS, eventsOf, type LogEvent, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { priceKey } from "#src/kernel/meter.ts";
 import { type Cap, capHolds, pendingDecision, practiceSplit, referenceOf } from "#src/kernel/reports.ts";
 import { type TaskPackage, taskSets } from "#src/kernel/task.ts";
@@ -315,7 +323,30 @@ export async function runCheckpoint(input: {
   const starterKept = await starter(campaign);
   const trace = read(campaign.log, TRACE_KINDS);
   const fixed = fixedIn(trace, id);
-  const tasks = fixed?.tasks ?? scoredSet(trace, setting.target, publicContractHash(campaign.contract)).tasks;
+  const judgeWeights = judgeWeightsFor(campaign.contract.objective);
+  const judge =
+    judges === null || judgeWeights === undefined
+      ? undefined
+      : {
+          weights: judgeWeights,
+          reviewer: judges.reviewer,
+          mark: (version: string, asked: Parameters<typeof judges.mark>[1], signal: AbortSignal) =>
+            judges.mark(packageOf(version), asked, signal),
+        };
+  const wanted = {
+    target: setting.target,
+    solves: setting.solves,
+    level: input.level,
+    cap: cap ?? null,
+    judged: judge !== undefined,
+  };
+  const tasks =
+    fixed?.tasks ??
+    scoredSet(
+      trace,
+      tasksAfforded(supplyOf(readCompact(campaign.log, CALL_KINDS)), wanted),
+      publicContractHash(campaign.contract),
+    ).tasks;
   if (fixed === null)
     refuseUnpaired(
       trace,
@@ -324,7 +355,6 @@ export async function runCheckpoint(input: {
     );
   const screen = screenOf(tasks.length, setting.solves);
   const briefObj = codeObjective(campaign.contract.objective);
-  const judgeWeights = judgeWeightsFor(campaign.contract.objective);
   const request: CheckpointRequest = {
     log: campaign.log,
     id,
@@ -350,25 +380,12 @@ export async function runCheckpoint(input: {
       reviewers === null
         ? undefined
         : (solve, version, signal) => reviewers.auditor(solve, packageOf(version), signal),
-    judge:
-      judges === null || judgeWeights === undefined
-        ? undefined
-        : {
-            weights: judgeWeights,
-            reviewer: judges.reviewer,
-            mark: (version, asked, signal) => judges.mark(packageOf(version), asked, signal),
-          },
+    judge,
     ...keyIfDefined("kill", kill),
   };
   const notes = admitComparison(campaign.log, {
     id,
-    wanted: {
-      target: setting.target,
-      solves: setting.solves,
-      level: input.level,
-      cap: cap ?? null,
-      judged: request.judge !== undefined,
-    },
+    wanted,
     seats: seats.paid ? "paid" : "scripted",
     own: () => {
       refuseTerms(request, { log: campaign.log, id });

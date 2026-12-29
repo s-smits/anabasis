@@ -800,7 +800,7 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
       expect(settledCounter.scored?.p).toBeLessThanOrEqual(0.05);
       const afterSettle = read(cLog);
       expect(swapped(afterSettle, "g-counter")?.swapped).toBe("not-scored");
-      expect(stopRule(afterSettle).sinceStep).toBe(0);
+      expect(stopRule(afterSettle).sinceStep).toBe(1);
       append(cLog, "build.finished", { session: "b-1", harness: "cand", changed: true, ended: "finished" });
       const plan = {
         patience: 6,

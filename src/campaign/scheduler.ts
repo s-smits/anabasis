@@ -1,7 +1,7 @@
 import { unadmitted } from "../kernel/acceptance.ts";
 import { poweredFloor } from "../kernel/compare.ts";
-import { eventsOf, type LogEvent, REFERENCE_KINDS } from "../kernel/log.ts";
-import { freshPractice, headroomStatus, INTERRUPTED, pendingDecision, poolOf } from "../kernel/reports.ts";
+import { eventsOf, type LogEvent } from "../kernel/log.ts";
+import { freshPractice, INTERRUPTED, pendingDecision, poolOf } from "../kernel/reports.ts";
 import { nonRetryableProvider } from "../kernel/solve.ts";
 import { taskSets } from "../kernel/task.ts";
 import { asArray, isString, numberOf, textOf } from "../meta/json-shape.ts";
@@ -54,7 +54,6 @@ const ROWS: readonly {
   { code: "decision", move: decision },
   { code: "tasks", move: tasks },
   { code: "step", move: pendingPromotion },
-  { code: "no-room", move: noRoom },
   { code: "build", move: (state) => ({ move: "build", why: buildsOn(state) }) },
 ];
 
@@ -68,7 +67,10 @@ export function nextAction(events: readonly LogEvent[], plan: Plan): ScheduledAc
 }
 
 function idleSessions({ events }: CampaignState) {
-  const since = pendingDecision(events)?.after ?? -1;
+  const since = Math.max(
+    pendingDecision(events)?.after ?? -1,
+    eventsOf(events, "campaign.ended").at(-1)?.index ?? -1,
+  );
   const sets = taskSets(events);
   const [held, usable] = [
     new Set<unknown>(sets.held),
@@ -218,7 +220,7 @@ function raisedCap(events: readonly LogEvent[], at: number, budget?: number | nu
 }
 
 function bound(state: CampaignState): Move | null {
-  const { events, plan, refused, supply, read, all, reports } = state;
+  const { events, plan, refused, supply, read, all } = state;
   const { left } = plan;
   if (left !== null && left.dollars < left.reserve) {
     return end(
@@ -237,16 +239,6 @@ function bound(state: CampaignState): Move | null {
     return end(
       "stop",
       `${plural(supply.stop.sinceStep, "comparison")} in a row showed no improvement (patience limit: ${String(plan.patience)})`,
-    );
-  }
-  const faulty = reports
-    .filter(({ report }) => !(report.reading === "not-scored" && report.capped === true))
-    .slice(-2)
-    .filter(({ report }) => report.reading === "check-defects" || report.reading === "not-scored");
-  if (faulty.length === 2) {
-    return end(
-      "exam",
-      `comparisons ${faulty.map(({ id }) => id).join(" and ")} both stopped without scoring (${faulty.map(({ report }) => textOf(report.reading)).join(", ")}): the exam needs its author before more is spent`,
     );
   }
   if (
@@ -275,17 +267,21 @@ function requestedTasks(state: CampaignState): Move | null {
     : null;
 }
 
-const shortBy = ({ plan, supply, events }: CampaignState): number =>
-  pendingDecision(events) === null ? 0 : Math.max(0, plan.wanted.target - supply.held);
+const shortBy = ({ plan: { wanted }, supply, events }: CampaignState): number =>
+  pendingDecision(events) === null
+    ? 0
+    : Math.max(0, Math.max(wanted.target, poweredFloor(wanted.level, wanted.target)) - supply.held);
 
 function decision(state: CampaignState): Move | null {
   const pair = pendingDecision(state.events);
   if (pair === null) return null;
   const asked = requestedTasks(state);
   if (asked !== null) return asked;
-  const missing = shortBy(state);
-  if (missing > 0 && state.supply.held < poweredFloor(state.plan.wanted.level, state.plan.wanted.target))
-    return examine(state, `write ${plural(missing, "new task")} for the frozen candidate and incumbent`);
+  if (state.supply.held < poweredFloor(state.plan.wanted.level, state.plan.wanted.target))
+    return examine(
+      state,
+      `write ${plural(shortBy(state), "new task")} for the frozen candidate and incumbent`,
+    );
   return {
     move: "compare",
     fresh: pair.fresh,
@@ -362,21 +358,6 @@ function pendingPromotion({ events }: CampaignState): Move | null {
         harness: pending,
         why: `harness ${short(pending)} cleared the promotion threshold: later candidate harnesses will be evaluated against it`,
       };
-}
-
-function noRoom({ events, reports, plan }: CampaignState): Move | null {
-  const refAt = eventsOf(events, REFERENCE_KINDS).at(-1)?.index ?? -1;
-  const scored = reports.filter(
-    ({ at, report }) =>
-      at > refAt && (report.reading === "step" || report.reading === "no-step") && report.screened !== true,
-  );
-  const closed = scored.slice(scored.findLastIndex(({ report }) => headroomStatus(report) === "open") + 1);
-  return closed.length >= plan.patience
-    ? end(
-        "no-room",
-        `${plural(closed.length, "comparison")} in a row left no scoring headroom (${closed.map(({ id, report }) => `${id} ${headroomStatus(report)}`).join(", ")}): Examiner could not create tasks with scoring headroom`,
-      )
-    : null;
 }
 
 function buildsOn({ read, waiting }: CampaignState): string {

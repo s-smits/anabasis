@@ -6,7 +6,7 @@ import { epochsOf } from "../src/campaign/climb.ts";
 import { scoredSet } from "../src/campaign/round.ts";
 import { nextAction, tasksToAskFor } from "../src/campaign/scheduler.ts";
 import { taskHistory } from "../src/examiner/record.ts";
-import { minUnanimousTasks, poweredFloor } from "../src/kernel/compare.ts";
+import { poweredFloor } from "../src/kernel/compare.ts";
 import type { EventKind, LogEvent } from "../src/kernel/log.ts";
 import {
   activePromotionAt,
@@ -22,7 +22,7 @@ import {
   releasedFamiliesOf,
 } from "../src/kernel/reports.ts";
 import { taskSets } from "../src/kernel/task.ts";
-import { asRecord, isNumber, isString, type JsonObject, keyIfDefined } from "../src/meta/json-shape.ts";
+import { isString, type JsonObject, keyIfDefined } from "../src/meta/json-shape.ts";
 import { tallied } from "./helpers/tally.ts";
 
 type Counts = readonly [number, number, number];
@@ -148,16 +148,10 @@ function answers(events: readonly LogEvent[], move: ScheduledAction, plan: Plan)
   }
 }
 
-const roomFor = (data: JsonObject) => {
-  const informative = asRecord(asRecord(data.valid)?.informative)?.old;
-  const floor = isNumber(data.level) && data.level > 0 && data.level < 1 ? minUnanimousTasks(data.level) : 1;
-  return !isNumber(informative) || informative >= floor;
-};
-
 const reportsOf = (events: readonly LogEvent[]) =>
   events.flatMap(({ kind, data }, at) =>
     kind === REPORTED_EVENT && isString(data.old) && isString(data.fresh)
-      ? [{ at, old: data.old, fresh: data.fresh, reading: data.reading, room: roomFor(data) }]
+      ? [{ at, old: data.old, fresh: data.fresh, reading: data.reading }]
       : [],
   );
 
@@ -185,15 +179,9 @@ function broken(events: readonly LogEvent[], plan: Plan, decided: ScheduledActio
   const lastRevertAt = events.findLastIndex(({ kind }) => kind === "harness.reverted");
   const epochAt = Math.max(activeAt, lastRevertAt);
   const epoch = reports.filter(({ at, fresh }) => at > epochAt && fresh !== STARTER);
-  const fruitless =
-    epoch.filter(({ reading, room }) => reading === "no-step" && room).length + revertsInEpoch;
+  const fruitless = epoch.filter(({ reading }) => reading !== "step").length + revertsInEpoch;
   if (fruitless > plan.patience) {
     return `${String(fruitless)} no-steps/reverts in one epoch, past a patience of ${String(plan.patience)}`;
-  }
-  const roomless =
-    reports.length - 1 - reports.findLastIndex(({ reading, room }) => reading === "step" || room);
-  if (roomless > plan.patience + 1) {
-    return `${String(roomless)} readings in a row left nothing to gain, past a patience of ${String(plan.patience)}`;
   }
   if (decided.move === "promote") {
     const { harness } = decided;
@@ -222,8 +210,8 @@ function broken(events: readonly LogEvent[], plan: Plan, decided: ScheduledActio
     if (last?.reading === "step") {
       return `compared ${fresh} again after it read a step, instead of promoting it`;
     }
-    if (last?.reading === "no-step" && last.room) {
-      return `drew ${fresh} against ${old} again after a no-step with room`;
+    if (last?.reading === "no-step") {
+      return `drew ${fresh} against ${old} again after a no-step`;
     }
   }
   return null;
@@ -280,6 +268,17 @@ const STARTS: readonly { name: string; start: readonly LogEvent[]; plan: Plan; d
   { name: "a no-step that left room", start: ROOM_LEFT, plan: PLAN, depth: 7 },
   { name: "a no-step that left no room", start: NO_ROOM, plan: PLAN, depth: 7 },
   { name: "a patience of three", start: ROOM_LEFT, plan: { ...PLAN, patience: 3 }, depth: 7 },
+  {
+    name: "a writing session whose task went back",
+    start: [
+      ...PAIRED,
+      ...heldOut("z0"),
+      event("exam.finished", { session: "x-1", ended: "finished", held: ["z0"] }),
+      event("task.state", { version: "z0", state: "refused" }),
+    ],
+    plan: PLAN,
+    depth: 3,
+  },
   {
     name: "a comparison cut before it reported",
     start: [...WRITTEN, ...firstReading(READINGS[1]).slice(0, 1)],
@@ -506,7 +505,7 @@ describe("the decision table, searched", () => {
   it("reaches every row, every kind of move and every ending the table names", () => {
     const rows = new Set(ALL.map(({ decided }) => decided.code));
     expect([...rows].toSorted()).toEqual(
-      ["bound", "build", "decision", "exam", "no-room", "step", "stop", "tasks", "unfinished"].toSorted(),
+      ["bound", "build", "decision", "exam", "step", "stop", "tasks", "unfinished"].toSorted(),
     );
     expect([...new Set(ALL.map(({ decided }) => decided.move))].toSorted()).toEqual([
       "accept",
@@ -534,7 +533,7 @@ describe("the decision table, searched", () => {
     expect(new Set(won.map(({ decided }) => decided.move))).toEqual(new Set(["promote"]));
   });
 
-  it("keeps inherited tasks from triggering empty-campaign examine, and preserves sticky roomful counts in stopRule", () => {
+  it("keeps inherited tasks from triggering empty-campaign examine, and counts a harness compared twice as two comparisons", () => {
     const held = (version: string): LogEvent[] => [
       event("task.proposed", { version }),
       event("task.gate", { version, gate: 1, outcome: "passed" }),
@@ -573,7 +572,7 @@ describe("the decision table, searched", () => {
         aside: [],
       }),
     ];
-    expect(stopRule(sticky)).toMatchObject({ sinceStep: 1 });
+    expect(stopRule(sticky)).toMatchObject({ sinceStep: 2 });
   });
 
   it("keeps prior-epoch tasks out of the frontier", () => {
@@ -892,20 +891,16 @@ describe("the decision table, searched", () => {
         ...over,
       }),
     ];
-    const screened = [...twoPromos, ...closedComp("g-3", { screened: true }), ...closedComp("g-4")];
-    expect(nextAction(screened, { ...freshPlan, patience: 2 }).move).toBe("build");
-    const rebuilt = event("build.finished", {
-      session: "b-2",
-      harness: "c-g-4",
-      changed: true,
-      ended: "finished",
-    });
-    const writtenSince = [...screened, rebuilt, ...p1Tasks.flatMap(admitTask)];
-    expect(nextAction(writtenSince, { ...freshPlan, patience: 2 }).move).toBe("build");
-    const saturated = [...twoPromos, ...closedComp("g-3"), ...closedComp("g-4"), ...closedComp("g-5")];
+    const saturated = [
+      ...twoPromos.map((one) =>
+        one.kind === "campaign.opened" ? { ...one, data: { ...one.data, patience: 3 } } : one,
+      ),
+      ...["g-3", "g-4", "g-5"].flatMap((id) => closedComp(id)),
+    ];
     expect(nextAction(saturated, { ...freshPlan, patience: 3 })).toMatchObject({
       move: "end",
-      code: "no-room",
+      code: "bound",
+      ending: "stop",
     });
   });
 });

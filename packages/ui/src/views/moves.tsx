@@ -72,7 +72,7 @@ const ROW_WORD: Readonly<Record<string, string>> = {
   tasks: "initial tasks needed",
   unfinished: "comparison in progress",
   step: "ready to promote",
-  "no-room": "no scoring headroom left",
+  "no-room": "no new task left room",
   short: "not enough eval tasks to compare",
   unread: "new tasks ready for comparison",
   build: "headroom available",

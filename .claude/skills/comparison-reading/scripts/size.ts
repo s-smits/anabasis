@@ -1,6 +1,12 @@
 #!/usr/bin/env bun
 import { type CommandArgs, runCommand } from "#skills/main/cli.ts";
-import { compareRequestOf, comparisonsOf, refusals, supplyOf } from "#src/campaign/admission.ts";
+import {
+  compareRequestOf,
+  comparisonsOf,
+  refusals,
+  supplyOf,
+  tasksAfforded,
+} from "#src/campaign/admission.ts";
 import { comparedReusedTasks } from "#src/campaign/opening.ts";
 import { scoredSet } from "#src/campaign/round.ts";
 import { frozenChecker } from "#src/kernel/acceptance.ts";
@@ -51,7 +57,10 @@ export function drawLines(
   const target = values.target ?? plan.wanted.target;
   const contract = frozenChecker(events)?.contract ?? "";
   const pool = poolOf(events);
-  const { tasks } = scoredSet(events, target, contract);
+  const freshRound =
+    pendingDecision(events) === null && comparisonsOf(events).some(({ report }) => report !== null);
+  const [supply, wanted] = [supplyOf(events), { ...compareRequestOf(plan, target), level, freshRound }];
+  const { tasks } = scoredSet(events, tasksAfforded(supply, wanted), contract);
   const { sizes, unnamed } = familySizes(events, tasks);
   const taskLabel = plural(unnamed + sizes.reduce((sum, s) => sum + s, 0), "task");
   const [largest] = sizes;
@@ -59,9 +68,7 @@ export function drawLines(
     largest === undefined
       ? `${taskLabel}, none of which names a family`
       : `${taskLabel} in ${String(sizes.length)} ${sizes.length === 1 ? "family" : "families"}, the largest ${String(largest)}${unnamed === 0 ? "" : `, and ${String(unnamed)} that name none`}`;
-  const freshRound =
-    pendingDecision(events) === null && comparisonsOf(events).some(({ report }) => report !== null);
-  const refused = refusals(supplyOf(events), { ...compareRequestOf(plan, target), level, freshRound });
+  const refused = refusals(supply, wanted);
   return [
     `held-out pool: ${String(pool.frontier.length)} frontier`,
     `next comparison at target ${String(target)}: ${plural(tasks.length, "frontier task")}`,

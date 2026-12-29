@@ -37,6 +37,7 @@ import {
 } from "../kernel/verify.ts";
 import { decodedJsonText } from "../meta/json-runtime.ts";
 import {
+  asString,
   isRecord,
   isString,
   type JsonObject,
@@ -91,6 +92,7 @@ interface Desk {
   readonly seen: Map<string, "now" | "earlier">;
   readonly pending: Map<string, { readonly id: string; readonly witness?: Witness }>;
   readonly planted: Set<string>;
+  readonly heard: Set<string>;
   held: string[];
   refused: string[];
   readonly refreshOpening: () => string;
@@ -322,6 +324,30 @@ function takeProposed(
   return { instance: { ...base, taskId }, ...carried };
 }
 
+function triesOf({ request: { log, contract }, held }: Desk) {
+  const events = readExaminerEvents(log, CALL_KINDS);
+  const [{ states }, short] = [taskSets(events), fellShort(events, contract.objective)];
+  const back = held.filter((version) => states.get(version) === "refused");
+  const standing = held.filter((version) => !back.includes(version));
+  return { events, back, standing, short: standing.filter((version) => short.has(version)) };
+}
+
+function newTries(desk: Desk): string[] {
+  const { events, back, short } = triesOf(desk);
+  const ids = new Map(proposalsOf(events).map(({ version, taskId }) => [version, taskId]));
+  const reasons = new Map(
+    eventsOf(events, TASK_ADMISSION).map(({ event: { data } }) => [data.version, asString(data.reason)]),
+  );
+  return [...back, ...short].flatMap((version) => {
+    if (desk.heard.has(version)) return [];
+    desk.heard.add(version);
+    const said = back.includes(version)
+      ? `went back. ${reasons.get(version) ?? ""}`
+      : "stays: the plain agent fell short on it.";
+    return [`${ids.get(version) ?? version} ${said}`];
+  });
+}
+
 function chooseTasks({ log, tasks, contract }: Terms, remove: readonly string[]) {
   const events = readExaminerEvents(log, CALL_KINDS);
   requireBetweenDraws(events);
@@ -394,7 +420,7 @@ function updateTaskset(desk: Desk): AgentTool {
           throw error;
         }
         const before = desk.held.length;
-        const lines = commitEvaluatedBatch(desk, evaluated);
+        const lines = [...commitEvaluatedBatch(desk, evaluated), ...newTries(desk)];
         if (removed.length > 0) {
           const named = removed.map((t) => t.taskId).join(", ");
           if (desk.held.length === before + add.length) {
@@ -480,6 +506,7 @@ export function writing(
     seen: new Map([...request.tasks, ...admitted].map((task) => [contentOf(task), "earlier"] as const)),
     pending: new Map(),
     planted: new Set(),
+    heard: new Set(),
     held: [],
     refused: [],
     refreshOpening: () => {
@@ -524,7 +551,7 @@ export function writing(
     finish:
       "Finish when the target is met and you would sign every held task, or when you cannot write another sound one. In the private note to the operator, give the task ID and reproduction for any defect in admitted work.",
     done: () => null,
-    supplied: () => desk.request.wanted > 0 && desk.held.length >= desk.request.wanted,
+    supplied: () => desk.request.wanted > 0 && triesOf(desk).standing.length >= desk.request.wanted,
     counted: () => ({ proposed: desk.proposed, held: desk.held, refused: desk.refused }),
     result: () => ({ puts: desk.proposed, held: desk.held, refused: desk.refused }),
     ask: (next: Terms) => {

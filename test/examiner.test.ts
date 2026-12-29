@@ -787,8 +787,10 @@ describe("a session that writes tasks", () => {
     const objective = { quantity: "score", direction: "higher", scale: "unit" } as const;
     const contract = { ...s.request.contract, objective };
     const limits = { ...s.request.limits, puts: 3 };
-    const update = toolOf(writing({ ...s.request, contract, limits }, undefined));
+    const mode = writing({ ...s.request, contract, limits, wanted: 3 }, undefined);
+    const update = toolOf(mode);
     await invoke(update, "add", { add: [7, 8, 9].map((base) => instance(base)) });
+    expect(mode.supplied()).toBe(true);
     const [short = "", solved = "", untried = ""] = taskSets(read(s.log)).held;
     for (const [version, score] of [
       [short, 0.5],
@@ -803,8 +805,15 @@ describe("a session that writes tasks", () => {
     }
     await expect(invoke(update, "both", { remove: ["x-1-001", "x-1-002"] })).rejects.toThrow("x-1-001 stays");
     expect(taskSets(read(s.log)).held).toEqual([short, solved, untried]);
-    await invoke(update, "rest", { remove: ["x-1-002", "x-1-003"] });
+    append(s.log, TASK_ADMISSION, { version: solved, gate: 3, outcome: "refused", reason: "No room: 1.00" });
+    append(s.log, "task.state", { version: solved, state: "refused", session: "x-1" });
+    expect(mode.supplied()).toBe(false);
+    const heard = JSON.stringify((await invoke(update, "rest", { remove: ["x-1-003"] })).output);
+    expect(heard).toContain("x-1-002 went back. No room: 1.00");
+    expect(heard).toContain("x-1-001 stays: the plain agent fell short on it.");
     expect(taskSets(read(s.log)).held).toEqual([short]);
+    const again = JSON.stringify((await invoke(update, "again", { add: [instance(9)] })).output);
+    expect(again).not.toMatch(/went back|fell short/u);
   });
 
   it("gives back the places of a batch that a comparison cuts short", async () => {

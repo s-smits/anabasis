@@ -35,6 +35,7 @@ import { priceKey } from "#src/kernel/meter.ts";
 import { type Cap, capHolds, pendingDecision, practiceSplit, referenceOf } from "#src/kernel/reports.ts";
 import { type TaskPackage, taskSets } from "#src/kernel/task.ts";
 import { asRecord, keyIfDefined, numberOf, textOf } from "#src/meta/json-shape.ts";
+import { errorMessage } from "#src/meta/process.ts";
 import { costText, hasText, median, percent, plural } from "#src/meta/text.ts";
 import {
   type AskedSetting,
@@ -155,6 +156,37 @@ export function trialOf(campaign: Campaign, seats: Seats, seat: AgentConfig | nu
     const { solve, ending } = await plain(task, await starter(campaign), kill, session);
     if (marker === null || ending.outcome !== "pass") return;
     await flying(campaign.log, () => marker.mark(task, { comparison: session, solve }, kill));
+  };
+}
+
+export function tryingBeside(
+  { log, contract }: Pick<Campaign, "log" | "contract">,
+  {
+    named,
+    target,
+  }: { readonly named: { readonly limits: { readonly concurrency: number } }; readonly target: number },
+  trial: TaskTrial | undefined,
+  kill?: AbortSignal,
+) {
+  const { objective } = contract;
+  const { concurrency } = named.limits;
+  let running: Promise<void> | null = null;
+  const run = async () => {
+    try {
+      await tryWritten({ log, objective, target, trial, concurrency }, kill);
+    } catch (error) {
+      console.error(`tries beside the Examiner stopped, and the host repeats them: ${errorMessage(error)}`);
+    } finally {
+      running = null;
+    }
+  };
+  return {
+    look: () => {
+      running ??= run();
+    },
+    settled: async () => {
+      await running;
+    },
   };
 }
 

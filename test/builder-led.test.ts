@@ -341,7 +341,7 @@ describe.concurrent("live Builder and Examiner coordination", () => {
   });
 
   it("compares only on tasks that leave a harness room to win, tries each session before the next, and ends without a comparison where the plain agent does them all", async () => {
-    const scored = async (stem: string, old: "none" | "pass", count = 6) => {
+    const scored = async (stem: string, old: "none" | "pass", writes = supplying(6)) => {
       const name = `${STEM}-${stem}`;
       names.push(name);
       const plain = fixtureDraft(TASKS);
@@ -364,16 +364,36 @@ describe.concurrent("live Builder and Examiner coordination", () => {
           COMPARE,
           ...IDLE,
         ]),
-        examine: supplying(count),
+        examine: writes,
       });
       const [gates, tried] = [of(name, "task.gate"), calibrationsOf(logOf(name))];
       return { name, tried, returned: gates.filter(({ gate }) => gate === 3) };
     };
+    const besideName = `${STEM}-room-beside`;
+    const wentBack = () => of(besideName, "task.gate").filter(({ gate }) => gate === 3).length;
     const [open, full, parts] = await Promise.all([
       scored("room", "none"),
       scored("no-room", "pass"),
-      scored("room-in-parts", "none", 3),
+      scored("room-in-parts", "none", supplying(3)),
+      scored("room-beside", "pass", (request, wall) => {
+        const waiting: Step = {
+          wait: async () => {
+            await waitFor(() => wentBack() > 0);
+            return proposing(1, 3);
+          },
+        };
+        const calls = request.id === "x-1" ? [proposing(3), waiting, FINISH_IDLE] : [FINISH_IDLE];
+        return examine({ ...request, ...scripted(calls) }, wall);
+      }),
     ]);
+    const first = logOf(besideName).findIndex(({ kind }) => kind === EXAMINED);
+    const during = calibrationsOf(logOf(besideName).slice(0, first));
+    expect(during.length).toBeGreaterThanOrEqual(3);
+    expect(
+      of(besideName, "exam.call")
+        .map(({ text }) => textOf(text))
+        .join("\n"),
+    ).toContain("went back. No room");
     expect([open.tried.length, open.returned.length]).toEqual([6, 0]);
     expect(of(open.name, REPORTED)).toMatchObject([{ reading: "step" }]);
     expect(of(full.name, "campaign.ended")).toMatchObject([{ ending: "no-room" }]);

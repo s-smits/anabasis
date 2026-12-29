@@ -97,6 +97,7 @@ import {
   type Seated,
   solved,
   splitReleasedPractice,
+  tryingBeside,
 } from "./round.ts";
 
 export interface CampaignContext {
@@ -239,26 +240,38 @@ function launchExamPass(c: CampaignContext, b: Bench, passTurn: Turn, passDec: S
   const { promise: onRecord, resolve } = Promise.withResolvers<void>();
   const examiner = c.examiner ?? conversing(c.seats.examine ?? examine);
   c.examiner = examiner;
-  const work = runExamine({
-    campaign: c.campaign,
-    setting: c.setting,
-    id,
-    examiner: ex,
-    tasks,
-    requireWitness: c.seats.examine === undefined,
-    kill: b.request.kill === undefined ? b.halt.signal : AbortSignal.any([b.halt.signal, b.request.kill]),
-    session: (req, wall) =>
-      examiner.session(
-        {
-          ...req,
-          opened: resolve,
-          turning: () => {
-            halted(c, b);
-          },
-        },
-        wall && { ...wall, sharedDir: syncExamShared(c, passTurn.events) },
-      ),
-  }).then(() => refreshCampaign(c, b));
+  const kill =
+    b.request.kill === undefined ? b.halt.signal : AbortSignal.any([b.halt.signal, b.request.kill]);
+  const tries = tryingBeside(c.campaign, c.setting, b.request.tryTask, kill);
+  const write = async () => {
+    try {
+      await runExamine({
+        campaign: c.campaign,
+        setting: c.setting,
+        id,
+        examiner: ex,
+        tasks,
+        requireWitness: c.seats.examine === undefined,
+        kill,
+        session: (req, wall) =>
+          examiner.session(
+            {
+              ...req,
+              opened: resolve,
+              turning: () => {
+                halted(c, b);
+                tries.look();
+              },
+            },
+            wall && { ...wall, sharedDir: syncExamShared(c, passTurn.events) },
+          ),
+      });
+    } finally {
+      await tries.settled();
+    }
+    await refreshCampaign(c, b);
+  };
+  const work = write();
   return { session: id, work, onRecord };
 }
 

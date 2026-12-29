@@ -13,7 +13,7 @@ import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
 import { isNumber, isString, keyIfDefined } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { type Campaign, readyNewTasks, type Seats, trialOf } from "../tools/campaign/round.ts";
+import { type Campaign, readyNewTasks, type Seats, trialOf, tryingBeside } from "../tools/campaign/round.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
 
 const root = mkdtempSync(join(tmpdir(), "ana-room-"));
@@ -208,6 +208,27 @@ describe("room for a harness to win", () => {
     expect(await c.ready()).toBe(true);
     expect(c.held()).toEqual(["late"]);
     expect(c.tried).toHaveLength(4);
+  });
+
+  it("tries tasks beside the session that writes them, one round at a time, and leaves a failed round to the host", async () => {
+    const c = campaign();
+    // SAFETY: tryingBeside reads the log and the objective of a campaign, and no more.
+    const made = { log: c.log, contract: { objective: CODE } } as unknown as Campaign;
+    const setting = { named: { limits: { concurrency: 2 } }, target: 4 };
+    const beside = tryingBeside(made, setting, c.trial);
+    await beside.settled();
+    c.write("x-1", { ...many("easy-", 2, 1), hard: 0.3 });
+    for (let look = 0; look < 3; look += 1) beside.look();
+    c.write("x-1", { late: 0.2 });
+    await beside.settled();
+    expect(c.tried.toSorted()).toEqual(["easy-0", "easy-1", "hard", "late"]);
+    expect(c.held().toSorted()).toEqual(["easy-0", "hard", "late"]);
+    c.write("x-1", { silent: "non-result" });
+    beside.look();
+    await beside.settled();
+    expect(c.tried.filter((version) => version === "silent")).toHaveLength(2);
+    expect(c.held()).toContain("silent");
+    await expect(c.ready(CODE, 4)).rejects.toThrow("no result on 1 new task");
   });
 
   it("leaves the trials out of practice and of every count that prices or reads a comparison", async () => {

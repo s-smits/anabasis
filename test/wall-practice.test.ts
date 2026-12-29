@@ -819,6 +819,22 @@ describe("practice after a comparison", () => {
     expect(poolOf(after).frontier).toEqual(["spare", "asked"]);
   });
 
+  it("keeps what a comparison left unsolved after its first stage for the next one", () => {
+    const [first, last] = [versions.slice(0, 3), versions.slice(3)];
+    for (const [report, released, waiting] of [
+      [{ screened: true }, first, [...last, "spare"]],
+      [{}, versions, ["spare"]],
+    ] as const) {
+      const log = comparedOnce({}).map((each) => {
+        if (each.kind === "comparison.started")
+          return { ...each, data: { ...each.data, screen: first.length } };
+        return each.kind === "comparison.reported" ? { ...each, data: { ...each.data, ...report } } : each;
+      });
+      expect(picked(log)).toEqual(released.toSorted());
+      expect(poolOf(log).frontier).toEqual([...waiting]);
+    }
+  });
+
   it("leaves what an earlier comparison kept back out of practice", () => {
     const first = comparedOnce({ b1: [0.7, 0.8] });
     const release = event("task.state", { versions: ["b1", "b2", "spare"], state: "released" });

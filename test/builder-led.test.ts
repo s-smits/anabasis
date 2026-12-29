@@ -1717,6 +1717,45 @@ describe.concurrent("a campaign's endings", () => {
     },
   );
 
+  it("stops the Builder at its next turn where a pause falls while it still builds, and goes on after a restart", async () => {
+    const name = `${STEM}-paused-building`;
+    const flags = await prepared(name);
+    const write = supplying(6);
+    let now = Date.now();
+    const host = {
+      ...HOST,
+      now: () => now,
+      sleep: async () => {
+        now += 200_000;
+      },
+    };
+    await harnessBuilder(flags, {
+      host,
+      seated: builderScript(winning(), [
+        {
+          wait: async () => {
+            await waitFor(() => of(name, EXAMINED).length > 0);
+            return CHANGE_GUIDE;
+          },
+        },
+        COMPARE,
+        ...IDLE,
+      ]),
+      examine: async (request, wall) => {
+        append(logFile(name), "campaign.word", { word: "pause", after: "examined", base: 0 });
+        return write(request, wall);
+      },
+    });
+    expect(steps(name, [`${CALLED}:compare`, FROZEN, FINISHED, "campaign.ended"])).toEqual([]);
+    await harnessBuilder(flags, {
+      host,
+      seated: builderScript(winning(), [COMPARE, ...IDLE]),
+      examine: write,
+    });
+    expect(of(name, REPORTED)).toMatchObject([{ reading: "step" }]);
+    expect(of(name, "build.started")).toHaveLength(1);
+  });
+
   it("has the missing tasks of a frozen pair written and compared before a restart wakes its Builder", async () => {
     const name = `${STEM}-restarted`;
     const flags = await prepared(name);
@@ -2087,7 +2126,6 @@ describe.concurrent("a campaign's endings", () => {
                 });
                 append(log, "solve.started", { solve: "s-in-flight", condition: cond, task: task.version });
                 await gate.promise;
-                append(log, "task.state", { version: "held-0", state: "released" });
                 append(log, "referee.practice", { to: "builder", message: "Check units." });
                 append(log, "solve.finished", {
                   solve: "s-in-flight",
@@ -2133,7 +2171,6 @@ describe.concurrent("a campaign's endings", () => {
         expect(of(name, FROZEN)).toHaveLength(0);
         if (mode === "edited-in-flight") {
           expect(notice).toContain("Practice Auditor:\nCheck units.");
-          expect(notice).toContain("1 new practice task");
           expect(notice).toContain("0 practice solves on these exact bytes");
           expect(notice?.match(/call compare again/gu)).toHaveLength(1);
           const practised = of(name, "solve.finished")[0]?.harness;

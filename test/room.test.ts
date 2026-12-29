@@ -37,7 +37,13 @@ const PLAN: Plan = {
 };
 
 type Outcome =
-  number | "fail" | "non-result" | "check" | "unserved" | { readonly share: number; readonly code?: number };
+  | number
+  | "fail"
+  | "non-result"
+  | "offline"
+  | "check"
+  | "unserved"
+  | { readonly share: number; readonly code?: number };
 
 function campaign(options: { readonly frozen?: boolean; readonly dollars?: number } = {}) {
   const { frozen = true, dollars } = options;
@@ -73,7 +79,9 @@ function campaign(options: { readonly frozen?: boolean; readonly dollars?: numbe
           ? { outcome: "non-result", kind: "check" }
           : outcome === "unserved"
             ? { outcome: "non-result", kind: "provider", served: "older-model" }
-            : { outcome: passed ? "pass" : outcome },
+            : outcome === "offline"
+              ? { outcome: "non-result", kind: "provider", reason: "read ECONNRESET" }
+              : { outcome: passed ? "pass" : outcome },
       billed: 1,
     });
     if (passed && !isNumber(outcome))
@@ -306,6 +314,9 @@ describe("room for a harness to win", () => {
     silent.write("x-1", { a: "non-result" });
     await expect(silent.ready()).rejects.toThrow("no result on 1 new task in 2 tries");
     expect(silent.held()).toEqual(["a"]);
+    const offline = campaign();
+    offline.write("x-1", { a: "offline" });
+    await expect(offline.ready()).rejects.toThrow("no result on 1 new task in 2 tries: read ECONNRESET");
   });
 
   it("returns a task whose scorer breaks down on the plain agent's answer, and goes on with the others", async () => {

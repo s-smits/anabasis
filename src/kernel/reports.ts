@@ -324,10 +324,14 @@ const openingTasks = (events: readonly LogEvent[], upTo?: number): unknown[] =>
   );
 
 function comparedTasks(events: readonly LogEvent[], reports: readonly ComparisonReport[]): string[] {
-  const read = new Set<unknown>(reports.map(({ session }) => session));
-  return eventsOf(events, STARTED).flatMap(({ event: { data } }) =>
-    read.has(data.session) ? asStrings(data.tasks) : [],
+  const screened = new Map<unknown, boolean>(
+    reports.map(({ session, data }) => [session, data.screened === true]),
   );
+  return eventsOf(events, STARTED).flatMap(({ event: { data } }) => {
+    const cut = screened.get(data.session);
+    if (cut === undefined) return [];
+    return asStrings(data.tasks).slice(0, cut && isNumber(data.screen) ? data.screen : undefined);
+  });
 }
 
 function computePool(events: readonly LogEvent[], upTo = events.length) {

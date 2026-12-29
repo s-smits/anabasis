@@ -50,7 +50,6 @@ import {
   freshPractice,
   maxStalledRoundsOf,
   pendingDecision,
-  practiceSplit,
   promoted as promotedOf,
 } from "#src/kernel/reports.ts";
 import { deliverablesSummary, ended as endedSolves, practiceRan, solvesIn } from "#src/kernel/solves.ts";
@@ -58,7 +57,7 @@ import { taskSets } from "#src/kernel/task.ts";
 import { comparisonToolErrors, isHighToolErrorRate } from "#src/kernel/trace.ts";
 import { asString, isString, keyIfDefined } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
-import { asError, errorMessage } from "#src/meta/process.ts";
+import { errorMessage } from "#src/meta/process.ts";
 import { plural } from "#src/meta/text.ts";
 import { endingWith, text, tool } from "#src/tools/answer.ts";
 import { runExamine } from "../eval/examine.ts";
@@ -128,6 +127,7 @@ const failMove = (c: CampaignContext, b: Bench, move: string, error: unknown) =>
   c.failed = { move, why: errorMessage(error) };
   b.halt.abort();
 };
+const pausedAt = (c: CampaignContext) => boundedPause(readCompact(c.log, TRACE_KINDS), c.began);
 const isEndingMove = (m: ScheduledAction["move"]) => m === "end" || m === "promote";
 
 function actionTurn(c: CampaignContext) {
@@ -140,12 +140,6 @@ function actionTurn(c: CampaignContext) {
   return { turn, decided: nextAction(turn.events, turn.plan) };
 }
 
-function supplyTurn(c: CampaignContext) {
-  const { turn, decided } = actionTurn(c);
-  const beside = decided.move === "build" ? besideBuild(turn.events, turn.plan) : null;
-  return { turn, decided: beside ?? decided };
-}
-
 function halted(c: CampaignContext, b: Bench) {
   const reading = actionTurn(c);
   const { move } = reading.decided;
@@ -156,6 +150,12 @@ function halted(c: CampaignContext, b: Bench) {
   )
     b.halt.abort();
   return reading;
+}
+
+function supplyTurn(c: CampaignContext, b: Bench) {
+  const { turn, decided } = halted(c, b);
+  const beside = decided.move === "build" ? besideBuild(turn.events, turn.plan) : null;
+  return { turn, decided: beside ?? decided };
 }
 
 const statusOf = (c: CampaignContext, b: Bench, omit = false) =>
@@ -189,29 +189,11 @@ async function refreshCampaign(c: CampaignContext, b: Bench): Promise<void> {
 }
 
 async function practiceWaitNotice(before: readonly LogEvent[], after: readonly LogEvent[], b: Bench) {
-  const hash = sharedContractHash(b.request.contract);
-  const prevReleased = new Set(taskSets(before).released);
-  const next = practiceSplit(after, hash);
-  const newOpen = next.open.filter((v) => !prevReleased.has(v)).length;
-  const newSealed = next.sealed.filter((v) => !prevReleased.has(v)).length;
-  const counts =
-    next.sealed.length > 0
-      ? `${String(next.open.length)} open, ${String(next.sealed.length)} sealed`
-      : `${String(next.open.length)} total`;
-  const releaseLine =
-    newOpen > 0 && newSealed > 0
-      ? `Examiner finished a batch and released ${plural(newOpen, "new practice task")} into shared/practice/ and sealed ${String(newSealed)} for practice({ fresh: true }) (${counts}).`
-      : newOpen > 0
-        ? `Examiner finished a batch and released ${plural(newOpen, "new practice task")} into shared/practice/ (${counts}).`
-        : newSealed > 0
-          ? `Examiner finished a batch and sealed ${plural(newSealed, "new practice task")} for practice({ fresh: true }) (${counts}).`
-          : false;
   const updates = [
     builderAdvice(b.request.log),
     ...(endedSolves(practiceRan(after)).length > endedSolves(practiceRan(before)).length
       ? ["In-flight practice solves finished while compare waited.", (await practiceFeedback(b, after)).line]
       : []),
-    releaseLine,
   ].filter(Boolean);
   return updates.length === 0
     ? null
@@ -367,7 +349,7 @@ async function attacked(c: CampaignContext, b: Bench, kill: AbortSignal): Promis
       kill,
     );
   } catch (error) {
-    if (await waitedFor(c.log, asError(error).cause ?? error, c.seats.host, { kill })) return true;
+    if (await waitedFor(c.log, error, c.seats.host, { kill })) return true;
     if (!kill.aborted) failMove(c, b, "examine", error);
     return false;
   }
@@ -376,17 +358,17 @@ async function attacked(c: CampaignContext, b: Bench, kill: AbortSignal): Promis
 async function supply(c: CampaignContext, b: Bench): Promise<void> {
   const kill = AbortSignal.any([b.kill, c.over.signal]);
   const { host } = c.seats;
-  while (live(c, b) && !spent(c, b)) {
-    if (boundedPause(readCompact(c.log, TRACE_KINDS), c.began)) return;
+  const goesOn = () => live(c, b) && !spent(c, b) && !pausedAt(c);
+  while (goesOn()) {
     if (await waitPaused(c.log, c.began, c.campaign.limits.wallSeconds, { host, signal: kill })) continue;
-    const { turn, decided } = supplyTurn(c);
+    const { turn, decided } = supplyTurn(c, b);
     if (
       !["build", "examine"].includes(decided.move) &&
       (decided.move !== "compare" || decided.id !== undefined)
     )
       return;
     if (await attacked(c, b, kill)) continue;
-    if (decided.move !== "examine" || !hasExaminerSeat(c) || c.used + 1 >= c.maxMoves) return;
+    if (decided.move !== "examine" || !hasExaminerSeat(c) || c.used + 1 >= c.maxMoves || !goesOn()) return;
     if (!(await examined(c, b, { turn, decided }, kill))) return;
   }
 }
@@ -491,8 +473,7 @@ async function settleCompare(c: CampaignContext, b: Bench, id: string) {
       b.sealedTasks.length > 0
         ? `New practice tasks from this comparison were released (${String(b.tasks.length)} open in shared/practice/, ${String(b.sealedTasks.length)} sealed for practice({ fresh: true })).`
         : "New practice tasks from this comparison are in shared/practice/.";
-  const pauseHit =
-    checkAblationPause(c.log, c.values) !== null || boundedPause(readCompact(c.log, TRACE_KINDS), c.began);
+  const pauseHit = checkAblationPause(c.log, c.values) !== null || pausedAt(c);
   if (!pauseHit) await review(c, b, "after");
   if (!pauseHit) keepSupplied(c, b);
   else if (actionTurn(c).decided.move !== "end") b.halt.abort();
@@ -544,12 +525,11 @@ async function runCompare(c: CampaignContext, b: Bench, signal: AbortSignal | un
     const within = <T>(w: () => Promise<T>) => b.within(w);
     await waitPaused(c.log, c.began, c.campaign.limits.wallSeconds, { host, signal, within });
     if (aborted()) return text(STOPPED);
-    const atPause = () => boundedPause(readCompact(c.log, TRACE_KINDS), c.began);
     const halt = () => {
       b.halt.abort();
       return text(PAUSE_POINT);
     };
-    if (atPause() || c.used >= c.maxMoves) return halt();
+    if (pausedAt(c) || c.used >= c.maxMoves) return halt();
     const { turn, decided } = actionTurn(c);
     if (decided.move === "end") {
       b.halt.abort();
@@ -578,14 +558,14 @@ async function runCompare(c: CampaignContext, b: Bench, signal: AbortSignal | un
             begun = countLogLines(c.log) + 1;
             c.used += 1;
             moved(c.log, { move: "compare", code: decided.code, why: decided.why }, built.moved);
-            if (atPause()) throw new Refused(PAUSE_POINT);
+            if (pausedAt(c)) throw new Refused(PAUSE_POINT);
           },
         });
         done.resolve();
         await waitCrashed(c.log, host);
         return text(await settleCompare(c, b, built.session));
       } catch (error) {
-        if (error instanceof Refused && atPause()) return halt();
+        if (error instanceof Refused && pausedAt(c)) return halt();
         if (await waitedFor(c.log, error, host, { ...keyIfDefined("kill", signal), build: b.request.id }))
           return text(
             "The provider or network ended the compare action, and the host has waited it out: call compare again.",
@@ -647,6 +627,7 @@ export function campaignTools(c: CampaignContext): NonNullable<BuildRequest["cam
       hook: (omit = false) => statusOf(c, b, omit),
       halts: () => {
         halted(c, b);
+        if (pausedAt(c)) b.halt.abort();
       },
       closing: async () => {
         c.over.abort();

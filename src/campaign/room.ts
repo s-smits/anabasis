@@ -134,11 +134,14 @@ export async function tryWritten(
       if (crashed.has(version)) refuse(version, "The scorer broke down on the plain agent's answer");
       else if (unserved.has(version)) refuse(version, "The provider answers this task with another model");
     if (silent.length === 0 && spent.length > 0) continue;
-    if (silent.length > 0)
+    if (silent.length > 0) {
+      const said =
+        silent.flatMap((version) => asString(latest.get(version)?.reason) ?? [])[0] ?? cause?.message;
       throw new Error(
-        `the plain agent brought no result on ${plural(silent.length, "new task")} in ${String(TRIES)} tries`,
+        `the plain agent brought no result on ${plural(silent.length, "new task")} in ${String(TRIES)} tries${said === undefined ? "" : `: ${said}`}`,
         { cause },
       );
+    }
     await pooled(open, concurrency, (version) => attempt(version, asString(writer.get(version))));
   }
 }

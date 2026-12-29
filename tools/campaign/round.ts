@@ -35,7 +35,7 @@ import { priceKey } from "#src/kernel/meter.ts";
 import { type Cap, capHolds, pendingDecision, practiceSplit, referenceOf } from "#src/kernel/reports.ts";
 import { type TaskPackage, taskSets } from "#src/kernel/task.ts";
 import { asRecord, keyIfDefined, numberOf, textOf } from "#src/meta/json-shape.ts";
-import { hasText, median, percent, plural } from "#src/meta/text.ts";
+import { costText, hasText, median, percent, plural } from "#src/meta/text.ts";
 import {
   type AskedSetting,
   campaignLog,
@@ -491,7 +491,7 @@ const rounded = (share: number) => String(Math.round(1000 * share) / 1000);
 
 export function reportLines(
   report: Pick<Report, "valid" | "objective" | "frontier" | "noise"> &
-    Partial<Pick<Report, "scored" | "turns" | "points" | Apart>>,
+    Partial<Pick<Report, "scored" | "turns" | "points" | "billed" | Apart>>,
   method: StepTest = "wilcoxon",
 ): string[] {
   const { valid, objective, scored = null, frontier, noise, turns, points = null, versions } = report;
@@ -536,6 +536,8 @@ export function reportLines(
     lines.push(`points: ${signed(points.validity)} validity, ${signed(points.objective)} objective`);
   }
   if (objective !== null) lines.push(`objective: ${objective.direction} is better`);
+  const cost = costText(report.billed ?? { old: null, fresh: null });
+  if (cost !== null) lines.push(cost);
   const both = Object.values(turns ?? {}).filter(
     (r): r is { readonly old: number; readonly fresh: number } => r.old !== null && r.fresh !== null,
   );

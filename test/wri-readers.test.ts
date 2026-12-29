@@ -3331,9 +3331,21 @@ describe("WRI alignment, grading, and CLI boundaries", () => {
         },
         frontier: null,
         noise: null,
+        billed: { old: 0.3, fresh: 0.42 },
       },
       "sign",
     ).join("\n");
+    expect(signLines).toContain("a solve cost 1.40 times the reference's (new $0.42, ref $0.30)");
+    for (const billed of [null, { old: null, fresh: 1 }, { old: 1, fresh: null }, { old: 0, fresh: 1 }])
+      expect(
+        reportLines({
+          valid: { old: [1], fresh: [1], informative: { old: 0, fresh: 0 } },
+          objective: null,
+          frontier: null,
+          noise: null,
+          billed,
+        }).join("\n"),
+      ).not.toContain("a solve cost");
     expect(signLines).toContain("paired sign test");
     expect(signLines).toContain("p = 0.063");
     expect(signLines).not.toContain("Wilcoxon");

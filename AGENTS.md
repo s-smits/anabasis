@@ -106,8 +106,8 @@ The host freezes challenger and incumbent, registers newly written tasks and sol
 - **Outcomes** (`src/kernel/solve.ts`): valid pass, failure, excluded (unruled, `check-defect`, `unclear`) and non-result.
 - **Score** (`src/kernel/compare.ts`, unweighted): validity first, then each solve on `[0, 1]`: the code objective or, with a Judge item, the mean of code and the weighted share of points met (points alone when nothing is computable).
 - **Test** (`isSignificant`): one exact one-sided paired test beside an embedded A/A control. A sign test where a marker reads the work, with a veto where the lead costs finished work; signed ranks where code alone scores.
-- **Cost** stays out of the score. A harness that is clearly dearer per solve is vetoed (`isDearer`). On exams scored by code alone, one that is clearly cheaper without losing validity or quality can also step (`isThrifty`), and the A/A control tests that too.
-- Comparisons in a row without a step end the campaign (`stopRule`). Older logs keep their own reading (starter re-checks, reverts, `referee.pair` votes) and continue only at their own commit.
+- **Cost** stays out of the score and refuses no step; a comparison's report names it beside the gain. On exams scored by code alone, a harness that is clearly cheaper without losing validity or quality can also step (`isThrifty`), and the A/A control tests that too.
+- Comparisons in a row without a step end the campaign (`stopRule`). Older logs keep their own reading (starter re-checks, reverts, `referee.pair` votes, the veto on a dearer harness) and continue only at their own commit.
 
 ## 8. Rules
 

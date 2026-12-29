@@ -28,7 +28,7 @@ import {
 import { lastReports } from "#src/kernel/reports.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { traced } from "#src/kernel/trace.ts";
-import { HOUR_MS, MINUTE_MS, plural, tallyText } from "#src/meta/text.ts";
+import { costText, HOUR_MS, MINUTE_MS, plural, tallyText } from "#src/meta/text.ts";
 import { gitText } from "#src/meta/git.ts";
 import { isString, numberOf } from "#src/meta/json-shape.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
@@ -110,6 +110,7 @@ function stepLine(step: CampaignStep, now: number, called: Called): string {
         `score delta (candidate minus reference): validity ${String(step.points.validity)}, objective ${String(step.points.objective)}`,
       step.aside > 0 && `${plural(step.aside, "task")} set aside awaiting operator labels`,
       ruled.length > 0 && ruled.join(", "),
+      step.means !== null && costText({ old: step.means.old.billed, fresh: step.means.fresh.billed }),
       dollars(step.billed),
     ]
       .filter(Boolean)

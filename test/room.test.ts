@@ -156,6 +156,9 @@ describe("room for a harness to win", () => {
     expect(await c.ready()).toBe(true);
     expect(c.held()).toEqual(["easy-0", "easy-1", "easy-2", "easy-3", "edge", "below", "failed", "room"]);
     expect(c.reasons().at(-1)?.[0]).toBe("late");
+    expect(await c.ready(CODE, 4)).toBe(true);
+    expect(c.tried).toHaveLength(12);
+    expect(c.held()).toEqual(["edge", "below", "failed", "room"]);
   });
 
   it("reads points where a Judge marks, code and points together where both count, and code by itself as well", async () => {
@@ -347,9 +350,9 @@ describe("room for a harness to win", () => {
 
   it("tries every task on a budget that affords fewer solves at once than the setting asks for", async () => {
     const c = campaign({ dollars: 4 });
-    c.write("x-1", many("room-", 3, 0.5));
+    c.write("x-1", many("room-", 4, 0.5));
     await c.ready(CODE, 20, undefined, 4);
-    expect(c.tried.toSorted()).toEqual(["room-0", "room-1", "room-2"]);
+    expect(c.tried.toSorted()).toEqual(["room-0", "room-1", "room-2", "room-3"]);
   });
 
   it("writes on while sessions bring a task with room, and ends by what went wrong in a row of sessions that bring none", async () => {

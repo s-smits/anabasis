@@ -1,4 +1,4 @@
-import { conditionsOf, writtenTasks } from "#src/kernel/solves.ts";
+import { conditionsOf, proposalsOf, writtenTasks } from "#src/kernel/solves.ts";
 import {
   type Called,
   calledBy,
@@ -12,7 +12,14 @@ import {
   supplyOf,
 } from "#src/campaign/admission.ts";
 import { climbReportData, starterIn } from "#src/campaign/climb.ts";
-import { comparedReusedTasks, isAblationPaused, openingOf, planOf } from "#src/campaign/opening.ts";
+import {
+  comparedReusedTasks,
+  draftObjectiveOf,
+  isAblationPaused,
+  openingOf,
+  planOf,
+} from "#src/campaign/opening.ts";
+import { plainTries, ROOM } from "#src/campaign/room.ts";
 import { nextAction } from "#src/campaign/scheduler.ts";
 import { type Campaign, campaignOf, type CampaignStep, openSteps } from "#src/campaign/summary.ts";
 import { formatHarnessInventory, latestHarnessInventory } from "#src/harness/programs.ts";
@@ -25,7 +32,7 @@ import {
   readCompact,
   TRACE_KINDS,
 } from "#src/kernel/log.ts";
-import { lastReports } from "#src/kernel/reports.ts";
+import { lastReports, poolOf } from "#src/kernel/reports.ts";
 import { taskSets } from "#src/kernel/task.ts";
 import { traced } from "#src/kernel/trace.ts";
 import { costText, HOUR_MS, MINUTE_MS, plural, tallyText } from "#src/meta/text.ts";
@@ -211,6 +218,25 @@ export async function view(args: readonly string[]): Promise<void> {
       `  ${decided === null ? "none: this campaign compared harnesses on reused tasks, so it can only be read" : decidedLine(decided)}`,
     ].join("\n"),
   );
+}
+
+export function examSupply(events: readonly LogEvent[]) {
+  if (eventsOf(events, "contract.frozen").length === 0) return null;
+  const tries = plainTries(events, draftObjectiveOf(events));
+  const hard = (version: string) => (tries.get(version)?.score ?? 1) < ROOM.below;
+  const { frontier } = poolOf(events);
+  const tried = proposalsOf(events).flatMap(({ session, version }) =>
+    isString(session) && tries.has(version) ? [version] : [],
+  );
+  const { level, target } = planOn(events).wanted;
+  return {
+    held: frontier.length,
+    needed: poweredFloor(level, target),
+    hard: frontier.filter(hard).length,
+    untried: frontier.filter((version) => !tries.has(version)).length,
+    tried: tried.length,
+    short: tried.filter(hard).length,
+  };
 }
 
 function firstAdmissibleIndex(events: readonly LogEvent[], end: number): number {

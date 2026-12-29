@@ -11,6 +11,7 @@ import {
   comparisonFloor,
   isStepResult,
   minSignificantTallies,
+  POINTS_SCALE,
   scoresIn,
   sizeLines,
   type StepTest,
@@ -20,7 +21,7 @@ import {
 } from "#src/kernel/compare.ts";
 import { type EventKind, eventsOf, type LogEvent } from "#src/kernel/log.ts";
 import { effectiveEndedOf, lastReports } from "#src/kernel/reports.ts";
-import { HOUR_MS, plural } from "#src/meta/text.ts";
+import { HOUR_MS, mean, plural } from "#src/meta/text.ts";
 import {
   asArray,
   asRecord,
@@ -113,7 +114,11 @@ export function reportLine(data: JsonObject, method: StepTest = stepTestIn(data)
     scores !== undefined &&
     !omittedAa &&
     isStepResult(scores, level, aaMethod, noise?.vetoed === true, noise?.thrifty === true);
+  const lead = scored === null ? null : mean(scoresIn(scored));
   const parts = [
+    lead === null
+      ? ""
+      : `mean lead ${lead < 0 ? "" : "+"}${(lead / POINTS_SCALE).toFixed(3)} over ${data.old === data.starter ? "the plain agent" : "the reference harness"}`,
     isNumber(informative)
       ? `supply ${String(informative)}/${word(data.tasks)} informative (floor ${String(floor)})`
       : "",

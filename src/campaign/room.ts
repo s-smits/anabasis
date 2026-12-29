@@ -30,10 +30,10 @@ function plainTries(events: readonly LogEvent[], objective: Objective | undefine
   for (const { id, ending, under } of calibrationsOf(events)) {
     const valid = passed({ ending });
     if (valid === null || tries.has(under.task)) continue;
-    const score = valid
-      ? solveScore(judge, objectiveOf(verdicts.get(id)?.checker), marks.get(id)?.share ?? null)
-      : 0;
-    if (score !== null) tries.set(under.task, { solve: id, score });
+    const code = objectiveOf(verdicts.get(id)?.checker);
+    const whole = valid ? solveScore(judge, code, marks.get(id)?.share ?? null) : 0;
+    if (whole === null) continue;
+    tries.set(under.task, { solve: id, score: judge?.code === 0 ? whole : Math.min(whole, code ?? whole) });
   }
   return tries;
 }

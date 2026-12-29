@@ -179,6 +179,27 @@ describe("room for a harness to win", () => {
     expect(c.tried).toEqual(["elsewhere", "room"]);
   });
 
+  it("stops when another model answers every one of three tasks, and sends none of them back", async () => {
+    const c = campaign();
+    c.write("x-1", { a: "unserved", b: "unserved", c: "unserved" });
+    await expect(c.ready()).rejects.toThrow("another model answered all 3 new tasks");
+    expect(c.held()).toEqual(["a", "b", "c"]);
+    const two = campaign();
+    two.write("x-1", { a: "unserved", b: "unserved" });
+    expect(await two.ready()).toBe(true);
+    expect(two.held()).toEqual([]);
+  });
+
+  it("tries a task again whose last attempt ended otherwise than by another model", async () => {
+    const c = campaign();
+    c.write("x-1", { late: ["unserved", "non-result", "non-result", 0.4] });
+    await c.trial("late", "x-1", undefined);
+    await c.trial("late", "x-1", undefined);
+    expect(await c.ready()).toBe(true);
+    expect(c.held()).toEqual(["late"]);
+    expect(c.tried).toHaveLength(4);
+  });
+
   it("leaves the trials out of practice and of every count that prices or reads a comparison", async () => {
     const c = campaign();
     c.write("x-1", { a: 0.5 });

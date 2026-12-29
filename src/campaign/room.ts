@@ -27,6 +27,7 @@ function plainTries(events: readonly LogEvent[], objective: Objective | undefine
   const judge = judgeWeightsFor(objective);
   const [verdicts, marks] = [verdictsOf(events), marksOf(events)];
   const tries = new Map<string, { readonly solve: string; readonly score: number }>();
+  if (!hasScale(objective)) return tries;
   for (const { id, ending, under } of calibrationsOf(events)) {
     const valid = passed({ ending });
     if (valid === null || tries.has(under.task)) continue;

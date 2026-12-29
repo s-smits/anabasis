@@ -173,6 +173,8 @@ describe("room for a harness to win", () => {
     hidden.write("x-1", { dear, edge: { share: 1, code: ROOM.below }, terse });
     expect(await hidden.ready(both, 0)).toBe(true);
     expect(hidden.held()).toEqual(["dear"]);
+    const unscaled: Objective = { quantity: "mass", direction: "lower" };
+    expect(fellShort(read(hidden.log), unscaled).size).toBe(0);
   });
 
   it("leaves the trials out of practice and of every count that prices or reads a comparison", async () => {

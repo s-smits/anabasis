@@ -334,7 +334,9 @@ function chooseTasks({ log, tasks, contract }: Terms, remove: readonly string[])
     const found = matches.filter((t) => eligible.has(t.version));
     if (found.length === 1 && found[0]) {
       if (!short.has(found[0].version)) return found[0];
-      throw new Error(`${id} stays: the plain agent fell short on it. Choose another task.`);
+      throw new Error(
+        `${id} stays: the plain agent fell short on it. If it is flawed, say so when you finish.`,
+      );
     }
     const state = matches.length === 1 && matches[0] ? states.get(matches[0].version) : null;
     throw new Error(

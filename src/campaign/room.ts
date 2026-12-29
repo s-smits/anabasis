@@ -6,7 +6,7 @@ import { calibrationsOf, marksOf, passed, proposalsOf, verdictsOf } from "../ker
 import { ROOM_GATE } from "../kernel/task.ts";
 import { checkCouldNotRun, servedByAnother } from "../kernel/solve.ts";
 import { objectiveOf } from "../kernel/verify.ts";
-import { asString, type JsonObject } from "../meta/json-shape.ts";
+import { asString } from "../meta/json-shape.ts";
 import { asError } from "../meta/process.ts";
 import { pooled } from "../meta/subprocess.ts";
 import { plural } from "../meta/text.ts";
@@ -18,6 +18,7 @@ export type TaskTrial = (version: string, session: string, kill: AbortSignal | u
 export const ROOM = { below: 0.9, solvedShare: 0.25 } as const;
 const GATE = "task.gate";
 const TRIES = 2;
+const SUBSTITUTED = 3;
 
 const hasScale = (objective: Objective | undefined): boolean =>
   judgeWeightsFor(objective) !== undefined ||
@@ -112,9 +113,18 @@ export async function tryWritten(
       return tries.size > 0 || returned.length > 0;
     }
     if (stopped()) return tries.size > 0;
-    const ended = (holds: (ending: JsonObject | null) => boolean) =>
-      new Set(calibrationsOf(events).flatMap(({ ending, under }) => (holds(ending) ? [under.task] : [])));
-    const [crashed, unserved] = [ended(checkCouldNotRun), ended(servedByAnother)];
+    const calibrated = calibrationsOf(events);
+    const crashed = new Set(
+      calibrated.flatMap(({ ending, under }) => (checkCouldNotRun(ending) ? [under.task] : [])),
+    );
+    const latest = new Map(calibrated.map(({ ending, under }) => [under.task, ending]));
+    const unserved = new Set(
+      [...latest].flatMap(([task, ending]) => (servedByAnother(ending) ? [task] : [])),
+    );
+    if (tries.size >= SUBSTITUTED && [...tries.keys()].every((version) => unserved.has(version)))
+      throw new Error(
+        `another model answered all ${String(tries.size)} new tasks in place of the plain agent's`,
+      );
     const spent = open.filter(
       (version) => tries.get(version) === TRIES || (tries.has(version) && unserved.has(version)),
     );

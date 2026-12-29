@@ -16,7 +16,7 @@ import { nextAction } from "../src/campaign/scheduler.ts";
 import { type Draft, draftContentDigest, draftFaults, drafting } from "../src/examiner/draft.ts";
 import { COMMISSION, RULED_OUT } from "../src/examiner/commission.ts";
 import { ASKED, POINTED, systemPrompt } from "../src/examiner/prompt.ts";
-import { taskHistory } from "../src/examiner/record.ts";
+import { referenceTrial, taskHistory } from "../src/examiner/record.ts";
 import { examine, type Session } from "../src/examiner/session.ts";
 import { authoredFaults, departure, frozenChecker } from "../src/kernel/acceptance.ts";
 import { TIE_TOLERANCE } from "../src/kernel/compare.ts";
@@ -47,7 +47,15 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "../src/meta/json-runtime.ts";
-import { asRecord, isString, type JsonObject, type JsonValue, keyIfDefined } from "../src/meta/json-shape.ts";
+import {
+  asNumber,
+  asRecord,
+  isString,
+  type JsonObject,
+  type JsonValue,
+  keyIfDefined,
+  textOf,
+} from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
 import { basename, dirname, join } from "../src/meta/path.ts";
@@ -90,6 +98,11 @@ import { withPoints } from "./helpers/points.ts";
 const OBJECTIVE = { quantity: "mass in kg", direction: "lower" } as const;
 const SOLVER = "claude/claude-opus-5-5";
 const REVIEWER = { model: SOLVER, effort: "low" } as const;
+const POINTS_ONLY = {
+  quantity: "clarity",
+  direction: "higher",
+  items: [{ id: "clarity", kind: "judge", criterion: "Explain each step plainly." }],
+} as const;
 const root = realpathSync(mkdtempSync(join(tmpdir(), "ana-draft-")));
 const STEM = `test-draft-${String(runtimeProcess.pid)}`;
 const campaigns: string[] = [];
@@ -762,6 +775,114 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     expect(nextAction(read(campaignLog(spent)), PROMPTED)).toMatchObject({ move: "end", ending: "exam" });
   });
 
+  const answering = (answer: string) => [
+    ["write", { path: HANDED, content: answer }] as const,
+    ["submit", {}] as const,
+  ];
+  const starting = (
+    name: string,
+    drafts: readonly Draft[],
+    solves: readonly Parameters<typeof scriptedModel>[0][],
+    puts = 1,
+    marker?: AuditorConfig,
+  ) => {
+    const log = campaignLog(name);
+    const tried: (readonly [string, unknown])[] = [];
+    const [openings, audits, left]: [string[], number[], (typeof solves)[number][]] = [[], [], [...solves]];
+    const started = () => read(log).filter(({ kind }) => kind === "solve.started").length;
+    const run = async (id: string, times = puts) =>
+      await runDraft({
+        name,
+        id,
+        tries: 1,
+        examiner: { model: SOLVER, effort: "high" },
+        reviewer: REVIEWER,
+        audit: referee((target) => {
+          audits.push(started());
+          for (const { taskId, files, said } of target.tried ?? []) {
+            tried.push([taskId, { answer: files?.[0]?.text, said }]);
+          }
+          return SOUND_AUDIT;
+        }),
+        scripted: {
+          examiner: scriptedModel([
+            ...Array.from({ length: times }, () => ({
+              wait: async (context: { readonly messages: unknown }) => {
+                openings.push(JSON.stringify(context.messages));
+                return ["draft_exam", draftArgs(drafts[openings.length - 1] ?? SOUND)] as const;
+              },
+            })),
+            ["finish", { note: NOTE }],
+          ]),
+          solver: {
+            model: scriptedModel([]).model,
+            models: () => scriptedModel(left.shift() ?? [{ error: "unscripted solve" }], 4).models(),
+          },
+          ...keyIfDefined("marker", marker),
+        },
+      });
+    return { log, openings, audits, tried, started, run };
+  };
+
+  it("tells the Examiner of a marked draft what its points are for, and marks only valid answers of its trial", async () => {
+    for (const [tag, objective, wantCode, wantMixed] of [
+      ["points-only", POINTS_ONLY, false, false],
+      [
+        "mixed",
+        {
+          quantity: "quality",
+          direction: "higher" as const,
+          scale: "unit" as const,
+          items: [
+            { id: "accuracy", weight: 1 },
+            { id: "clarity", kind: "judge" as const, criterion: "Explain each step plainly." },
+          ],
+        },
+        true,
+        true,
+      ],
+    ] as const) {
+      const laneName = `${STEM}-trial-${tag}`;
+      opened(laneName, false, REVIEWER, true);
+      const laneDraft: Draft = {
+        ...(wantCode ? RUBRIC_DRAFT : SOUND),
+        tasks: withPoints(wantCode ? RUBRIC_DRAFT.tasks : SOUND.tasks),
+        objective,
+      };
+      const laneTrial = starting(laneName, [laneDraft], [answering("12"), answering("18"), answering("24")]);
+      await laneTrial.run("d-1");
+      const [laneTold = ""] = callTexts(laneTrial.log);
+      expect([
+        laneTold.includes(RULED_OUT),
+        laneTold.includes("let the quantity reward a better method further"),
+        laneTold.includes("Drop any point beside the decision"),
+        laneTold.includes("Drop any code item that only repeats figures the points read"),
+      ]).toEqual([true, wantCode, !wantMixed, wantMixed]);
+    }
+    for (const [tag, draft, want] of [
+      ["marked", { ...SOUND, tasks: withPoints(SOUND.tasks), objective: POINTS_ONLY }, ["ex-001", "ex-003"]],
+      ["code", SOUND, []],
+    ] as const) {
+      const markedName = `${STEM}-trial-${tag}`;
+      opened(markedName, false, REVIEWER, true);
+      const answers = [answering("12"), answering("17"), answering("24")];
+      const allMet = [1, 2, 3, 4, 5, 6].map((point) => ({ point, place: HANDED, met: true }));
+      const one = starting(markedName, [draft], answers, 1, {
+        model: scriptedModel([]).model,
+        effort: "low",
+        models: () => scriptedModel([["record_marks", { marks: allMet }]], 4).models(),
+        sleep: async () => {},
+      });
+      await one.run("d-1");
+      const events = read(one.log);
+      expect(events.filter(({ kind }) => kind === "solve.finished")).toHaveLength(3);
+      const marks = events.flatMap(({ kind, data }) =>
+        kind === "referee.marks" ? [`${textOf(data.task)} ${String(asNumber(data.share))}`] : [],
+      );
+      expect(marks.toSorted()).toEqual(want.map((task) => `${task} 1`));
+    }
+  });
+
   it("starts the reference trial by default, once, before the review, and never refuses or spends a draft", async () => {
     const repaired = pythonCheck(
       '_read(given) == str(public["base"] * 6)',
@@ -771,53 +892,6 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     return given
 `,
     );
-    const answering = (answer: string) => [
-      ["write", { path: HANDED, content: answer }] as const,
-      ["submit", {}] as const,
-    ];
-    const starting = (
-      name: string,
-      drafts: readonly Draft[],
-      solves: readonly Parameters<typeof scriptedModel>[0][],
-      puts = 1,
-    ) => {
-      const log = campaignLog(name);
-      const tried: (readonly [string, unknown])[] = [];
-      const [openings, audits, left]: [string[], number[], (typeof solves)[number][]] = [[], [], [...solves]];
-      const started = () => read(log).filter(({ kind }) => kind === "solve.started").length;
-      const run = async (id: string, times = puts) =>
-        await runDraft({
-          name,
-          id,
-          tries: 1,
-          examiner: { model: SOLVER, effort: "high" },
-          reviewer: REVIEWER,
-          audit: referee((target) => {
-            audits.push(started());
-            for (const { taskId, files, said } of target.tried ?? []) {
-              tried.push([taskId, { answer: files?.[0]?.text, said }]);
-            }
-            return SOUND_AUDIT;
-          }),
-          scripted: {
-            examiner: scriptedModel([
-              ...Array.from({ length: times }, () => ({
-                wait: async (context: { readonly messages: unknown }) => {
-                  openings.push(JSON.stringify(context.messages));
-                  return ["draft_exam", draftArgs(drafts[openings.length - 1] ?? SOUND)] as const;
-                },
-              })),
-              ["finish", { note: NOTE }],
-            ]),
-            solver: {
-              model: scriptedModel([]).model,
-              models: () => scriptedModel(left.shift() ?? [{ error: "unscripted solve" }], 4).models(),
-            },
-          },
-        });
-      return { log, openings, audits, tried, started, run };
-    };
-
     const name = `${STEM}-trial`;
     opened(name, false, REVIEWER);
     const trial = starting(
@@ -861,49 +935,6 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
     expect(told).toContain(RULED_OUT);
     expect(told).not.toContain("let the quantity reward a better method further");
     expect(told).not.toContain("Drop any point");
-    for (const [tag, objective, wantCode, wantMixed] of [
-      [
-        "points-only",
-        {
-          quantity: "clarity",
-          direction: "higher" as const,
-          items: [{ id: "clarity", kind: "judge" as const, criterion: "Explain each step plainly." }],
-        },
-        false,
-        false,
-      ],
-      [
-        "mixed",
-        {
-          quantity: "quality",
-          direction: "higher" as const,
-          scale: "unit" as const,
-          items: [
-            { id: "accuracy", weight: 1 },
-            { id: "clarity", kind: "judge" as const, criterion: "Explain each step plainly." },
-          ],
-        },
-        true,
-        true,
-      ],
-    ] as const) {
-      const laneName = `${STEM}-trial-${tag}`;
-      opened(laneName, false, REVIEWER, true);
-      const laneDraft: Draft = {
-        ...(wantCode ? RUBRIC_DRAFT : SOUND),
-        tasks: withPoints(wantCode ? RUBRIC_DRAFT.tasks : SOUND.tasks),
-        objective,
-      };
-      const laneTrial = starting(laneName, [laneDraft], [answering("12"), answering("18"), answering("24")]);
-      await laneTrial.run("d-1");
-      const [laneTold = ""] = callTexts(laneTrial.log);
-      expect([
-        laneTold.includes(RULED_OUT),
-        laneTold.includes("let the quantity reward a better method further"),
-        laneTold.includes("Drop any point beside the decision"),
-        laneTold.includes("Drop any code item that only repeats figures the points read"),
-      ]).toEqual([true, wantCode, !wantMixed, wantMixed]);
-    }
     const second = await trial.run("d-2", 2);
     expect([second.ended, trial.audits, trial.started()]).toEqual(["stands", [3], 3]);
     expect(trial.tried.map(([taskId]) => taskId)).toEqual(["ex-002"]);
@@ -1549,6 +1580,18 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       ["ex-001", true],
       ["ex-002", true],
     ]);
+
+    for (const [share, met, want] of [
+      [1, true, "points 1, 2/2 met; 2 turns"],
+      [0.5, false, "points 0.5, 1/2 met; missed 2 (note.md names no owner); 2 turns"],
+    ] as const) {
+      const marks = [
+        { point: 1, met: true, place: "note.md" },
+        { point: 2, met, place: "note.md names no owner" },
+      ];
+      append(log, "referee.marks", { solve: "c-v1-pass", share, marks });
+      expect(referenceTrial(read(log)).lines.get("ex-001")).toEndWith(want);
+    }
   });
 
   it("supplies the host delivery check on points-only drafts omitting evaluator/checks/reject_controls and enforces hidden.deliverables", async () => {

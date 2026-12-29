@@ -330,6 +330,7 @@ const ratioText = (fresh: number | null, old: number | null): string | null =>
   fresh !== null && old !== null && old > 0 ? `x${(fresh / old).toFixed(2)}` : null;
 
 export function handworkDigest(input: {
+  readonly judged: boolean;
   readonly openVersions: readonly string[];
   readonly practice: ReturnType<typeof practiceRecords>;
   readonly candidateDigest: string | null;
@@ -338,7 +339,8 @@ export function handworkDigest(input: {
   readonly programs: readonly string[];
   readonly modules: readonly string[];
 }): string | null {
-  const { openVersions, practice, candidateDigest, referenceDigest, calls, programs, modules } = input;
+  const { judged, openVersions, practice, candidateDigest, referenceDigest, calls, programs, modules } =
+    input;
   const collect = (digest: string | null) =>
     digest === null
       ? []
@@ -394,16 +396,17 @@ export function handworkDigest(input: {
   ];
   const head =
     cand.length > 0
-      ? `What the Solver still did by hand on open tasks (harness: ${plural(cand.length, "solve")}, reference: ${String(ref.length)}):`
-      : `What the reference Solver did by hand on open tasks (${plural(ref.length, "solve")}):`;
+      ? `How the Solver worked on open tasks (harness: ${plural(cand.length, "solve")}, reference: ${String(ref.length)}):`
+      : `How the reference Solver worked on open tasks (${plural(ref.length, "solve")}):`;
   return [
     head,
-    cand.length > 0
-      ? `- code written: ${kb(candKb ?? 0)} a solve${refKb === null ? "" : `, reference ${kb(refKb)}`}`
-      : `- code written: ${kb(refKb ?? 0)} a solve`,
-    repeatedDefs.length > 0 && `- written again on several tasks: ${repeatedDefs.join(", ")}`,
+    !judged &&
+      (candKb === null
+        ? `- code written: ${kb(refKb ?? 0)} a solve`
+        : `- code written: ${kb(candKb)} a solve${refKb === null ? "" : `, reference ${kb(refKb)}`}`),
+    !judged && repeatedDefs.length > 0 && `- written again on several tasks: ${repeatedDefs.join(", ")}`,
     topWaits.length > 0 && `- longest waits: ${topWaits.join(", ")}`,
-    total > 0 && `- failed calls: ${String(failed)} of ${String(total)}`,
+    `- failed calls: ${String(failed)} of ${String(total)}`,
     toolkitParts.length > 0 && `- your toolkit: ${toolkitParts.join("; ")}`,
   ]
     .filter(isString)
@@ -505,7 +508,7 @@ export function freshReadingSummary(input: {
     tokRatio !== null && `tokens ${tokRatio}${tokSpan}`,
     timeRatio !== null && `time ${timeRatio}`,
     costRatio !== null && `cost ${costRatio}`,
-    handRatio !== null && `code by hand ${handRatio}`,
+    !judged && handRatio !== null && `code by hand ${handRatio}`,
     ...modCounts,
     unimported.length > 0 && `modules not imported: ${unimported.join(", ")}`,
   ].filter(isString);

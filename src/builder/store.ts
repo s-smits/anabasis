@@ -44,7 +44,7 @@ import { basename, dirname, join, relative, resolve } from "../meta/path.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, isString, keyIfDefined } from "../meta/json-shape.ts";
 import { asError, errorMessage } from "../meta/process.ts";
-import { hasText, mean, nonblankLines, plural, pushTo, shortList } from "../meta/text.ts";
+import { hasText, nonblankLines, plural, pushTo, shortList } from "../meta/text.ts";
 import { shellQuote, toolTreeEnv } from "../sandbox/isolation.ts";
 import {
   isBinPath,
@@ -540,7 +540,6 @@ export function comparisonProgramUsageMap(
       const usage = programUsageLine(tries, programs, "Programs run");
       const modules = moduleList.map(({ name }) => name);
       const works = tries.map((list) => handworkOf(list, modules));
-      const writtenKb = mean(works.map((w) => w.writtenBytes));
       const failed = works.reduce((sum, w) => sum + w.failedCalls, 0);
       const total = works.reduce((sum, w) => sum + w.totalCalls, 0);
       const hits = moduleImportsOf(works, modules);
@@ -559,14 +558,13 @@ export function comparisonProgramUsageMap(
         tries.length === 0
           ? null
           : [
-              writtenKb !== null && `code written ${((writtenKb ?? 0) / 1024).toFixed(1)} KB/solve`,
               total > 0 && `failed calls ${String(failed)}/${String(total)}`,
               modUsage.length > 0 && `modules imported: ${modUsage.join(", ")}`,
               unimported.length > 0 && `modules not imported: ${unimported.join(", ")}`,
             ]
               .filter(isString)
               .join("; ");
-      const line = [usage, totals === "" || totals === null ? null : `Handwork totals: ${totals}.`]
+      const line = [usage, totals === "" || totals === null ? null : `Tool use: ${totals}.`]
         .filter(isString)
         .join(" ");
       return line === "" ? [] : [[id, line] as const];

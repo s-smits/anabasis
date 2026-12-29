@@ -337,7 +337,7 @@ function pointsLine({ share, marks }: MarkedAnswer): string {
   const missed = marks.filter(({ met }) => !met);
   const met = `points ${measured(share)}, ${ratio(marks.length - missed.length, marks.length)} met`;
   return missed.length === 0
-    ? `${met}: no point here separates good work from ordinary work`
+    ? met
     : `${met}; missed ${missed.map(({ point, place }) => `${String(point)} (${boundText(place, PLACE_BYTES).text})`).join(", ")}`;
 }
 

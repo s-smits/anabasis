@@ -1,4 +1,4 @@
-import { type Condition, recordCondition, settingId } from "../src/kernel/solves.ts";
+import { type Condition, practiceRan, recordCondition, settingId } from "../src/kernel/solves.ts";
 import { afterAll, describe, expect, it } from "bun:test";
 import {
   createModels,
@@ -31,13 +31,13 @@ import {
   readSolveCalls,
   snapshot,
 } from "../src/builder/store.ts";
-import { freshReadingSummary } from "../src/builder/reading.ts";
+import { freshReadingSummary, handworkDigest } from "../src/builder/reading.ts";
 import { MODE_PROMPTS, sandboxNotice } from "../src/builder/prompt.ts";
 import { affords, BudgetExhausted } from "../src/campaign/opening.ts";
 import { type Bench, listedPractice, PRACTICE_WAIT_SECONDS, practiceLeft } from "../src/builder/tools.ts";
 import { formatKeys, readHarnessFiles, scanTaskLeaks } from "../src/harness/files.ts";
 import type { Contract } from "../src/kernel/contract.ts";
-import { append, type EventKind, read, readCompact } from "../src/kernel/log.ts";
+import { append, type EventKind, eventsOf, read, readCompact } from "../src/kernel/log.ts";
 import { type ControlFile, DELIVERABLES, keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
 import { type Call, traceOf } from "../src/kernel/trace.ts";
 import { latestBuilt, practiceRecords } from "../src/kernel/reports.ts";
@@ -62,6 +62,8 @@ import {
   writeFileSync,
 } from "../src/meta/filesystem.ts";
 import {
+  asRecord,
+  asString,
   isFunction,
   isNumber,
   isString,
@@ -4305,7 +4307,7 @@ describe("harness file checks and practice task mentions", () => {
         logged(at, "solve.finished" as const, { solve: "c-old", ending: { outcome: "pass" } }),
       ];
       const expectedLine =
-        "Programs run: pyrun 1/1 (1 multi-cmd failed call). Help-only: extra-est 1/1. No direct call observed: did-est 0/1. Handwork totals: code written 0.0 KB/solve; failed calls 1/4.";
+        "Programs run: pyrun 1/1 (1 multi-cmd failed call). Help-only: extra-est 1/1. No direct call observed: did-est 0/1. Tool use: failed calls 1/4.";
       const usageOf = (rows: typeof compLog, id: string, fresh: string) => {
         const path = join(compStates, "log.jsonl");
         writeFileSync(path, rows.map((row) => `${JSON.stringify(row)}\n`).join(""));
@@ -4678,7 +4680,40 @@ describe("harness file checks and practice task mentions", () => {
     );
     expect(freshCall?.text).not.toContain("point of");
     expect(freshCall?.text).toContain("Marks vs reference: 1 ahead, 0 behind, 0 level.");
-    expect(openCand?.text).toContain("written again on several tasks: repeat_calc (2 tasks)");
+    const events = s.events();
+    const candidate = asString(
+      eventsOf(events, "condition.recorded")
+        .map(({ event }) => asRecord(event.data.condition)?.harness)
+        .find((harness) => harness !== s.digest),
+    );
+    const ids = practiceRan(events).map(({ id }) => id);
+    const versions = s.request.tasks.map(({ version }) => version);
+    const digestFor = (judged: boolean, candidateDigest = candidate, openVersions = versions) =>
+      handworkDigest({
+        judged,
+        openVersions,
+        practice: practiceRecords(events, candidate, s.digest),
+        candidateDigest,
+        referenceDigest: s.digest,
+        calls: readSolveCalls(s.request.log, ids),
+        programs: ["bare-cli"],
+        modules: ["good_mod"],
+      })?.split("\n");
+    const [marksRead, codeRead] = [digestFor(true), digestFor(false)];
+    expect(codeRead?.filter((line) => marksRead?.includes(line) !== true)).toEqual([
+      expect.stringMatching(/^- code written: \d/u),
+      "- written again on several tasks: repeat_calc (2 tasks)",
+    ]);
+    expect(marksRead?.filter((line) => codeRead?.includes(line) !== true)).toEqual([]);
+    expect(digestFor(false, s.digest, versions.slice(0, 1))?.slice(0, 3)).toEqual([
+      expect.stringMatching(/^How the reference Solver worked on open tasks/u),
+      expect.stringMatching(/^- code written: \d+\.\d KB a solve$/u),
+      "- failed calls: 0 of 3",
+    ]);
+    for (const gone of ["code written", "written again", "by hand"]) {
+      expect(openCand?.text).not.toContain(gone);
+      expect(freshCall?.text).not.toContain(gone);
+    }
     expect(openCand?.text).toContain("module good_mod imported in 2 of 2");
     expect(openCand?.text).toContain("module pkg.a imported in 2 of 2");
     expect(openCand?.text).toContain("module pkg.b imported in 0 of 2");
@@ -4801,6 +4836,31 @@ describe("harness file checks and practice task mentions", () => {
       });
       for (const expected of one.expectHas) expect(out).toContain(expected);
       for (const absent of one.expectLacks) expect(out).not.toContain(absent);
+    }
+    const wrote = (id: string, lines: number): readonly [string, Call[]] => [
+      id,
+      [{ ...bash(id, ""), tool: "write", args: { path: "a.py", content: "x = 1\n".repeat(lines) } }],
+    ];
+    const coded: Contract = { ...contract, objective: { quantity: "cost", direction: "lower" } };
+    for (const [asked, calls, want] of [
+      [coded, new Map([wrote("f-1", 20), wrote("o-1", 10)]), "code by hand x2.00"],
+      [coded, new Map([wrote("f-1", 20)]), null],
+      [contract, new Map([wrote("f-1", 20), wrote("o-1", 10)]), null],
+    ] as const) {
+      const said = freshReadingSummary({
+        digest: "abcdef1234567890",
+        contract: asked,
+        pairs: [pair(1)],
+        solves: new Map(),
+        verdicts: new Map(),
+        marks: new Map(),
+        calls,
+        programUsage: null,
+        modules: [],
+        unimportedOf: () => [],
+        openTokenRatio: null,
+      });
+      expect(/code by hand \S+(?=[;.])/u.exec(said)?.[0] ?? null).toBe(want);
     }
   });
 });

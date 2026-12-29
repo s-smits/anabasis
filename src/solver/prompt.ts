@@ -23,6 +23,7 @@ interface PromptEnvelope {
   readonly capabilities?: HarnessCapabilities | undefined;
   readonly addendum: string;
   readonly environment: string;
+  readonly search: string | null;
 }
 
 export interface SolvePromptContext {
@@ -157,14 +158,12 @@ function harnessCapabilitiesBlock(capabilities: HarnessCapabilities | undefined)
   return null;
 }
 
-type SandboxEnvironmentArgs = Pick<SolvePromptContext, "search"> &
-  (
-    | (Pick<SolvePromptContext, "limits" | "wallSeconds"> & {
-        readonly network?: NetworkReach | undefined;
-        readonly sandboxed?: true | undefined;
-      })
-    | { readonly sandboxed: false }
-  );
+type SandboxEnvironmentArgs =
+  | (Pick<SolvePromptContext, "limits" | "wallSeconds"> & {
+      readonly network?: NetworkReach | undefined;
+      readonly sandboxed?: true | undefined;
+    })
+  | { readonly sandboxed: false };
 
 export function sandboxEnvironment(args: SandboxEnvironmentArgs): string {
   const runtime =
@@ -187,13 +186,7 @@ export function sandboxEnvironment(args: SandboxEnvironmentArgs): string {
           "Nothing a command starts, a background job included, runs on after the command returns.",
           "Sibling solves share this host: cap parallel worker processes (ProcessPoolExecutor, background subshells) to at most $ANA_SOLVE_CPUS workers.",
         ];
-  const web =
-    args.search === null
-      ? []
-      : [
-          `\`${args.search}\` searches the web, whatever the commands can reach. The files hold the case; published standards, methods, definitions, rules and reference figures are on the web.`,
-        ];
-  return [...runtime, ...web].map((fact) => `- ${fact}`).join("\n");
+  return runtime.map((fact) => `- ${fact}`).join("\n");
 }
 
 export const promptEnvelope = ({
@@ -201,6 +194,7 @@ export const promptEnvelope = ({
   capabilities,
   addendum,
   environment: env,
+  search,
 }: PromptEnvelope): string => {
   const capBlock = harnessCapabilitiesBlock(capabilities);
   const guidance =
@@ -209,6 +203,11 @@ export const promptEnvelope = ({
       : " The harness below was built on other tasks of related kinds. Use what helps and leave the rest. Read for yourself the files your conclusion rests on, and if a tool contradicts your own check of them, trust your check. The task’s deliverables, tool permissions, limits and submission rules come before the guide.";
   return [
     "You are an expert coding assistant operating inside pi, a coding agent harness.",
+    ...(search === null
+      ? []
+      : [
+          `<rules>\n- Use ${search} when the work rests on a standard, method, definition, rule or reference figure that the files do not give. Look it up before you build on your memory of it, and name the source where you use it. ${search} works whatever the commands can reach.\n</rules>`,
+        ]),
     `<addendum>\n${addendum}${guidance}\n</addendum>`,
     ...(guide === null
       ? []
@@ -226,6 +225,7 @@ export const systemPrompt = (context: SolvePromptContext): string =>
     capabilities: context.capabilities,
     addendum: duty(context),
     environment: sandboxEnvironment(context),
+    search: context.search,
   });
 
 export const publicView = ({ taskId, family, publicInput }: PublicTask): PublicTask => ({

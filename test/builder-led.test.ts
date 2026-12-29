@@ -1732,6 +1732,7 @@ describe.concurrent("a campaign's endings", () => {
         ...HOST,
         now: () => now,
         sleep: async () => {
+          if (at.length === 0) return;
           now += 2_000_000;
           slept += 1;
         },

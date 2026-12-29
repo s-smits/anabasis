@@ -44,7 +44,7 @@ function openBook(tree: string, home: string, paths: readonly string[], diff: st
   const left = (fault: Fault): Candidate[] => {
     const { passed } = notebook.of(fault);
     const near = marks.candidates(fault.file, fault.fn);
-    const useful = near.filter(({ test }) => !notebook.isPasserBy(fault.file, test));
+    const useful = near.filter(({ test }) => lines !== null || !notebook.isPasserBy(fault.file, test));
     return (useful.length > 0 ? useful : near).filter(({ test }) => !holds(passed.get(test), test, fault));
   };
   const untyped = (fault: Fault) => typed && !holds(notebook.of(fault).passed.get(TYPES), TYPES, fault);

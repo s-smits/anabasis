@@ -1,5 +1,6 @@
 import { calibrationsOf, passed, proposalsOf, ranUnder, recordCondition } from "../src/kernel/solves.ts";
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
+import { getCurrentTools } from "@earendil-works/pi-ai";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { crashedRun, short } from "../src/campaign/admission.ts";
 import { isAblationPaused, pendingSignals } from "../src/campaign/opening.ts";
@@ -1691,7 +1692,13 @@ describe.concurrent("a campaign's endings", () => {
       if (count === 6) return;
 
       const whole = `${name}-whole`;
-      const steady = scripted([{ wait: async () => null }, finish, finish]);
+      const answer: Step = {
+        wait: async (context) =>
+          getCurrentTools(context.messages).some(({ name: tool }) => tool === "finish_review")
+            ? finish
+            : null,
+      };
+      const steady = scripted(Array.from({ length: 6 }, () => answer));
       await harnessBuilder([...(await prepared(whole)), "--moves", "4"], {
         host,
         examine: supplying(count),

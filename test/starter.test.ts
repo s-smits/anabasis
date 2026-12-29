@@ -70,7 +70,9 @@ describe("the Starter and its worked harness", () => {
     expect(HARNESS_ACCOUNT).toContain(EXAMPLE.programs["plan-rota"]);
     expect(HARNESS_ACCOUNT).toContain(EXAMPLE.libraries["rota.py"]);
     expect(HARNESS_ACCOUNT).toContain("chmod +x .toolchain/bin/plan-rota");
-    expect(HARNESS_ACCOUNT).toContain("## A toolkit that grows");
+    expect(HARNESS_ACCOUNT.indexOf(EXAMPLE.guide.trimEnd())).toBeLessThan(
+      HARNESS_ACCOUNT.indexOf(EXAMPLE.libraries["rota.py"].trimEnd()),
+    );
     expect(HARNESS_ACCOUNT).not.toMatch(
       /## Checking the delivery|`\.toolchain\/docs\/`|hook|Build few tools/iu,
     );
@@ -159,12 +161,11 @@ describe("the Starter and its worked harness", () => {
           writeFileSync(join(dirs.home, "limits.json"), JSON.stringify(value));
         const imported = await execute(shell, {
           command: `cd public && python3 - <<'PY'
-from rota import assess, improve, load, plan
+from rota import assess, load, overtime, plan
 limits = load("../limits.json")
 print(sum(hours for hours, cap in assess(load("../rota.json"), limits).values()))
 print(plan(limits) == plan(limits, lambda shift: -shift["hours"]))
-res = improve(limits, start={"assignments": [{"staff": "bo", "shift": "early"}, {"staff": "bo", "shift": "late"}]})
-print(res["over"], res["lower_bound"])
+print(*overtime({"assignments": [{"staff": "bo", "shift": "early"}, {"staff": "bo", "shift": "late"}]}, limits))
 for bad, want in [({"assignments": []}, "uncovered shifts"), ({"assignments": [{"staff": "nope", "shift": "early"}]}, "unknown staff")]:
     try:
         assess(bad, limits)
@@ -173,7 +174,7 @@ for bad, want in [({"assignments": []}, "uncovered shifts"), ({"assignments": [{
         assert want in str(err)
 PY`,
         });
-        expect(said(imported).trim()).toBe("14\nTrue\n0 0");
+        expect(said(imported).trim()).toBe("14\nTrue\n6 0");
         writeFileSync(join(dirs.home, "public", "unrelated.json"), "{");
         expect(readHarnessFiles(example, [], []).campaignRefFiles).toEqual([]);
         expect(said(await run({ limits: "absent.json" }))).toEndWith("Command exited with code 2");

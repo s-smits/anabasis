@@ -113,6 +113,13 @@ describe("the solver's system prompt", () => {
     expect(prompt).toContain("built on other tasks of related kinds");
     expect(prompt).toContain("trust your check");
     expect(prompt).not.toContain("before writing custom code");
+    const tools = caps({ programs: ["a"], programIndex: [{ name: "a", summary: null }] });
+    for (const guide of [null, "# How this is done well"])
+      for (const capabilities of [undefined, caps(), tools]) {
+        const told = systemPrompt({ ...TOLD, guide, capabilities });
+        expect(told.includes("at the moment it names")).toBe(guide !== null);
+        expect(told.includes("Use the tools that help")).toBe(capabilities === tools);
+      }
 
     const libOnly = systemPrompt({
       ...TOLD,

@@ -14,7 +14,13 @@ import {
   seedSavedHarnesses,
   snapshot,
 } from "#src/builder/store.ts";
-import { type Bench, PRACTICE_FAULT, practiceFeedback, traceTool } from "#src/builder/tools.ts";
+import {
+  type Bench,
+  PRACTICE_FAULT,
+  practiceFeedback,
+  referenceWork,
+  traceTool,
+} from "#src/builder/tools.ts";
 import {
   comparisonsOf,
   crashedRun,
@@ -626,8 +632,9 @@ export function campaignTools(
     return {
       start: async () => {
         await review(c, b, "after");
+        const work = await referenceWork(b);
         const start = startsExaminer ? await startBackgroundExaminer(c, b, undefined) : null;
-        return [builderAdvice(c.log), start].filter(Boolean).join("\n\n");
+        return [builderAdvice(c.log), start, work].filter(Boolean).join("\n\n");
       },
       tools: [compare],
       waitForProvider: (reason) =>

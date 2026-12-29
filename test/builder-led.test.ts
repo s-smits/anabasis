@@ -311,7 +311,9 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     };
     const ending = await harnessBuilder([...seeded(name), ...FLAGS, "--solve-minutes", "7"], seats);
     expect(ending).toMatchObject({ move: "end", ending: "finished", code: "finished" });
-    expect(looks.before).toBe(0);
+    const practised = of(name, "solve.started").filter(({ comparison }) => comparison === undefined);
+    expect(practised).not.toHaveLength(0);
+    expect(looks.before).toBe(practised.length);
     expect(looks.during).toBeGreaterThan(0);
     expect(sessions.map(({ id, minutes }) => [id, minutes])).toEqual([
       ["x-1", 7],
@@ -856,6 +858,7 @@ describe.concurrent("live Builder and Examiner coordination", () => {
               : IDLE,
           ),
           solve: async (...args) => {
+            if (of(resumeName, COMPARED).length === 0) return by.solve(...args);
             if (cut) throw new Error("PRIVATE-COMPARISON-FAULT check-product t-1");
             if (of(resumeName, "campaign.word").length === 0) {
               const counted = of(resumeName, EXAMINED).length + of(resumeName, REPORTED).length;
@@ -1125,7 +1128,7 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
       return {
         ...seat,
         solve: async (...args) => {
-          heldSolves += 1;
+          if (of(held.name, "build.turn").length > 0) heldSolves += 1;
           return seat.solve(...args);
         },
       };
@@ -1727,6 +1730,7 @@ describe.concurrent("a campaign's endings", () => {
       ]),
       host: {
         ...HOST,
+        load: () => 0,
         sleep: async (ms) => {
           slept.push(ms);
         },
@@ -2108,6 +2112,37 @@ describe.concurrent("a campaign's endings", () => {
     await runCompareCase("after-exam");
   });
 
+  it("ends on a host fault in the reference's first practice before the Builder takes a turn", async () => {
+    const name = `${STEM}-first-practice-fault`;
+    const seats = winning();
+    const ending = await harnessBuilder([...seeded(name), ...FLAGS], {
+      seated: (campaign, given) => ({
+        ...seats(campaign, given),
+        solve: () => Promise.reject(new Error("host sandbox broke")),
+      }),
+    });
+    expect(ending).toMatchObject({ move: "end", ending: "environment" });
+    expect(capturedJsonStringify(ending)).toContain("host sandbox broke");
+    expect(of(name, "build.started")).toHaveLength(1);
+    expect(of(name, "build.turn")).toEqual([]);
+  });
+
+  it("has the reference try the open tasks first only where the budget holds a solve for each", async () => {
+    const tried = async (stem: string, dollars: number) => {
+      const name = `${STEM}-first-practice-${stem}`;
+      await harnessBuilder([...seeded(name), ...FLAGS, "--budget", String(dollars), "--reserve", "1"], {
+        seated: builderScript(winning(), IDLE),
+      });
+      const open = of(name, "build.started")[0]?.tasks;
+      expect(of(name, "build.turn")).not.toEqual([]);
+      return { open: Array.isArray(open) ? open.length : 0, solves: of(name, "solve.started").length };
+    };
+    const { open } = await tried("ample", 100);
+    expect(open).toBeGreaterThan(1);
+    expect(await tried("exact", open)).toEqual({ open, solves: open });
+    expect(await tried("short", open - 1)).toEqual({ open, solves: 0 });
+  });
+
   it("pauses cleanly on --ablation after 2 comparisons with no ending or wall leak, and resumes the same Builder and its workspace", async () => {
     const name = `${STEM}-ablation`;
     const baseFlags = [...(await prepared(name)), "--patience", "6", "--ablation"];
@@ -2122,6 +2157,11 @@ describe.concurrent("a campaign's endings", () => {
       examine: examWriter,
     });
     expect(first.move).not.toBe("end");
+    const practised = () =>
+      of(name, "solve.started").flatMap(({ comparison, task }) => (comparison === undefined ? [task] : []));
+    const baseline = practised();
+    expect(baseline).not.toHaveLength(0);
+    expect(new Set(baseline).size).toBe(baseline.length);
     expect(of(name, REPORTED)).toHaveLength(2);
     expect(of(name, CALLED).filter(({ tool }) => tool === "compare")).toHaveLength(2);
     expect(of(name, EXAMINED).every(({ ended }) => ended !== "killed")).toBe(true);
@@ -2151,6 +2191,8 @@ describe.concurrent("a campaign's endings", () => {
     });
     expect(resumed).toMatchObject({ move: "end", ending: "finished" });
     expect(isAblationPaused(logOf(name))).toBe(false);
+    expect(practised()).toEqual(baseline);
+    expect(history.split("The reference has tried each open task once for you")).toHaveLength(2);
     expect(history).toContain("Ablation edit 1");
     expect(history).toContain("Ablation edit 2");
     expect(history).not.toContain("Ablation edit 3");

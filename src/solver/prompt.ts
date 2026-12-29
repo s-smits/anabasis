@@ -200,7 +200,7 @@ export const promptEnvelope = ({
   const guidance =
     guide === null && capBlock === null
       ? ""
-      : " The harness below was built on other tasks of related kinds. Use what helps and leave the rest. Read for yourself the files your conclusion rests on, and if a tool contradicts your own check of them, trust your check. The task’s deliverables, tool permissions, limits and submission rules come before the guide.";
+      : ` What follows was built on other tasks of related kinds.${guide === null ? "" : " The guide says where such work goes wrong: keep each line beside the task at the moment it names, and pass over one that does not fit."}${capBlock === null ? "" : " Use the tools that help and leave the rest."} Read for yourself the files your conclusion rests on, and if a tool contradicts your own check of them, trust your check. The task’s deliverables, tool permissions, limits and submission rules come before the guide.`;
   return [
     "You are an expert coding assistant operating inside pi, a coding agent harness.",
     ...(search === null

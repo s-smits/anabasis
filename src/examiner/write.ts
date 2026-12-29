@@ -81,6 +81,7 @@ interface Terms {
   readonly budget: SolveBudget | null;
   readonly verify: Verifier | null;
   readonly requireWitness?: boolean | undefined;
+  readonly written?: () => void;
 }
 
 interface Desk {
@@ -348,18 +349,24 @@ function newTries(desk: Desk): string[] {
   });
 }
 
-function chooseTasks({ log, tasks, contract }: Terms, remove: readonly string[]) {
+function chooseTasks(
+  { request: { log, tasks, contract }, held: own, heard }: Desk,
+  remove: readonly string[],
+) {
   const events = readExaminerEvents(log, CALL_KINDS);
   requireBetweenDraws(events);
   const { held, states } = taskSets(events);
   const [eligible, proposals] = [new Set(held), proposalsOf(events)];
   const byId = Map.groupBy(proposals, (t) => t.taskId);
   const short = fellShort(events, contract.objective);
-  const removed = remove.map((id) => {
+  const wentBack = ({ version }: { readonly version: string }) =>
+    own.includes(version) && !heard.has(version) && states.get(version) === "refused";
+  const removed = remove.flatMap((id) => {
     const matches = byId.get(id) ?? [];
     const found = matches.filter((t) => eligible.has(t.version));
+    if (found.length === 0 && matches.some(wentBack)) return [];
     if (found.length === 1 && found[0]) {
-      if (!short.has(found[0].version)) return found[0];
+      if (!short.has(found[0].version)) return [found[0]];
       throw new Error(
         `${id} stays: the plain agent fell short on it. If it is flawed, say so when you finish.`,
       );
@@ -398,7 +405,7 @@ function updateTaskset(desk: Desk): AgentTool {
         const signal = combinedSignal(desk.stop, context.abortSignal);
         signal.throwIfAborted();
         const { log, id: session } = desk.request;
-        const { removed, releasedInputs } = chooseTasks(desk.request, remove);
+        const { removed, releasedInputs } = chooseTasks(desk, remove);
         let evaluated: EvaluatedDraft[];
         const priorPending = new Set(desk.pending.keys());
         const instances = add.map((given) => takeProposed(desk, given, releasedInputs));
@@ -434,6 +441,7 @@ function updateTaskset(desk: Desk): AgentTool {
             lines.push(`Kept ${named} unchanged because some additions failed.`);
           }
         }
+        desk.request.written?.();
         const health = desk.refreshOpening();
         lines.push(
           `${String(desk.proposed)} proposed in this session (room for ${String(room(desk))} more).`,

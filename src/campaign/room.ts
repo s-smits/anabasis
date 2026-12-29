@@ -72,18 +72,21 @@ export async function tryWritten(
     target,
     trial,
     concurrency,
+    leaving,
   }: {
     readonly log: string;
     readonly objective: Objective | undefined;
     readonly target: number;
     readonly trial: TaskTrial | undefined;
     readonly concurrency: number;
+    readonly leaving?: () => boolean;
   },
   kill?: AbortSignal,
 ): Promise<boolean> {
   if (trial === undefined || !hasScale(objective)) return false;
-  const stopped = () => kill?.aborted === true || !affords(log, 1);
+  const stopped = () => kill?.aborted === true || leaving?.() === true || !affords(log, 1);
   const tries = new Map<string, number>();
+  let returned = false;
   let cause: Error | undefined;
   const attempt = async (version: string, session: string | null) => {
     if (stopped()) return;
@@ -103,15 +106,14 @@ export async function tryWritten(
       append(log, GATE, { version, gate: ROOM_GATE, outcome: "refused", reason });
       append(log, "task.state", { version, state: "refused", session: asString(writer.get(version)) });
     };
-    if (open.length === 0) {
-      const returned = solvedByPlain(events, objective, target);
-      for (const { version, score } of returned)
-        refuse(
-          version,
-          `No room: the plain agent, with no harness, already does this work well (${score.toFixed(2)} of 1 on its first try)`,
-        );
-      return tries.size > 0 || returned.length > 0;
+    for (const { version, score } of solvedByPlain(events, objective, target)) {
+      returned = true;
+      refuse(
+        version,
+        `No room: the plain agent, with no harness, already does this work well (${score.toFixed(2)} of 1 on its first try)`,
+      );
     }
+    if (open.length === 0) return tries.size > 0 || returned;
     if (stopped()) return tries.size > 0;
     const calibrated = calibrationsOf(events);
     const crashed = new Set(

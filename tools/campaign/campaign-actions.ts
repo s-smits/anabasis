@@ -260,7 +260,6 @@ function launchExamPass(c: CampaignContext, b: Bench, passTurn: Turn, passDec: S
             opened: resolve,
             turning: () => {
               halted(c, b);
-              req.turning?.();
             },
           },
           wall && { ...wall, sharedDir: syncExamShared(c, passTurn.events) },

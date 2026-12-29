@@ -180,6 +180,35 @@ describe("room for a harness to win", () => {
     expect(fellShort(read(hidden.log), unscaled).size).toBe(0);
   });
 
+  it("starts no further try once its session has ended, and leaves the rest to the host", async () => {
+    const c = campaign();
+    // SAFETY: tryingBeside reads the log and the objective of a campaign, and no more.
+    const made = { log: c.log, contract: { objective: CODE } } as unknown as Campaign;
+    const beside = tryingBeside(made, { named: { limits: { concurrency: 1 } }, target: 4 }, c.trial);
+    c.write("x-1", many("hard-", 3, 0.3));
+    beside.look();
+    await beside.settled();
+    beside.look();
+    await beside.settled();
+    expect(c.tried).toEqual(["hard-0"]);
+    expect(await c.ready()).toBe(true);
+    expect(c.tried).toEqual(["hard-0", "hard-1", "hard-2"]);
+  });
+
+  it("sends an easy task back while another waits for its try", async () => {
+    const c = campaign();
+    c.write("x-1", { first: 1, second: 0.4 });
+    const waiting = c.trial;
+    const seen: (readonly unknown[])[] = [];
+    const trial: TaskTrial = async (version, session, kill) => {
+      if (version === "third") seen.push(c.held());
+      await waiting(version, session, kill);
+      if (version === "first") c.write("x-1", { third: 0.2 });
+    };
+    await tryWritten({ log: c.log, objective: CODE, target: 0, concurrency: 2, trial });
+    expect(seen).toEqual([["second", "third"]]);
+  });
+
   it("sets a task aside after one try that another model answered, and goes on with the rest", async () => {
     const c = campaign();
     c.write("x-1", { elsewhere: "unserved", room: 0.4 });
@@ -215,17 +244,20 @@ describe("room for a harness to win", () => {
     // SAFETY: tryingBeside reads the log and the objective of a campaign, and no more.
     const made = { log: c.log, contract: { objective: CODE } } as unknown as Campaign;
     const setting = { named: { limits: { concurrency: 2 } }, target: 4 };
+    const until = async (done: () => boolean) => {
+      while (!done()) await Bun.sleep(2);
+    };
     const beside = tryingBeside(made, setting, c.trial);
-    await beside.settled();
     c.write("x-1", { ...many("easy-", 2, 1), hard: 0.3 });
     for (let look = 0; look < 3; look += 1) beside.look();
     c.write("x-1", { late: 0.2 });
-    await beside.settled();
+    await until(() => c.tried.length === 4 && c.held().length === 3);
     expect(c.tried.toSorted()).toEqual(["easy-0", "easy-1", "hard", "late"]);
     expect(c.held().toSorted()).toEqual(["easy-0", "hard", "late"]);
     c.write("x-1", { silent: "non-result" });
     beside.look();
-    await beside.settled();
+    await until(() => c.tried.length === 6);
+    await Bun.sleep(20);
     beside.look();
     await beside.settled();
     expect(c.tried.filter((version) => version === "silent")).toHaveLength(2);

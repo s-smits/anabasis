@@ -104,7 +104,7 @@ export async function runExamine(input: {
       ...keyIfDefined("externalWebSearch", opening?.externalWebSearch),
       ...keyIfDefined("resumeWith", forked?.resumeWith),
       ...keyIfDefined("kill", kill),
-      ...keyIfDefined("turning", tries?.look),
+      ...keyIfDefined("written", tries?.look),
     },
     {
       repoRoot: REPO,

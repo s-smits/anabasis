@@ -1,7 +1,7 @@
 import { solveScore } from "../kernel/compare.ts";
 import type { Objective } from "../kernel/contract.ts";
 import { append, type LogEvent, readCompact, TRACE_KINDS } from "../kernel/log.ts";
-import { pendingDecision, poolOf } from "../kernel/reports.ts";
+import { poolOf } from "../kernel/reports.ts";
 import { calibrationsOf, marksOf, passed, proposalsOf, verdictsOf } from "../kernel/solves.ts";
 import { ROOM_GATE } from "../kernel/task.ts";
 import { checkCouldNotRun, servedByAnother } from "../kernel/solve.ts";
@@ -50,8 +50,7 @@ export const fellShort = (
     ),
   );
 
-const newTasks = (events: readonly LogEvent[]): readonly string[] =>
-  pendingDecision(events) === null ? [] : poolOf(events).frontier;
+const newTasks = (events: readonly LogEvent[]): readonly string[] => poolOf(events).frontier;
 
 function solvedByPlain(events: readonly LogEvent[], objective: Objective | undefined, target: number) {
   const tries = plainTries(events, objective);

@@ -1,7 +1,7 @@
 import { unadmitted } from "../kernel/acceptance.ts";
 import { poweredFloor } from "../kernel/compare.ts";
 import { eventsOf, type LogEvent } from "../kernel/log.ts";
-import { freshPractice, INTERRUPTED, pendingDecision, poolOf } from "../kernel/reports.ts";
+import { freshPractice, INTERRUPTED, lastReports, pendingDecision, poolOf } from "../kernel/reports.ts";
 import { nonRetryableProvider } from "../kernel/solve.ts";
 import { taskSets } from "../kernel/task.ts";
 import { asArray, isString, numberOf, textOf } from "../meta/json-shape.ts";
@@ -68,7 +68,7 @@ export function nextAction(events: readonly LogEvent[], plan: Plan): ScheduledAc
 
 function idleSessions({ events }: CampaignState) {
   const since = Math.max(
-    pendingDecision(events)?.after ?? -1,
+    lastReports(events).at(-1)?.index ?? -1,
     eventsOf(events, "campaign.ended").at(-1)?.index ?? -1,
   );
   const sets = taskSets(events);
@@ -267,17 +267,18 @@ function requestedTasks(state: CampaignState): Move | null {
     : null;
 }
 
-const shortBy = ({ plan: { wanted }, supply, events }: CampaignState): number =>
-  pendingDecision(events) === null
-    ? 0
-    : Math.max(0, Math.max(wanted.target, poweredFloor(wanted.level, wanted.target)) - supply.held);
+const shortBy = ({ plan: { wanted }, supply }: CampaignState): number =>
+  Math.max(0, Math.max(wanted.target, poweredFloor(wanted.level, wanted.target)) - supply.held);
+
+const supplied = ({ plan: { wanted }, supply }: CampaignState): boolean =>
+  supply.held >= poweredFloor(wanted.level, wanted.target);
 
 function decision(state: CampaignState): Move | null {
   const pair = pendingDecision(state.events);
   if (pair === null) return null;
   const asked = requestedTasks(state);
   if (asked !== null) return asked;
-  if (state.supply.held < poweredFloor(state.plan.wanted.level, state.plan.wanted.target))
+  if (!supplied(state))
     return examine(
       state,
       `write ${plural(shortBy(state), "new task")} for the frozen candidate and incumbent`,
@@ -289,6 +290,11 @@ function decision(state: CampaignState): Move | null {
     why: `decide promotion on ${plural(state.supply.held, "newly written task")}`,
   };
 }
+
+const beside = (state: CampaignState): Move | null =>
+  supplied(state)
+    ? null
+    : examine(state, `write ${plural(shortBy(state), "new task")} while the Builder works`);
 
 function tasks(state: CampaignState): Move | null {
   const { events, plan, supply, all } = state;
@@ -302,7 +308,13 @@ function tasks(state: CampaignState): Move | null {
     return examine(state, "no evaluation tasks exist yet");
   if ((all.length === 0 || supply.released === 0) && freshPractice(events, plan.practice ?? 0).length > 0)
     return { move: "prepare", why: "initial practice tasks are still held: releasing them" };
-  return requestedTasks(state);
+  const more = beside(state);
+  return requestedTasks(state) ?? (more?.move === "end" && pendingPromotion(state) === null ? more : null);
+}
+
+export function besideBuild(events: readonly LogEvent[], plan: Plan): ScheduledAction | null {
+  const named = beside(campaignState(events, plan));
+  return named?.move === "examine" ? { ...named, code: "beside" } : null;
 }
 
 export const tasksToAskFor = (events: readonly LogEvent[], plan: Plan): number =>

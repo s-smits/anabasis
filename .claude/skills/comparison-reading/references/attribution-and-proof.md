@@ -14,7 +14,7 @@ A `step` (`isSignificant`, `wilcoxonP`/`signTestP` in `src/kernel/compare.ts`) i
 
 Before claiming a gain anywhere, state these three reads in order and name any that is missing:
 1. **Outside, against the plain agent of the same sitting:** `bun run runs bench --store <dir>` scores finished reads at `$0`. A new read is paid and needs the operator's word. Built harnesses are ahead in few outside pairs (`docs/plan.md`), so an inside step on its own is a lead.
-2. **The fresh pair inside:** wins, losses and level tasks on work written after the candidate was frozen (`reading.ts`). Older logs mix in tasks that selected the harness. There, quote the unseen split of `starter-reads.ts` alone: across 49 such checks, confirmations fell from 23 to 10 without the selecting tasks.
+2. **The fresh pair inside:** wins, losses and level tasks on work the Builder never saw (`reading.ts`). Older logs mix in tasks that selected the harness. There, quote the unseen split of `starter-reads.ts` alone: across 49 such checks, confirmations fell from 23 to 10 without the selecting tasks.
 3. **What decided it (`decidedBy`):** validity, code or marks (logged as `judge`). A step that rests on marks alone is a reader's opinion until outside work moves too.
 
 Also state the **worst case**, with every quarantined or unruled task counted against the candidate, and whether the step survives.

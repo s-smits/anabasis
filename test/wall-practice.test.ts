@@ -73,7 +73,7 @@ const event = (kind: EventKind, data: JsonObject): LogEvent => ({
   data,
 });
 const heldOut = (version: string) => [
-  event("task.proposed", { version, taskId: version }),
+  event("task.proposed", { version, taskId: version, session: "x-w" }),
   event("task.gate", { version, gate: 1, outcome: "passed" }),
 ];
 
@@ -767,9 +767,10 @@ describe("practice after a comparison", () => {
   ) => [
     event("campaign.opened", { freshIncumbent: true, starter: REFERENCE }),
     ...Object.entries(FAMILIES).flatMap(([version, family]) => [
-      event("task.proposed", { version, taskId: version, family }),
+      event("task.proposed", { version, taskId: version, family, session: "x-w" }),
       event("task.gate", { version, gate: 1, outcome: "passed" }),
     ]),
+    event("comparison.started", { session: "g-1", old: REFERENCE, fresh: OTHER, tasks: versions }),
     ...versions.flatMap((task) => [
       ...solved("g-1", task, REFERENCE, task === refused ? "PF" : "PP", reference[task] ?? full),
       ...solved("g-1", task, OTHER, "PP", other[task] ?? full),
@@ -789,8 +790,8 @@ describe("practice after a comparison", () => {
   ];
   const picked = (log: readonly LogEvent[], practice = 6) => freshPractice(log, practice).toSorted();
 
-  it("releases every task of the comparison, whatever either side scored on it", () => {
-    const every = Object.keys(FAMILIES).toSorted();
+  it("releases every task of the comparison and no other, whatever either side scored on it", () => {
+    const every = versions.toSorted();
     const room = { b1: [0.7, 0.8] };
     expect(picked(comparedOnce(room), 0)).toEqual([]);
     for (const log of [
@@ -803,11 +804,19 @@ describe("practice after a comparison", () => {
       expect(picked(log)).toEqual(every);
   });
 
-  it("releases every task written while no candidate waits", () => {
+  it("releases the opening examples before any comparison, and never a task that waits for one", () => {
     const log = comparedOnce({ b1: [0.7, 0.8] });
-    const opening = log.slice(0, 1 + 2 * Object.keys(FAMILIES).length);
-    expect(picked(opening)).toEqual(Object.keys(FAMILIES).toSorted());
-    expect(picked([...log, ...heldOut("asked")])).toEqual(["asked", ...Object.keys(FAMILIES)].toSorted());
+    const written = log.slice(0, 1 + 2 * Object.keys(FAMILIES).length);
+    const examples = ["e1", "e2"].flatMap((version) => [
+      event("task.proposed", { version, taskId: version, family: version }),
+      event("task.gate", { version, gate: 1, outcome: "passed" }),
+    ]);
+    expect(picked(written)).toEqual([]);
+    expect(picked([...written, ...examples])).toEqual(["e1", "e2"]);
+    expect(poolOf([...written, ...examples]).frontier).toEqual(Object.keys(FAMILIES));
+    const after = [...log, ...heldOut("asked")];
+    expect(picked(after)).toEqual(versions.toSorted());
+    expect(poolOf(after).frontier).toEqual(["spare", "asked"]);
   });
 
   it("leaves what an earlier comparison kept back out of practice", () => {
@@ -816,9 +825,10 @@ describe("practice after a comparison", () => {
     const report = first.at(-1)?.data ?? {};
     const second = [
       ...["d1", "d2"].flatMap((version) => [
-        event("task.proposed", { version, taskId: version, family: version }),
+        event("task.proposed", { version, taskId: version, family: version, session: "x-w" }),
         event("task.gate", { version, gate: 1, outcome: "passed" }),
       ]),
+      event("comparison.started", { session: "g-2", old: REFERENCE, fresh: OTHER, tasks: ["d1", "d2"] }),
       ...["d1", "d2"].flatMap((task) => [
         ...solved("g-2", task, REFERENCE, "PP", task === "d1" ? [0.6, 0.6] : full),
         ...solved("g-2", task, OTHER, "PP", full),
@@ -960,7 +970,7 @@ describe("what practice tells the Builder", () => {
         const version = taskVersion(task);
         versionToId.set(version, `${family}:${taskId}`);
         events.push(
-          event("task.proposed", { version, taskId, family, task }),
+          event("task.proposed", { version, taskId, family, task, session: "x-w" }),
           event("task.gate", { version, gate: 1, outcome: "passed" }),
         );
       }
@@ -1208,7 +1218,7 @@ describe("what practice tells the Builder", () => {
         const version = taskVersion(task);
         idByVersion.set(version, taskId);
         events.push(
-          event("task.proposed", { version, taskId, family, task }),
+          event("task.proposed", { version, taskId, family, task, session: "x-w" }),
           event("task.gate", { version, gate: 1, outcome: "passed" }),
         );
       }
@@ -1469,7 +1479,7 @@ describe("what practice tells the Builder", () => {
             };
             const version = taskVersion(task);
             idByVersion.set(version, taskId);
-            append(log, "task.proposed", { version, taskId, family, task });
+            append(log, "task.proposed", { version, taskId, family, task, session: "x-w" });
             append(log, "task.gate", { version, gate: 1, outcome: "passed" });
           }
           const drawn = scoredSet(read(log), 8, pubSeed).tasks;
@@ -1729,10 +1739,16 @@ it("releases the same tasks after a comparison, whichever of them a ruling is st
       event("campaign.opened", { starter: REFERENCE, freshIncumbent: true }),
       event("build.checkpoint", { session: "b-1", harness: OTHER, incumbent: REFERENCE }),
       ...names.flatMap((version) => [
-        event("task.proposed", { version, taskId: version }),
+        event("task.proposed", { version, taskId: version, session: "x-w" }),
         event("task.gate", { version, gate: 1, outcome: "passed" }),
       ]),
-      event("comparison.started", { session: "g-1", starter: REFERENCE, old: REFERENCE, fresh: OTHER }),
+      event("comparison.started", {
+        session: "g-1",
+        starter: REFERENCE,
+        old: REFERENCE,
+        fresh: OTHER,
+        tasks: names,
+      }),
       ...names.flatMap((version, at) =>
         [REFERENCE, OTHER].flatMap((harness) => {
           const condition = conditionOf(version, harness);

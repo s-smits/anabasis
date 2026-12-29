@@ -43,7 +43,6 @@ import {
 import { type Cap, MAX_STALLED_ROUNDS, opponentOf, pendingDecision } from "#src/kernel/reports.ts";
 import { nonRetryableProvider } from "#src/kernel/solve.ts";
 import { SIZE } from "#src/kernel/compare.ts";
-import { heldAtGate } from "#src/kernel/task.ts";
 import { mkdirSync, readFileSync, statSync } from "#src/meta/filesystem.ts";
 import {
   asRecord,
@@ -380,8 +379,6 @@ const OPTIONS = Object.fromEntries(
 
 const OPENED = "campaign.opened";
 export const MOVED = "campaign.move";
-export const LED = "led";
-export const CHOSE = "the Builder's own move in its campaign conversation";
 const SCRIPTED = "claude/claude-opus-5-5";
 
 export const moved = (
@@ -693,46 +690,8 @@ export function turnOf({ log, values, opening, seats, held, campaign }: TurnSour
   };
 }
 
-const EXAM_DONE: ReadonlySet<unknown> = new Set(["stands", "finished", "supplied"]);
-const EXAM_END: Readonly<Record<string, string>> = {
-  crashed: "crashed",
-  killed: "was stopped",
-  stopped: "was stopped",
-};
-
 export const minutesFrom = (from: string | undefined, to = new Date().toISOString()) =>
   plural(
     from === undefined ? 0 : Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 60_000)),
     "minute",
   );
-
-export function examinedLine(
-  ev: readonly LogEvent[],
-  writing: string | undefined,
-  now?: string,
-): string | null {
-  const begun = ev.findLast(
-    ({ kind, data }) => kind === MOVED && data.move === "examine" && isString(data.session),
-  )?.data.session;
-  if (!isString(begun)) return null;
-  const ended = eventsOf(ev, "exam.finished").findLast(({ event }) => event.data.session === begun)?.event
-    .data;
-  if (begun === writing || ended === undefined) {
-    const started = eventsOf(ev, "exam.started").find(({ event }) => event.data.session === begun);
-    const held = plural(
-      started === undefined
-        ? 0
-        : eventsOf(ev, "task.gate").filter(
-            ({ index, event }) => index > started.index && heldAtGate(event.data.outcome),
-          ).length,
-      "task",
-    );
-    return begun === writing
-      ? `Examiner session ${begun} is writing beside this conversation, ${minutesFrom(started?.event.at, now)}, and has had ${held} admitted so far.`
-      : `Examiner session ${begun} stopped with the run of the campaign that began it, and had ${held} admitted.`;
-  }
-  const label = EXAM_DONE.has(ended.ended)
-    ? "ended whole"
-    : (EXAM_END[textOf(ended.ended)] ?? "ended at its limits");
-  return `Examiner session ${begun} ${label}, and had ${plural(Array.isArray(ended.held) ? ended.held.length : 0, "task")} admitted.`;
-}

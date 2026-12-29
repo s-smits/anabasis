@@ -227,18 +227,18 @@ describe("a campaign", () => {
     expect(ungated(campaign, read(campaign.log)).map((task) => task.taskId)).toEqual(
       TASKS.map((task) => task.taskId),
     );
-    const summary = ["0 held out, 8 released for practice", ...sizeLines(0, DEFAULT_LEVEL)].join("\n");
+    const summary = ["1 held out, 7 released for practice", ...sizeLines(1, DEFAULT_LEVEL)].join("\n");
     const [proposed, ...lines] = (await prepare()).split("\n");
     expect(proposed).toBe("7 of the pack's tasks proposed: 7 held out, 0 refused");
     expect(lines[0]).toBe(
       `${TASKS[0]?.taskId ?? ""}: an accepted answer passes today's verifier, so a valid answer to it is on record`,
     );
     expect(
-      lines.slice(1, 9).every((line) => line.endsWith(": released for practice, and no longer scored")),
+      lines.slice(1, 8).every((line) => line.endsWith(": released for practice, and no longer scored")),
     ).toBe(true);
-    expect(lines.slice(9).join("\n")).toBe(summary);
+    expect(lines.slice(8).join("\n")).toBe(summary);
     const sets = taskSets(read(campaign.log));
-    expect([sets.held.length, sets.released.length]).toEqual([0, 8]);
+    expect([sets.held, sets.released.length]).toEqual([[extra], 7]);
     expect([...sets.held, ...sets.released].toSorted()).toEqual([...versions, extra].toSorted());
     const packages = campaign.packages();
     expect(packages.get(extra)).toMatchObject({ taskId: "x-1-001", hidden: { seed: 1 }, ruleIds: ["R1"] });
@@ -403,6 +403,7 @@ describe("a campaign", () => {
         3,
         [
           ["build.checkpoint", pair],
+          ["comparison.started", { ...reported, tasks: ["a", "b", "c"] }],
           ["comparison.reported", reported],
         ],
         ["a", "b", "c"],
@@ -414,7 +415,7 @@ describe("a campaign", () => {
       append(log, "campaign.opened", { freshIncumbent: true, starter: "ref" });
       for (const version of ["a", "b", "c"]) {
         const task = { taskId: version, family: `family ${version}`, publicInput: {}, hidden: null };
-        append(log, "task.proposed", { version, taskId: version, session: "x-1", task });
+        append(log, "task.proposed", { version, taskId: version, task });
         append(log, "task.gate", { version, gate: 1, outcome: "passed" });
       }
       for (const [kind, data] of after) append(log, kind, data);
@@ -866,7 +867,12 @@ describe("the judged comparison's reserve", () => {
     append(campaign.log, "contract.frozen", { contract: contractHash(campaign.contract), checks: "k" });
     const admit = (task: (typeof pool)[number]) => {
       const version = taskVersion(campaign.pack(task));
-      append(campaign.log, "task.proposed", { version, family: task.family, taskId: task.taskId });
+      append(campaign.log, "task.proposed", {
+        version,
+        family: task.family,
+        taskId: task.taskId,
+        session: "x-1",
+      });
       append(campaign.log, "task.gate", { version, outcome: "passed", gate: 1 });
       return version;
     };

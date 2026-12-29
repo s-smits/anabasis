@@ -31,7 +31,7 @@ import {
 } from "#src/campaign/admission.ts";
 import { startOf } from "#src/campaign/comparison.ts";
 import { boundedPause, draftRecord, type Opening, pendingSignals } from "#src/campaign/opening.ts";
-import { CRASHES_IN_A_ROW, nextAction } from "#src/campaign/scheduler.ts";
+import { besideBuild, CRASHES_IN_A_ROW, nextAction } from "#src/campaign/scheduler.ts";
 import { campaignOf, isTalliedComparison } from "#src/campaign/summary.ts";
 import { conversing, examine } from "#src/examiner/session.ts";
 import { openHarness } from "#src/harness/programs.ts";
@@ -50,7 +50,6 @@ import {
   freshPractice,
   maxStalledRoundsOf,
   pendingDecision,
-  poolOf,
   practiceSplit,
   promoted as promotedOf,
 } from "#src/kernel/reports.ts";
@@ -59,7 +58,7 @@ import { taskSets } from "#src/kernel/task.ts";
 import { comparisonToolErrors, isHighToolErrorRate } from "#src/kernel/trace.ts";
 import { asString, isString, keyIfDefined } from "#src/meta/json-shape.ts";
 import { dirname, join } from "#src/meta/path.ts";
-import { errorMessage } from "#src/meta/process.ts";
+import { asError, errorMessage } from "#src/meta/process.ts";
 import { plural } from "#src/meta/text.ts";
 import { endingWith, text, tool } from "#src/tools/answer.ts";
 import { runExamine } from "../eval/examine.ts";
@@ -67,11 +66,8 @@ import { type AskedSetting, REFERENCE, resolveCheckpoint } from "./campaign.ts";
 import {
   awaitsOperator,
   checkAblationPause,
-  CHOSE,
   comparisonOf,
-  examinedLine,
   examinerRun,
-  LED,
   minutesFrom,
   moved,
   nextId,
@@ -113,7 +109,9 @@ export interface CampaignContext {
   used: number;
   readonly began: number;
   failed: { readonly move: string; readonly why: string } | null;
-  examining?: { session: string; readonly done: Promise<void>; awaited?: boolean } | null;
+  readonly over: AbortController;
+  examining?: boolean;
+  supplying?: Promise<void> | null;
   releasing?: Promise<void>;
   examiner?: ReturnType<typeof conversing>;
   examSharedTasks?: ReturnType<typeof releasedPractice>;
@@ -132,15 +130,6 @@ const failMove = (c: CampaignContext, b: Bench, move: string, error: unknown) =>
 };
 const isEndingMove = (m: ScheduledAction["move"]) => m === "end" || m === "promote";
 
-async function examEnded(c: CampaignContext, b: Bench): Promise<void> {
-  const { examining } = c;
-  if (examining == null) return;
-  examining.awaited = true;
-  halted(c, b);
-  c.seats.onExamWait?.();
-  await b.within(() => examining.done);
-}
-
 function actionTurn(c: CampaignContext) {
   let turn = turnOf(c);
   const words = pendingSignals(turn.events).filter(({ kind }) => kind === "budget");
@@ -151,11 +140,17 @@ function actionTurn(c: CampaignContext) {
   return { turn, decided: nextAction(turn.events, turn.plan) };
 }
 
+function supplyTurn(c: CampaignContext) {
+  const { turn, decided } = actionTurn(c);
+  const beside = decided.move === "build" ? besideBuild(turn.events, turn.plan) : null;
+  return { turn, decided: beside ?? decided };
+}
+
 function halted(c: CampaignContext, b: Bench) {
   const reading = actionTurn(c);
   const { move } = reading.decided;
   if (
-    (c.used >= c.maxMoves && c.examining == null) ||
+    (c.used >= c.maxMoves && c.examining !== true) ||
     move === "end" ||
     (move === "promote" && c.opening.attended)
   )
@@ -164,7 +159,7 @@ function halted(c: CampaignContext, b: Bench) {
 }
 
 const statusOf = (c: CampaignContext, b: Bench, omit = false) =>
-  formatCampaignStatus(halted(c, b).turn, c.examining?.session, undefined, omit);
+  formatCampaignStatus(halted(c, b).turn, omit);
 
 function syncExamShared(c: CampaignContext, events: readonly LogEvent[]): string {
   const dir = join(dirname(c.log), "exam-shared");
@@ -223,101 +218,64 @@ async function practiceWaitNotice(before: readonly LogEvent[], after: readonly L
     : [...updates, "Review the updates or call compare again to measure harness/ as it stands."].join("\n");
 }
 
-function launchExamPass(c: CampaignContext, b: Bench, passTurn: Turn, passDec: ScheduledAction) {
+type Writing = Extract<ScheduledAction, { move: "examine" }>;
+
+async function examPass(
+  c: CampaignContext,
+  b: Bench,
+  { turn: passTurn, decided: passDec }: { readonly turn: Turn; readonly decided: Writing },
+  kill: AbortSignal,
+): Promise<void> {
   const id = nextId(passTurn.events, "x");
   const { examiner: ex, tasks } = examinerRun(passTurn, id, "write");
-  const named = passDec.move === "examine";
-  const code = named ? passDec.code : LED;
   c.used += 1;
-  moved(
-    c.log,
-    { move: "examine", code, why: named ? passDec.why : CHOSE },
-    {
-      session: id,
-      ...keyIfDefined("answers", named && passDec.answers !== undefined ? [...passDec.answers] : undefined),
-    },
-  );
-  const { promise: onRecord, resolve } = Promise.withResolvers<void>();
+  moved(c.log, passDec, { session: id, ...keyIfDefined("answers", passDec.answers?.slice()) });
   const examiner = c.examiner ?? conversing(c.seats.examine ?? examine);
   c.examiner = examiner;
-  const kill =
-    b.request.kill === undefined ? b.halt.signal : AbortSignal.any([b.halt.signal, b.request.kill]);
   const tries = tryingBeside(c.campaign, c.setting, b.request.tryTask, kill);
-  const write = async () => {
-    await runExamine({
-      campaign: c.campaign,
-      setting: c.setting,
-      id,
-      examiner: ex,
-      tasks,
-      requireWitness: c.seats.examine === undefined,
-      kill,
-      tries,
-      session: (req, wall) =>
-        examiner.session(
-          {
-            ...req,
-            opened: resolve,
-            turning: () => {
-              halted(c, b);
-            },
+  await runExamine({
+    campaign: c.campaign,
+    setting: c.setting,
+    id,
+    examiner: ex,
+    tasks,
+    requireWitness: c.seats.examine === undefined,
+    kill,
+    tries,
+    session: (req, wall) =>
+      examiner.session(
+        {
+          ...req,
+          turning: () => {
+            halted(c, b);
           },
-          wall && { ...wall, sharedDir: syncExamShared(c, passTurn.events) },
-        ),
-    });
-    await refreshCampaign(c, b);
-  };
-  const work = write();
-  return { session: id, work, onRecord };
+        },
+        wall && { ...wall, sharedDir: syncExamShared(c, passTurn.events) },
+      ),
+  });
 }
 
-const anySignal = (...signals: readonly (AbortSignal | undefined)[]): AbortSignal | undefined => {
-  const active = signals.filter((s): s is AbortSignal => s !== undefined);
-  return active.length <= 1 ? active[0] : AbortSignal.any(active);
-};
-
-async function startBackgroundExaminer(c: CampaignContext, b: Bench, signal: AbortSignal | undefined) {
-  if (!hasExaminerSeat(c) || c.examining != null || spent(c, b) || signal?.aborted === true) return null;
-  const { turn, decided } = actionTurn(c);
-  if (decided.move === "end" || boundedPause(turn.events, c.began)) return null;
-  const beforeCount = countLogLines(c.log);
-  const startKill = anySignal(signal, b.halt.signal, b.request.kill);
-  const loopKill = anySignal(b.halt.signal, b.request.kill);
-  const pass = launchExamPass(c, b, turn, decided);
+async function examined(
+  c: CampaignContext,
+  b: Bench,
+  asked: { readonly turn: Turn; readonly decided: Writing },
+  kill: AbortSignal,
+): Promise<boolean> {
+  const session = nextId(asked.turn.events, "x");
+  c.examining = true;
   try {
-    await Promise.race([pass.work, pass.onRecord]);
+    await examPass(c, b, asked, kill);
+    halted(c, b);
+    await waitCrashed(c.log, c.seats.host, kill);
+    const ended = eventsOf(turnOf(c).events, "exam.finished").at(-1)?.event.data;
+    return ended?.session === session && ended.ended !== "killed" && ended.ended !== "stopped";
   } catch (error) {
-    if (
-      await waitedFor(c.log, error, c.seats.host, { ...keyIfDefined("kill", startKill), exam: pass.session })
-    )
-      return "The provider or network ended Examiner, and the host waited it out.";
-    if (startKill?.aborted === true) return STOPPED;
-    if (countLogLines(c.log) <= beforeCount + 1) return "The host could not start Examiner.";
-    failMove(c, b, "examine", error);
-    return "The host could not complete Examiner. The campaign has been stopped.";
+    if (await waitedFor(c.log, error, c.seats.host, { kill, exam: session })) return true;
+    if (!kill.aborted) failMove(c, b, "examine", error);
+    return false;
+  } finally {
+    c.examining = false;
   }
-  const done = (async () => {
-    try {
-      await pass.work;
-      halted(c, b);
-      await waitCrashed(c.log, c.seats.host, loopKill);
-      await releasePendingPractice(c, `Examiner session ${pass.session} beside the conversation ended`, b);
-    } catch (error) {
-      if (
-        await waitedFor(c.log, error, c.seats.host, { ...keyIfDefined("kill", loopKill), exam: pass.session })
-      )
-        return;
-      if (loopKill?.aborted === true) return;
-      failMove(c, b, "examine", error);
-    } finally {
-      const awaited = c.examining?.awaited === true;
-      c.examining = null;
-      if (!awaited && c.failed === null && !b.halt.signal.aborted)
-        await b.steer(`Background Examiner finished:\n${statusOf(c, b)}`);
-    }
-  })();
-  c.examining = { session: pass.session, done };
-  return `Examiner session ${pass.session} is writing tasks beside this conversation.`;
 }
 
 export function releasePendingPractice(c: CampaignContext, cause: string, b?: Bench): Promise<boolean> {
@@ -358,8 +316,12 @@ async function candidateOf(
   }
 }
 
-const live = (c: CampaignContext, b: Bench, signal: AbortSignal | undefined) =>
-  signal?.aborted !== true && c.failed === null && b.fatal === null;
+const live = (c: CampaignContext, b: Bench, signal?: AbortSignal) =>
+  signal?.aborted !== true &&
+  !b.kill.aborted &&
+  !c.over.signal.aborted &&
+  c.failed === null &&
+  b.fatal === null;
 
 async function freezePair(
   c: CampaignContext,
@@ -374,7 +336,6 @@ async function freezePair(
     const named = await candidateOf(c, b, turn.events, signal);
     return "refused" in named ? null : { events: turn.events, digest: named.digest };
   };
-  await examEnded(c, b);
   const asked = await candidate();
   if (asked === null) return null;
   await review(c, b, "before", asked.digest);
@@ -390,30 +351,73 @@ async function freezePair(
   return notice;
 }
 
-async function attacked(c: CampaignContext, b: Bench): Promise<boolean> {
+async function attacked(c: CampaignContext, b: Bench, kill: AbortSignal): Promise<boolean> {
+  const { tryTask, reviewTasks } = b.request;
+  const heeding =
+    <A extends readonly unknown[], R>(work: (...args: A) => Promise<R>) =>
+    (...args: A) => {
+      halted(c, b);
+      return work(...args);
+    };
   try {
-    return !spent(c, b) && (await readyNewTasks(c.campaign, c.setting, b.request, b.kill));
+    return await readyNewTasks(
+      c.campaign,
+      c.setting,
+      { tryTask: tryTask && heeding(tryTask), reviewTasks: reviewTasks && heeding(reviewTasks) },
+      kill,
+    );
   } catch (error) {
-    failMove(c, b, "compare", error);
+    if (await waitedFor(c.log, asError(error).cause ?? error, c.seats.host, { kill })) return true;
+    if (!kill.aborted) failMove(c, b, "examine", error);
     return false;
   }
 }
 
-async function supplyPair(c: CampaignContext, b: Bench, signal: AbortSignal | undefined) {
-  while (live(c, b, signal)) {
-    const { turn, decided } = actionTurn(c);
-    if (pendingDecision(turn.events) === null || boundedPause(turn.events, c.began)) return;
-    if (decided.move !== "examine" && (decided.move !== "compare" || decided.id !== undefined)) return;
-    if (c.examining == null) {
-      if (await attacked(c, b)) continue;
-      if (decided.move === "compare" || spent(c, b) || c.used + 1 >= c.maxMoves) return;
-      if ((await startBackgroundExaminer(c, b, signal)) === null) return;
-    }
-    await examEnded(c, b);
-    const last = eventsOf(turnOf(c).events, "exam.finished").at(-1);
-    if (last === undefined || last.index < turn.events.length) return;
-    if (last.event.data.ended === "killed" || last.event.data.ended === "stopped") return;
+async function supply(c: CampaignContext, b: Bench): Promise<void> {
+  const kill = AbortSignal.any([b.kill, c.over.signal]);
+  const { host } = c.seats;
+  while (live(c, b) && !spent(c, b)) {
+    if (boundedPause(readCompact(c.log, TRACE_KINDS), c.began)) return;
+    if (await waitPaused(c.log, c.began, c.campaign.limits.wallSeconds, { host, signal: kill })) continue;
+    const { turn, decided } = supplyTurn(c);
+    if (
+      !["build", "examine"].includes(decided.move) &&
+      (decided.move !== "compare" || decided.id !== undefined)
+    )
+      return;
+    if (await attacked(c, b, kill)) continue;
+    if (decided.move !== "examine" || !hasExaminerSeat(c) || c.used + 1 >= c.maxMoves) return;
+    if (!(await examined(c, b, { turn, decided }, kill))) return;
   }
+}
+
+function keepSupplied(c: CampaignContext, b: Bench): void {
+  if (c.supplying != null || !live(c, b)) return;
+  c.supplying = supply(c, b)
+    .catch((error: unknown) => {
+      failMove(c, b, "examine", error);
+    })
+    .finally(() => {
+      c.supplying = null;
+    });
+}
+
+async function supplyPair(c: CampaignContext, b: Bench, signal: AbortSignal | undefined) {
+  if (!live(c, b, signal) || pendingDecision(turnOf(c).events) === null) return;
+  if (c.examining === true) c.seats.onExamWait?.();
+  const supplied = (async () => {
+    await c.supplying;
+    if (live(c, b, signal)) keepSupplied(c, b);
+    await c.supplying;
+  })();
+  const { promise: left, resolve } = Promise.withResolvers<void>();
+  const leave = () => {
+    resolve();
+  };
+  signal?.addEventListener("abort", leave, { once: true });
+  if (signal?.aborted === true) leave();
+  await Promise.race([supplied, left]);
+  signal?.removeEventListener("abort", leave);
 }
 
 async function applyPendingPromotions(c: CampaignContext, b: Bench): Promise<string[]> {
@@ -425,14 +429,11 @@ async function applyPendingPromotions(c: CampaignContext, b: Bench): Promise<str
     console.log(awaitsOperator(c.values.name ?? "", decided.harness));
     return [];
   }
-  await examEnded(c, b);
-  const owed = actionTurn(c).decided;
-  if (!canSettle(owed)) return [];
   c.used += 1;
-  await promoteMade(c.log, owed);
+  await promoteMade(c.log, decided);
   await refreshCampaign(c, b);
   return [
-    `Harness ${short(owed.harness)} read a step against the reference, and the host has made it the campaign's reference.`,
+    `Harness ${short(decided.harness)} read a step against the reference, and the host has made it the campaign's reference.`,
   ];
 }
 
@@ -474,7 +475,7 @@ async function review(c: CampaignContext, b: Bench, place: "before" | "after", c
   );
 }
 
-async function settleCompare(c: CampaignContext, b: Bench, id: string, signal: AbortSignal | undefined) {
+async function settleCompare(c: CampaignContext, b: Bench, id: string) {
   const ev = readCompact(c.log, COMPARE_SKIP);
   const step = campaignOf(ev).steps.findLast((e) => e.id === id);
   const tallied = isTalliedComparison(step);
@@ -482,7 +483,7 @@ async function settleCompare(c: CampaignContext, b: Bench, id: string, signal: A
   const fmt = (e: number, n: number) =>
     n === 0 ? "0/0" : `${String(e)}/${String(n)} (${String(Math.round((100 * e) / n))}%)`;
   const promoted = await applyPendingPromotions(c, b);
-  let [examNote, practiceNote]: [string | null, string | null] = [null, null];
+  let practiceNote: string | null = null;
   const released = await releasePendingPractice(c, `comparison ${id} reported`, b);
   await refreshCampaign(c, b);
   if (released)
@@ -493,11 +494,8 @@ async function settleCompare(c: CampaignContext, b: Bench, id: string, signal: A
   const pauseHit =
     checkAblationPause(c.log, c.values) !== null || boundedPause(readCompact(c.log, TRACE_KINDS), c.began);
   if (!pauseHit) await review(c, b, "after");
-  const { move } = actionTurn(c).decided;
-  if (move !== "end" && pauseHit) {
-    await examEnded(c, b);
-    b.halt.abort();
-  } else if (move === "examine") examNote = await startBackgroundExaminer(c, b, signal);
+  if (!pauseHit) keepSupplied(c, b);
+  else if (actionTurn(c).decided.move !== "end") b.halt.abort();
   const started = startOf(ev, id);
   const digest = asString(started?.fresh);
   const errs =
@@ -519,7 +517,6 @@ async function settleCompare(c: CampaignContext, b: Bench, id: string, signal: A
     ...promoted,
     practiceNote,
     builderAdvice(c.log) || null,
-    examNote,
   ]
     .filter(isString)
     .join("\n");
@@ -586,7 +583,7 @@ async function runCompare(c: CampaignContext, b: Bench, signal: AbortSignal | un
         });
         done.resolve();
         await waitCrashed(c.log, host);
-        return text(await settleCompare(c, b, built.session, signal));
+        return text(await settleCompare(c, b, built.session));
       } catch (error) {
         if (error instanceof Refused && atPause()) return halt();
         if (await waitedFor(c.log, error, host, { ...keyIfDefined("kill", signal), build: b.request.id }))
@@ -614,10 +611,7 @@ export function builderAdvice(log: string): string {
   return pending === "" ? "" : `Practice Auditor:\n${pending}`;
 }
 
-export function campaignTools(
-  c: CampaignContext,
-  startsExaminer = false,
-): NonNullable<BuildRequest["campaign"]> {
+export function campaignTools(c: CampaignContext): NonNullable<BuildRequest["campaign"]> {
   return (b) => {
     let comparing = false;
     const compare = endingWith(
@@ -642,8 +636,8 @@ export function campaignTools(
       start: async () => {
         await review(c, b, "after");
         const work = await referenceWork(b);
-        const start = startsExaminer ? await startBackgroundExaminer(c, b, undefined) : null;
-        return [builderAdvice(c.log), start, work].filter(Boolean).join("\n\n");
+        keepSupplied(c, b);
+        return [builderAdvice(c.log), work].filter(Boolean).join("\n\n");
       },
       tools: [compare],
       waitForProvider: (reason) =>
@@ -655,7 +649,8 @@ export function campaignTools(
         halted(c, b);
       },
       closing: async () => {
-        await examEnded(c, b);
+        c.over.abort();
+        await c.supplying;
         await c.examiner?.close();
       },
       unmeasured: async (digest) => {
@@ -668,8 +663,7 @@ export function campaignTools(
             ? "harness/ is the harness last promoted, and no step past it has been tried."
             : null;
         if (readAgainst(ev, digest, ref)) return null;
-        const w = c.examining?.session;
-        return `No comparison has read harness/ as it stands against the reference, and finish leaves it unmeasured.${w === undefined ? "" : ` Examiner session ${w} is still writing tasks beside this conversation, and finish waits for it to end.`}`;
+        return "No comparison has read harness/ as it stands against the reference, and finish leaves it unmeasured.";
       },
     };
   };
@@ -677,11 +671,8 @@ export function campaignTools(
 
 export function formatCampaignStatus(
   { events: ev, plan: { left } }: Pick<Turn, "events" | "plan">,
-  writing: string | undefined,
-  now?: string,
   omitBudget = false,
 ): string {
-  const pool = poolOf(ev);
   const tallies = formatComparisonHistory(campaignOf(ev).steps);
   const draft = draftRecord(ev);
   const deliv =
@@ -696,7 +687,7 @@ export function formatCampaignStatus(
   };
   const { count } = crashedRun(ev);
   return [
-    `Campaign facts: ${plural(pool.held, "held-out task")}, ${plural(pool.released, "practice task")}.`,
+    `Campaign facts: ${plural(taskSets(ev).released.length, "practice task")}.`,
     deliv !== null &&
       deliv.verdicts > 0 &&
       deliv.withFiles === 0 &&
@@ -707,7 +698,6 @@ export function formatCampaignStatus(
     tallies.length === 0
       ? "No comparison has a tally yet."
       : `${plural(tallies.length, "comparison")} with a tally; the last:\n${tallies.at(-1) ?? ""}`,
-    examinedLine(ev, writing, now),
     last &&
       `Comparison ${last.id} ${last.reported === null ? "has run" : "took"} ${elapsed(last)} and billed ${billedParts(ev, last.id).comparison.toFixed(2)} dollars.`,
     `Comparisons without a step since the last promotion: ${String(stopRule(ev).sinceStep)} of the patience's ${String(maxStalledRoundsOf(ev))}.`,

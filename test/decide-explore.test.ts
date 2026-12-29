@@ -22,7 +22,7 @@ import {
   releasedFamiliesOf,
 } from "../src/kernel/reports.ts";
 import { taskSets } from "../src/kernel/task.ts";
-import { isString, type JsonObject, keyIfDefined } from "../src/meta/json-shape.ts";
+import { asStrings, isString, type JsonObject, keyIfDefined } from "../src/meta/json-shape.ts";
 import { tallied } from "./helpers/tally.ts";
 
 type Counts = readonly [number, number, number];
@@ -61,10 +61,11 @@ const READINGS: readonly [Reading, Reading, Reading, Reading, Reading] = [
   { reading: "not-scored", tally: [0, 0, 0], old: [0, 0, 0], fresh: [0, 0, 0] },
 ];
 const event = (kind: EventKind, data: JsonObject): LogEvent => ({ at: AT, kind, data });
-const heldOut = (version: string) => [
-  event("task.proposed", { version, taskId: version }),
+const example = (version: string, written: JsonObject = {}) => [
+  event("task.proposed", { version, taskId: version, ...written }),
   event("task.gate", { version, gate: 1, outcome: "passed" }),
 ];
+const heldOut = (version: string) => example(version, { session: "x-w" });
 const frozenPair = (events: readonly LogEvent[], harness: string) =>
   event(CHECKPOINT_EVENT, { session: `b-${harness}`, harness, incumbent: referenceOf(events) ?? STARTER });
 
@@ -76,7 +77,17 @@ function compared(
 ) {
   const session = id ?? `g${String(events.length)}`;
   const started =
-    id === undefined ? [event("comparison.started", { session, old, fresh, starter: STARTER })] : [];
+    id === undefined
+      ? [
+          event("comparison.started", {
+            session,
+            old,
+            fresh,
+            starter: STARTER,
+            tasks: poolOf(events).frontier,
+          }),
+        ]
+      : [];
   return readings.map(({ reading, tally, old: oldValid, fresh: freshValid }) => [
     ...started,
     event(REPORTED_EVENT, {
@@ -151,7 +162,7 @@ function answers(events: readonly LogEvent[], move: ScheduledAction, plan: Plan)
 const reportsOf = (events: readonly LogEvent[]) =>
   events.flatMap(({ kind, data }, at) =>
     kind === REPORTED_EVENT && isString(data.old) && isString(data.fresh)
-      ? [{ at, old: data.old, fresh: data.fresh, reading: data.reading }]
+      ? [{ at, session: data.session, old: data.old, fresh: data.fresh, reading: data.reading }]
       : [],
   );
 
@@ -232,7 +243,11 @@ function explore(start: readonly LogEvent[], plan: Plan, depth: number): State[]
   return seen;
 }
 
-const OPENED = [READ, FROZEN, ...Array.from({ length: 8 }, (_, at) => `v${String(at)}`).flatMap(heldOut)];
+const OPENED = [
+  READ,
+  FROZEN,
+  ...Array.from({ length: 8 }, (_, at) => `v${String(at)}`).flatMap((version) => example(version)),
+];
 const PAIRED = [...OPENED, frozenPair([], "h1")];
 const WRITTEN = [...PAIRED, ...Array.from({ length: 8 }, (_, at) => `w${String(at)}`).flatMap(heldOut)];
 const firstReading = (reading: Reading) =>
@@ -258,7 +273,7 @@ const STARTS: readonly { name: string; start: readonly LogEvent[]; plan: Plan; d
     name: "a task gated right after a promotion",
     start: [
       ...PROMOTED.slice(0, -1),
-      event("task.proposed", { version: "late", taskId: "late" }),
+      event("task.proposed", { version: "late", taskId: "late", session: "x-w" }),
       ...PROMOTED.slice(-1),
       event("task.gate", { version: "late", gate: 1, outcome: "passed" }),
     ],
@@ -433,12 +448,21 @@ describe("the decision table, searched", () => {
       const { held } = taskSets(events);
       const pool = poolOf(events);
       frontier += pool.frontier.length;
-      const pair = pendingDecision(events)?.after ?? -1;
       const written = new Set(
-        events.flatMap(({ kind, data }, at) => (kind === "task.proposed" && at > pair ? [data.version] : [])),
+        events.flatMap(({ kind, data }) =>
+          kind === "task.proposed" && data.session !== undefined ? [data.version] : [],
+        ),
+      );
+      const read = new Set(reportsOf(events).map(({ session }) => session));
+      const spentTasks = new Set(
+        events.flatMap(({ kind, data }) =>
+          kind === "comparison.started" && read.has(data.session) ? asStrings(data.tasks) : [],
+        ),
       );
       expect(pool.frontier).toEqual(
-        held.filter((task) => written.has(task) && !pool.awaitingReview.includes(task)),
+        held.filter(
+          (task) => written.has(task) && !spentTasks.has(task) && !pool.awaitingReview.includes(task),
+        ),
       );
     }
     expect(frontier).toBeGreaterThan(0);
@@ -480,8 +504,8 @@ describe("the decision table, searched", () => {
     const frozen = event(CHECKPOINT_EVENT, { harness: "h1", incumbent: STARTER });
     const report = (old: string, fresh: string) =>
       event(REPORTED_EVENT, { session: "g-1", old, fresh, scored: null, versions: [] });
-    const until = [opened, ...heldOut("early"), frozen];
-    const pair = { after: 3, old: STARTER, fresh: "h1" };
+    const until = [opened, ...example("early"), ...heldOut("beside"), frozen];
+    const pair = { after: 5, old: STARTER, fresh: "h1" };
     for (const [later, waits] of [
       [[], pair],
       [[event(CHECKPOINT_EVENT, { harness: "h2" })], pair],
@@ -494,8 +518,8 @@ describe("the decision table, searched", () => {
     ] as const) {
       const events = [...until, ...later, ...heldOut("late")];
       expect(pendingDecision(events)).toEqual(waits);
-      expect(poolOf(events).frontier).toEqual(waits === null ? ["early", "late"] : ["late"]);
-      expect(poolOf(events, pair.after).frontier).toEqual([]);
+      expect(poolOf(events).frontier).toEqual(["beside", "late"]);
+      expect(poolOf(events, pair.after).frontier).toEqual(["beside"]);
     }
     expect(pendingDecision([opened, report(STARTER, "h1")])).toBeNull();
     expect(pendingDecision([report(STARTER, "h1"), frozen])).not.toBeNull();
@@ -788,8 +812,13 @@ describe("the decision table, searched", () => {
 
   it("compares a frozen pair once >= floor tasks exist and keeps incumbentOnly promotions free of automatic starter reversion", () => {
     const freshPlan = { ...PLAN, wanted: { ...PLAN.wanted, target: 20 } };
-    const admitTask = (v: string): LogEvent[] => [
-      event("task.proposed", { version: v, taskId: v, family: `fam-${v}` }),
+    const admitTask = (v: string, session?: string): LogEvent[] => [
+      event("task.proposed", {
+        version: v,
+        taskId: v,
+        family: `fam-${v}`,
+        ...keyIfDefined("session", session),
+      }),
       event("task.gate", { version: v, gate: 1, outcome: "passed" }),
     ];
     const base: LogEvent[] = [
@@ -809,7 +838,7 @@ describe("the decision table, searched", () => {
     const frozen: LogEvent[] = [
       ...base,
       event(CHECKPOINT_EVENT, { session: "b-1", harness: "h1", incumbent: STARTER }),
-      ...p1Tasks.flatMap(admitTask),
+      ...p1Tasks.flatMap((version) => admitTask(version, "x-2")),
       event("exam.finished", { session: "x-2", ended: "finished", held: p1Tasks }),
     ];
     expect(nextAction(frozen, freshPlan)).toMatchObject({
@@ -870,7 +899,7 @@ describe("the decision table, searched", () => {
       confirmed: false,
     });
     expect(nextAction(twoPromos, freshPlan)).toMatchObject({ move: "build" });
-    expect(tasksToAskFor(base, { ...freshPlan, practice: 4 })).toBe(0);
+    expect(tasksToAskFor(base, { ...freshPlan, practice: 4 })).toBe(20);
     const closedComp = (id: string, over: JsonObject = {}) => [
       event("comparison.started", {
         session: id,

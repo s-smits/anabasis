@@ -29,7 +29,6 @@ import {
   familyConcentration,
   lastReports,
   pairsReported,
-  pendingDecision,
   poolOf,
   referenceSideOf,
   releasedFamiliesOf,
@@ -507,7 +506,6 @@ function buildContext(events: readonly LogEvent[]) {
   const standing = standingOf(events) ?? starterIn(events);
   return {
     events,
-    drawing: pendingDecision(events) !== null,
     drafts,
     proposals,
     states,
@@ -570,7 +568,7 @@ function collectTaskRows(
     const state = states.get(version);
     const inFrontier = state === "held" && frontier.has(version);
     if (inFrontier) heldFamilies.push(family);
-    if (inFrontier || (ctx.drawing && state === "held")) heldIdByVersion.set(version, taskId);
+    if (state === "held") heldIdByVersion.set(version, taskId);
     if (state === "refused" || compared?.has(version) === false) continue;
     const [ans, fault, flaggedReason] = [answered.get(version), faulted.get(taskId), flagged.get(version)];
     const block: keyof typeof BLOCKS =
@@ -597,7 +595,7 @@ function collectTaskRows(
       taskId,
       family,
       state: state ?? UNK,
-      ...keyIfDefined("inDrawPool", ctx.drawing ? inFrontier : undefined),
+      inDrawPool: inFrontier,
       outcome: heading,
       feasible: pool.referenceFeasible.has(version),
       turns: ans?.turns ?? [],
@@ -620,7 +618,7 @@ function supplyHealthLines(
   const ready = pool.frontier.length;
   const request =
     ready < target
-      ? "Write fresh tasks for the frozen candidate."
+      ? "Write fresh tasks for the next comparison."
       : "Target met, and now the best part! Read all tasks again as a quick, capable colleague would. Which new kind of work could they finish in full without one hard thought, and which returning job could they hand in carelessly without a loss? Replace the weakest with `update_taskset` while proposals are left, then call `finish`.";
   const highVariance = [...heldIdByVersion].flatMap(([v, id]) =>
     pool.outcomes.get(v) === "reference-all" && ctx.answered.get(v)?.spread === true ? [id] : [],
@@ -629,9 +627,7 @@ function supplyHealthLines(
   const unseen = [...ctx.states].filter(([v, state]) => state === "held" && !pool.outcomes.has(v)).length;
   return keep([
     `${String(pool.held)} held, ${String(unseen)} without a recorded outcome, ${String(pool.released)} in practice.`,
-    ctx.drawing
-      ? `${String(ready)} of ${plural(target, "new task")} ready. ${request}`
-      : "Write new tasks. No harness is frozen yet, so they serve practice only.",
+    `${String(ready)} of ${plural(target, "new task")} ready. ${request}`,
     highVariance.length > 0 &&
       `High-variance held (${String(highVariance.length)}): ${highVariance.join(", ")}.`,
     conc.concentrated &&

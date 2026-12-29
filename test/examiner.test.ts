@@ -476,7 +476,7 @@ function admissionSaid(text: JsonValue | undefined): (string | number | null)[][
       return line === "" ||
         line.includes("proposed in this session (room for ") ||
         /^\d+ held, /u.test(line) ||
-        line.startsWith("Write new tasks. ") ||
+        /^\d+ of \d+ new tasks? ready\. /u.test(line) ||
         line.startsWith("Draft limit reached ")
         ? []
         : [["", "", null]];

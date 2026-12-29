@@ -48,7 +48,7 @@ const AT = "2026-10-10T00:00:00.000Z";
 const event = (kind: EventKind, data: JsonObject): LogEvent => ({ at: AT, kind, data });
 const SETTING = settingId(condition("any", "any"));
 const heldOut = (version: string) => [
-  event("task.proposed", { version, taskId: version }),
+  event("task.proposed", { version, taskId: version, session: "x-w" }),
   event("task.gate", { version, gate: 1, outcome: "passed" }),
 ];
 

@@ -330,7 +330,7 @@ async function converse(
       turns: Number(values.turns ?? SESSION_OPTIONS.turns.default),
       practiceSolves: Number(SESSION_OPTIONS["practice-solves"].default),
       seated: context.held,
-      campaignTools: campaignTools(context, named.move === "examine"),
+      campaignTools: campaignTools(context),
     });
   } catch (error) {
     const events = readCompact(log, CALL_KINDS);
@@ -589,6 +589,7 @@ export async function harnessBuilder(
           used: made,
           failed: null,
           began,
+          over: new AbortController(),
         };
         const left = await converse(context, decided);
         [made, { opening }] = [context.used, context];

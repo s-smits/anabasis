@@ -40,7 +40,7 @@ const writeLog = (name: string, events: readonly LogEvent[]): string => {
 };
 const heldTasks = (count: number): LogEvent[] =>
   Array.from({ length: count }, (_, i) => [
-    ev("task.proposed", { version: `t-${String(i)}` }),
+    ev("task.proposed", { version: `t-${String(i)}`, session: "x-w" }),
     ev("task.gate", { version: `t-${String(i)}`, gate: 1, outcome: "passed" }),
   ]).flat();
 

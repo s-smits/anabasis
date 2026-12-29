@@ -3,7 +3,7 @@ import type { Plan } from "../src/campaign/admission.ts";
 import { append, type EventKind, type LogEvent } from "../src/kernel/log.ts";
 import { comparisonToolErrors } from "../src/kernel/trace.ts";
 import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
-import { type JsonObject, type JsonValue, keyIfDefined } from "../src/meta/json-shape.ts";
+import type { JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
@@ -91,7 +91,7 @@ describe("notComparable, readAgainst, and formatCampaignStatus", () => {
       expect(notComparable(events, harness, STARTER)).toBeNull();
   });
 
-  it("formats open comparison duration from start or latest solve, Examiner progress and budget", () => {
+  it("formats open comparison duration from start or latest solve, and budget", () => {
     const turnWith = (events: readonly LogEvent[], plan: Plan = PLAN) => ({ events, plan });
     const openNoSolves = [
       ...manyHeld("t", 6),
@@ -100,84 +100,51 @@ describe("notComparable, readAgainst, and formatCampaignStatus", () => {
       ...held("x-t0"),
       ev("comparison.started", { session: "g-1", old: STARTER, fresh: H1, starter: STARTER }),
     ];
-    const withoutSolves = formatCampaignStatus(
-      turnWith(openNoSolves, { ...PLAN, left: { dollars: 12.5, reserve: 3 } }),
-      undefined,
-    );
+    const budgeted = turnWith(openNoSolves, { ...PLAN, left: { dollars: 12.5, reserve: 3 } });
+    const withoutSolves = formatCampaignStatus(budgeted);
     expect(withoutSolves).toContain("Campaign budget: 12.50 dollars left; 3 reserved for a solve.");
-    expect(
-      formatCampaignStatus(
-        turnWith(openNoSolves, { ...PLAN, left: { dollars: 12.5, reserve: 3 } }),
-        undefined,
-        undefined,
-        true,
-      ),
-    ).not.toContain("Campaign budget:");
+    expect(formatCampaignStatus(budgeted, true)).not.toContain("Campaign budget:");
     expect(withoutSolves).toContain("Comparison g-1 has run 0 minutes and billed 0.00 dollars.");
-    expect(withoutSolves).toContain("Examiner session x-1 stopped with the run of the campaign");
 
     const openWithSolve = [
       ...openNoSolves,
       ev("solve.started", { solve: "s-1", comparison: "g-1", condition: "c" }, AT),
       ev("solve.finished", { solve: "s-1", ending: { outcome: "pass" } }, AT_LATER),
     ];
-    const withSolve = formatCampaignStatus(turnWith(openWithSolve), "x-1", AT_LATER);
+    const withSolve = formatCampaignStatus(turnWith(openWithSolve));
     expect(withSolve).toContain("Comparison g-1 has run 7 minutes and billed 0.00 dollars.");
-    expect(withSolve).toContain(
-      "Examiner session x-1 is writing beside this conversation, 7 minutes, and has had 1 task admitted so far.",
-    );
-
-    const oneMinute = formatCampaignStatus(turnWith(openWithSolve), "x-1", AT_ONE);
-    expect(oneMinute).toContain(
-      "Examiner session x-1 is writing beside this conversation, 1 minute, and has had 1 task admitted so far.",
-    );
-
-    const noStart = [...manyHeld("t", 4), ev(MOVED, { move: "examine", session: "x-9" })];
-    expect(formatCampaignStatus(turnWith(noStart), "x-9", AT_LATER)).toContain(
-      "Examiner session x-9 is writing beside this conversation, 0 minutes, and has had 0 tasks admitted so far.",
-    );
-    expect(formatCampaignStatus(turnWith(noStart), undefined, AT_LATER)).toContain(
-      "Examiner session x-9 stopped with the run of the campaign that began it, and had 0 tasks admitted.",
-    );
   });
 
-  it("formats finished Examiner states, reported comparisons, crash runs, practice facts, and tallied history", () => {
-    const turnWith = (events: readonly LogEvent[], plan: Plan = PLAN) => ({ events, plan });
-    const examCases: readonly (readonly [string | undefined, JsonValue, string, string])[] = [
-      ["stands", ["v1", "v2"], "ended whole", "2 tasks"],
-      ["finished", ["v1"], "ended whole", "1 task"],
-      ["supplied", [], "ended whole", "0 tasks"],
-      ["crashed", [], "crashed", "0 tasks"],
-      ["killed", ["v1"], "was stopped", "1 task"],
-      ["stopped", [], "was stopped", "0 tasks"],
-      ["wall", ["v1"], "ended at its limits", "1 task"],
-      ["turns", [], "ended at its limits", "0 tasks"],
-      ["unexpected", "not-an-array", "ended at its limits", "0 tasks"],
-      [undefined, null, "ended at its limits", "0 tasks"],
+  it("tells the Builder nothing of the tasks written for a comparison", () => {
+    const before = manyHeld("t", 6);
+    const told = formatCampaignStatus({ events: before, plan: PLAN });
+    const written = [
+      ...before,
+      ev(MOVED, { move: "examine", session: "x-1" }),
+      ev("exam.started", { session: "x-1" }),
+      ...held("x-t0"),
+      ...held("x-t1"),
+      ev("task.state", { version: "x-t1", state: "refused" }),
     ];
-    for (const [ended, heldList, expectedPhrase, expectedCount] of examCases) {
-      const events = [
-        ev(MOVED, { move: "examine", session: "x-2" }),
-        ev("exam.finished", { session: "x-2", ...keyIfDefined("ended", ended), held: heldList }),
-      ];
-      expect(formatCampaignStatus(turnWith(events), undefined, AT_LATER)).toContain(
-        `Examiner session x-2 ${expectedPhrase}, and had ${expectedCount} admitted.`,
-      );
-    }
+    const finished = [
+      ...written,
+      ev("exam.finished", { session: "x-1", ended: "finished", held: ["x-t0", "x-t1"] }),
+      ev(MOVED, { move: "examine", session: "x-2" }),
+    ];
+    for (const events of [written, finished]) expect(formatCampaignStatus({ events, plan: PLAN })).toBe(told);
+  });
 
-    const noPractice = formatCampaignStatus(
-      turnWith(manyHeld("t", 6), { ...PLAN, practice: null }),
-      undefined,
-    );
+  it("formats reported comparisons, crash runs, practice facts, and tallied history", () => {
+    const turnWith = (events: readonly LogEvent[], plan: Plan = PLAN) => ({ events, plan });
+    const noPractice = formatCampaignStatus(turnWith(manyHeld("t", 6), { ...PLAN, practice: null }));
     expect(noPractice).toContain("No comparison has a tally yet.");
-    expect(noPractice).not.toMatch(/Released for practice:|Examiner session/u);
+    expect(noPractice).not.toContain("Released for practice:");
     expect(
       formatCampaignStatus(
         turnWith([
           ...manyHeld("t", 5),
           ev("build.finished", { session: "b-1", ended: "crashed", changed: false, crash: "rate limit" }),
         ]),
-        undefined,
       ),
     ).toContain("Sessions the provider failed in a row: 1 of the 3");
 
@@ -202,7 +169,7 @@ describe("notComparable, readAgainst, and formatCampaignStatus", () => {
       ev("build.finished", { session: "b-1", ended: "crashed", changed: false, crash: "rate limit" }),
       ev("build.finished", { session: "b-2", ended: "crashed", changed: false, crash: "rate limit" }),
     ];
-    const reportedStatus = formatCampaignStatus(turnWith(reportedAndCrashed), undefined, AT_LATER);
+    const reportedStatus = formatCampaignStatus(turnWith(reportedAndCrashed));
     expect(reportedStatus).toContain(
       "1 comparison with a tally; the last:\n- Candidate 11111111 against reference 00000000",
     );
@@ -228,7 +195,7 @@ describe("notComparable, readAgainst, and formatCampaignStatus", () => {
         AT_LATER,
       ),
     ];
-    const twoStatus = formatCampaignStatus(turnWith(twoReported), undefined, AT_LATER);
+    const twoStatus = formatCampaignStatus(turnWith(twoReported));
     expect(twoStatus).toContain(
       "2 comparisons with a tally; the last:\n- Candidate 22222222 against reference 00000000",
     );
@@ -246,7 +213,7 @@ describe("notComparable, readAgainst, and formatCampaignStatus", () => {
       ev("verdict", { solve: "s-prac", task: "t-1", kind: "fail" }),
       ev("solve.finished", { solve: "s-prac", ending: { outcome: "fail", kind: "rejected" } }),
     ];
-    const status = formatCampaignStatus({ events, plan: PLAN }, undefined, AT);
+    const status = formatCampaignStatus({ events, plan: PLAN });
     expect(status).toContain("Deliverables: drafted exam expects files, but 0 of 1 practice verdict");
     const drafts = [
       { evaluator: "CHECKS = {}", accept: [{ task: 0 }], reject: [{ task: 0, check: "c1" }] },
@@ -257,20 +224,14 @@ describe("notComparable, readAgainst, and formatCampaignStatus", () => {
       },
     ].map((hidden) => ev("exam.drafted", { session: "d-1", draft: { domain: "fixture", ...hidden } }));
     for (const drafted of drafts)
-      expect(formatCampaignStatus({ events: [drafted, ...events.slice(1)], plan: PLAN }, undefined, AT)).toBe(
-        status,
-      );
-    expect(formatCampaignStatus({ events: events.slice(0, 5), plan: PLAN }, undefined, AT)).not.toContain(
-      "Deliverables:",
-    );
+      expect(formatCampaignStatus({ events: [drafted, ...events.slice(1)], plan: PLAN })).toBe(status);
+    expect(formatCampaignStatus({ events: events.slice(0, 5), plan: PLAN })).not.toContain("Deliverables:");
     const withFiles = events.map((entry) =>
       entry.kind === "verdict"
         ? ev("verdict", { ...entry.data, files: [{ path: "out.txt", bytes: 4, sha256: "a".repeat(64) }] })
         : entry,
     );
-    expect(formatCampaignStatus({ events: withFiles, plan: PLAN }, undefined, AT)).not.toContain(
-      "Deliverables:",
-    );
+    expect(formatCampaignStatus({ events: withFiles, plan: PLAN })).not.toContain("Deliverables:");
   });
 
   it("reads per-arm comparison tool-error rates", () => {

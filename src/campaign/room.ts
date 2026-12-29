@@ -4,7 +4,7 @@ import { append, type LogEvent, readCompact, TRACE_KINDS } from "../kernel/log.t
 import { pendingDecision, poolOf } from "../kernel/reports.ts";
 import { calibrationsOf, marksOf, passed, proposalsOf, verdictsOf } from "../kernel/solves.ts";
 import { ROOM_GATE } from "../kernel/task.ts";
-import { checkCouldNotRun } from "../kernel/solve.ts";
+import { checkCouldNotRun, servedByAnother } from "../kernel/solve.ts";
 import { objectiveOf } from "../kernel/verify.ts";
 import { asString } from "../meta/json-shape.ts";
 import { asError } from "../meta/process.ts";
@@ -18,6 +18,7 @@ export type TaskTrial = (version: string, session: string, kill: AbortSignal | u
 export const ROOM = { below: 0.9, solvedShare: 0.25 } as const;
 const GATE = "task.gate";
 const TRIES = 2;
+const SUBSTITUTED = 3;
 
 const hasScale = (objective: Objective | undefined): boolean =>
   judgeWeightsFor(objective) !== undefined ||
@@ -112,13 +113,25 @@ export async function tryWritten(
       return tries.size > 0 || returned.length > 0;
     }
     if (stopped()) return tries.size > 0;
+    const calibrated = calibrationsOf(events);
     const crashed = new Set(
-      calibrationsOf(events).flatMap(({ ending, under }) => (checkCouldNotRun(ending) ? [under.task] : [])),
+      calibrated.flatMap(({ ending, under }) => (checkCouldNotRun(ending) ? [under.task] : [])),
     );
-    const spent = open.filter((version) => tries.get(version) === TRIES);
-    const silent = spent.filter((version) => !crashed.has(version));
+    const latest = new Map(calibrated.map(({ ending, under }) => [under.task, ending]));
+    const unserved = new Set(
+      [...latest].flatMap(([task, ending]) => (servedByAnother(ending) ? [task] : [])),
+    );
+    if (tries.size >= SUBSTITUTED && [...tries.keys()].every((version) => unserved.has(version)))
+      throw new Error(
+        `another model answered all ${String(tries.size)} new tasks in place of the plain agent's`,
+      );
+    const spent = open.filter(
+      (version) => tries.get(version) === TRIES || (tries.has(version) && unserved.has(version)),
+    );
+    const silent = spent.filter((version) => !crashed.has(version) && !unserved.has(version));
     for (const version of spent)
       if (crashed.has(version)) refuse(version, "The scorer broke down on the plain agent's answer");
+      else if (unserved.has(version)) refuse(version, "The provider answers this task with another model");
     if (silent.length === 0 && spent.length > 0) continue;
     if (silent.length > 0)
       throw new Error(

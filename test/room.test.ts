@@ -226,6 +226,8 @@ describe("room for a harness to win", () => {
     c.write("x-1", { silent: "non-result" });
     beside.look();
     await beside.settled();
+    beside.look();
+    await beside.settled();
     expect(c.tried.filter((version) => version === "silent")).toHaveLength(2);
     expect(c.held()).toContain("silent");
     await expect(c.ready(CODE, 4)).rejects.toThrow("no result on 1 new task");

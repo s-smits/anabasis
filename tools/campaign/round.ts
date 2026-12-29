@@ -171,10 +171,12 @@ export function tryingBeside(
   const { objective } = contract;
   const { concurrency } = named.limits;
   let running: Promise<void> | null = null;
+  let failed = false;
   const run = async () => {
     try {
       await tryWritten({ log, objective, target, trial, concurrency }, kill);
     } catch (error) {
+      failed = true;
       console.error(`tries beside the Examiner stopped, and the host repeats them: ${errorMessage(error)}`);
     } finally {
       running = null;
@@ -182,7 +184,7 @@ export function tryingBeside(
   };
   return {
     look: () => {
-      running ??= run();
+      if (!failed) running ??= run();
     },
     settled: async () => {
       await running;

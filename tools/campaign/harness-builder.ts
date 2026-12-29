@@ -94,6 +94,7 @@ import {
   solved,
   taskReviewOf,
   trialOf,
+  tryingBeside,
 } from "./round.ts";
 
 const ENDED = "campaign.ended";
@@ -149,6 +150,7 @@ async function make(decided: Made, turn: Turn, ctx: Making): Promise<void> {
     return;
   }
   const pair = pendingDecision(events);
+  let tries: ReturnType<typeof tryingBeside> | undefined;
   if (
     pair !== null &&
     (decided.move === "examine" || (decided.move === "compare" && decided.id === undefined))
@@ -159,12 +161,13 @@ async function make(decided: Made, turn: Turn, ctx: Making): Promise<void> {
     const tryTask = trialOf(campaign, held, reviewer);
     const reviewTasks = taskReviewOf(campaign, reviewer, held.practiceReviewer);
     if (await readyNewTasks(campaign, setting, { tryTask, reviewTasks })) return;
+    tries = tryingBeside(campaign, setting, tryTask);
   }
   if (decided.move === "examine") {
     const id = nextId(events, "x");
     const { examiner, tasks } = examinerRun(turn, id, "write");
     begin({ session: id, ...keyIfDefined("answers", decided.answers?.slice()) });
-    await runExamine({ campaign: await open(), setting, id, examiner, tasks, session: seats.examine });
+    await runExamine({ campaign: await open(), setting, id, examiner, tasks, tries, session: seats.examine });
     return;
   }
   if (decided.move === "draft") {

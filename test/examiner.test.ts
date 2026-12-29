@@ -486,6 +486,15 @@ function admissionSaid(text: JsonValue | undefined): (string | number | null)[][
   });
 }
 
+const triedBy = (log: string, version: string, objective: number) => {
+  const tried = { ...conditionOf(version, "starter-h"), side: "calibrate" as const };
+  const [id, solve] = [hashJsonValue(tried), `s-${version}`];
+  append(log, "condition.recorded", { id, condition: requireJsonValue(tried) });
+  append(log, "solve.started", { solve, condition: id, comparison: "x-1", task: version });
+  append(log, "verdict", { solve, kind: "pass", objective });
+  append(log, "solve.finished", { solve, ending: { outcome: "pass" }, billed: 1 });
+};
+
 describe("a session that writes tasks", () => {
   it("refuses another task of a kind of work whose points the Builder has read, however its name is written", async () => {
     const s = seat("write", []);
@@ -792,17 +801,8 @@ describe("a session that writes tasks", () => {
     await invoke(update, "add", { add: [7, 8, 9].map((base) => instance(base)) });
     expect(mode.supplied()).toBe(true);
     const [short = "", solved = "", untried = ""] = taskSets(read(s.log)).held;
-    for (const [version, score] of [
-      [short, 0.5],
-      [solved, 1],
-    ] as const) {
-      const tried = { ...conditionOf(version, "starter-h"), side: "calibrate" as const };
-      const [id, solve] = [hashJsonValue(tried), `s-${version}`];
-      append(s.log, "condition.recorded", { id, condition: requireJsonValue(tried) });
-      append(s.log, "solve.started", { solve, condition: id, comparison: "x-1" });
-      append(s.log, "verdict", { solve, kind: "pass", objective: score });
-      append(s.log, "solve.finished", { solve, ending: { outcome: "pass" }, billed: 1 });
-    }
+    triedBy(s.log, short, 0.5);
+    triedBy(s.log, solved, 1);
     await expect(invoke(update, "both", { remove: ["x-1-001", "x-1-002"] })).rejects.toThrow("x-1-001 stays");
     expect(taskSets(read(s.log)).held).toEqual([short, solved, untried]);
     append(s.log, TASK_ADMISSION, { version: solved, gate: 3, outcome: "refused", reason: "No room: 1.00" });
@@ -814,6 +814,35 @@ describe("a session that writes tasks", () => {
     expect(taskSets(read(s.log)).held).toEqual([short]);
     const again = JSON.stringify((await invoke(update, "again", { add: [instance(9)] })).output);
     expect(again).not.toMatch(/went back|fell short/u);
+  });
+
+  it("discards no task that went back or showed room while the additions of the same call were checked", async () => {
+    const s = seat("write", []);
+    const objective = { quantity: "score", direction: "higher", scale: "unit" } as const;
+    const contract = { ...s.request.contract, objective };
+    const limits = { ...s.request.limits, puts: 5 };
+    let meanwhile = () => {};
+    const interrupted: Verifier = async (...given) => {
+      meanwhile();
+      return verify(...given);
+    };
+    const update = toolOf(writing({ ...s.request, contract, limits, verify: interrupted }, undefined));
+    await invoke(update, "add", { add: [7, 8, 9].map((base) => proving(base)) });
+    const [back = "", short = "", idle = ""] = taskSets(read(s.log)).held;
+    meanwhile = () => {
+      meanwhile = () => {};
+      append(s.log, "task.state", { version: back, state: "refused", session: "x-1" });
+      triedBy(s.log, short, 0.5);
+    };
+    const said = JSON.stringify(
+      (await invoke(update, "swap", { add: [proving(10)], remove: ["x-1-001", "x-1-002", "x-1-003"] }))
+        .output,
+    );
+    expect(said).toContain("Discarded x-1-003.");
+    const { held, states } = taskSets(read(s.log));
+    expect(held).toContain(short);
+    expect(held).toHaveLength(2);
+    expect([states.get(back), states.get(idle)]).toEqual(["refused", "refused"]);
   });
 
   it("gives back the places of a batch that a comparison cuts short", async () => {
@@ -1164,13 +1193,18 @@ describe("one Examiner conversation across the host's asks", () => {
     const s = seat("write", [propose(2), finish, propose(3), finish]);
     const metered = billing(s.request.models(), 0.15);
     const models = () => metered;
-    const asks: Ask[] = [{ ...s.request, models, id: "x-2", wanted: 17 }];
+    const turned: string[] = [];
+    const turning = (id: string) => () => {
+      turned.push(id);
+    };
+    const asks: Ask[] = [{ ...s.request, models, id: "x-2", wanted: 17, turning: turning("x-2") }];
     const rested: string[] = [];
     const began = performance.now();
     const examined = await examine({
       ...s.request,
       models,
       wanted: 1,
+      turning: turning("x-1"),
       rest: async (ask) => {
         rested.push(ask.ended);
         append(s.log, "harness.promoted", { harness: "h2", from: "h1", rests: [{ comparison: "c-1" }] });
@@ -1178,6 +1212,7 @@ describe("one Examiner conversation across the host's asks", () => {
       },
     });
     expect(rested).toEqual(["supplied", "finished"]);
+    expect(turned).toEqual(["x-1", "x-1", "x-2", "x-2"]);
     expect(examined).toMatchObject({ ended: "finished", puts: 1 });
     expect(s.of("exam.started").map(({ session, conversation }) => [session, conversation ?? null])).toEqual([
       ["x-1", null],

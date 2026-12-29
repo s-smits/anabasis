@@ -1,7 +1,7 @@
 import { settingId } from "../src/kernel/solves.ts";
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { FULL_CREDIT, wakeMessage } from "../src/examiner/prompt.ts";
-import { markedLines, reviewsOf, taskHistory } from "../src/examiner/record.ts";
+import { markedLines, plainWork, reviewsOf, taskHistory } from "../src/examiner/record.ts";
 import { poolOf, shownFamiliesOf } from "../src/kernel/reports.ts";
 import { examine } from "../src/examiner/session.ts";
 import { writing } from "../src/examiner/write.ts";
@@ -824,6 +824,26 @@ describe("a task the reference passed every attempt on", () => {
     expect(taskHistory(log.events, [fixture("t1")]).metrics.tasks[0]?.referenceTrace).toMatchObject({
       deliveredFiles: 1,
     });
+  });
+
+  it("names the plain agent's work anew at each try that ends, in any order, and at each marking", () => {
+    const log = logged();
+    const conditions = ["ex-001", "ex-002"].map((taskId) => {
+      const trial = { ...condition(`v-${taskId}`, "h1"), side: "calibrate" as const };
+      log.add("task.proposed", { version: `v-${taskId}`, taskId, family: taskId });
+      log.add("condition.recorded", { id: hashJsonValue(trial), condition: requireJsonValue(trial) });
+      log.add("solve.started", { solve: `s-${taskId}`, task: taskId, condition: hashJsonValue(trial) });
+      return taskId;
+    });
+    const named: (string | undefined)[] = [];
+    for (const taskId of conditions.toReversed()) {
+      log.add("solve.finished", { solve: `s-${taskId}`, ending: { outcome: "pass" }, billed: 1 });
+      named.push(plainWork(log.events)?.session);
+    }
+    log.add("referee.marks", { solve: "s-ex-001", comparison: "x-1", share: 0.5, marks: [] });
+    named.push(plainWork(log.events)?.session);
+    expect(new Set(named).size).toBe(3);
+    expect(plainWork(log.events)?.tasks.map(({ taskId }) => taskId)).toEqual(["ex-001", "ex-002"]);
   });
 
   it("lays out what the reference delivered on the examples and then in the last comparison, each try with its own score, and no candidate's work", () => {

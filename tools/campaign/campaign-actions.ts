@@ -244,31 +244,28 @@ function launchExamPass(c: CampaignContext, b: Bench, passTurn: Turn, passDec: S
     b.request.kill === undefined ? b.halt.signal : AbortSignal.any([b.halt.signal, b.request.kill]);
   const tries = tryingBeside(c.campaign, c.setting, b.request.tryTask, kill);
   const write = async () => {
-    try {
-      await runExamine({
-        campaign: c.campaign,
-        setting: c.setting,
-        id,
-        examiner: ex,
-        tasks,
-        requireWitness: c.seats.examine === undefined,
-        kill,
-        session: (req, wall) =>
-          examiner.session(
-            {
-              ...req,
-              opened: resolve,
-              turning: () => {
-                halted(c, b);
-                tries.look();
-              },
+    await runExamine({
+      campaign: c.campaign,
+      setting: c.setting,
+      id,
+      examiner: ex,
+      tasks,
+      requireWitness: c.seats.examine === undefined,
+      kill,
+      tries,
+      session: (req, wall) =>
+        examiner.session(
+          {
+            ...req,
+            opened: resolve,
+            turning: () => {
+              halted(c, b);
+              req.turning?.();
             },
-            wall && { ...wall, sharedDir: syncExamShared(c, passTurn.events) },
-          ),
-      });
-    } finally {
-      await tries.settled();
-    }
+          },
+          wall && { ...wall, sharedDir: syncExamShared(c, passTurn.events) },
+        ),
+    });
     await refreshCampaign(c, b);
   };
   const work = write();

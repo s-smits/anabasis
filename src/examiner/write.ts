@@ -327,21 +327,21 @@ function takeProposed(
 function triesOf({ request: { log, contract }, held }: Desk) {
   const events = readExaminerEvents(log, CALL_KINDS);
   const [{ states }, short] = [taskSets(events), fellShort(events, contract.objective)];
-  const back = held.filter((version) => states.get(version) === "refused");
-  const standing = held.filter((version) => !back.includes(version));
-  return { events, back, standing, short: standing.filter((version) => short.has(version)) };
+  const standing = held.filter((version) => states.get(version) !== "refused");
+  return { events, states, short, standing };
 }
 
 function newTries(desk: Desk): string[] {
-  const { events, back, short } = triesOf(desk);
+  const { events, states, short } = triesOf(desk);
   const ids = new Map(proposalsOf(events).map(({ version, taskId }) => [version, taskId]));
   const reasons = new Map(
     eventsOf(events, TASK_ADMISSION).map(({ event: { data } }) => [data.version, asString(data.reason)]),
   );
-  return [...back, ...short].flatMap((version) => {
-    if (desk.heard.has(version)) return [];
+  return desk.held.flatMap((version) => {
+    const back = states.get(version) === "refused";
+    if (desk.heard.has(version) || (!back && !short.has(version))) return [];
     desk.heard.add(version);
-    const said = back.includes(version)
+    const said = back
       ? `went back. ${reasons.get(version) ?? ""}`
       : "stays: the plain agent fell short on it.";
     return [`${ids.get(version) ?? version} ${said}`];
@@ -421,10 +421,12 @@ function updateTaskset(desk: Desk): AgentTool {
         }
         const before = desk.held.length;
         const lines = [...commitEvaluatedBatch(desk, evaluated), ...newTries(desk)];
-        if (removed.length > 0) {
-          const named = removed.map((t) => t.taskId).join(", ");
+        const { states, short } = triesOf(desk);
+        const going = removed.filter(({ version }) => states.get(version) === "held" && !short.has(version));
+        if (going.length > 0) {
+          const named = going.map((t) => t.taskId).join(", ");
           if (desk.held.length === before + add.length) {
-            const versions = removed.map((row) => row.version);
+            const versions = going.map((row) => row.version);
             append(log, "task.state", { versions, state: "refused", session });
             desk.held = desk.held.filter((version) => !versions.includes(version));
             lines.push(`Discarded ${named}.`);
@@ -529,7 +531,7 @@ export function writing(
             const { opening, wake, refused } = openedOn(desk.request, events, askSince);
             told = opening;
             return [
-              `Ask ${desk.request.id}: ${String(desk.held.length)} held out, ${String(desk.proposed)} proposed (room for ${String(room(desk))} more).`,
+              `Ask ${desk.request.id}: ${String(triesOf(desk).standing.length)} held out, ${String(desk.proposed)} proposed (room for ${String(room(desk))} more).`,
               wake.latestComparison,
               wake.reviews,
               wake.promoted,

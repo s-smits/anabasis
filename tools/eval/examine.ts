@@ -57,8 +57,9 @@ export async function runExamine(input: {
   readonly session?: Session<"write"> | undefined;
   readonly requireWitness?: boolean | undefined;
   readonly kill?: AbortSignal | undefined;
+  readonly tries?: { readonly look: () => void; readonly settled: () => Promise<void> } | undefined;
 }): Promise<void> {
-  const { campaign, setting, id, examiner, session = examine, kill } = input;
+  const { campaign, setting, id, examiner, session = examine, kill, tries } = input;
   const tasks = input.tasks ?? Number(EXAMINE_OPTIONS.tasks.default);
   const proposals = input.proposals ?? Math.max(PROPOSALS, Math.ceil((tasks * PROPOSALS) / EXAMINE_BATCH));
   const minutes = input.minutes ?? Number(EXAMINE_OPTIONS.minutes.default);
@@ -77,7 +78,7 @@ export async function runExamine(input: {
     const released = releasedPractice(beforeEvents, packaged(campaign));
     layPractice({ home: shared, sharedDir: join(shared, "shared"), tasks: released });
   }
-  const examined = await session(
+  const writing = session(
     {
       id,
       mode: "write",
@@ -103,6 +104,7 @@ export async function runExamine(input: {
       ...keyIfDefined("externalWebSearch", opening?.externalWebSearch),
       ...keyIfDefined("resumeWith", forked?.resumeWith),
       ...keyIfDefined("kill", kill),
+      ...keyIfDefined("turning", tries?.look),
     },
     {
       repoRoot: REPO,
@@ -112,9 +114,14 @@ export async function runExamine(input: {
       ...keyIfDefined("seedDir", opening?.seedDir),
       ...(shared === null ? {} : { sharedDir: join(shared, "shared") }),
     },
-  ).finally(() => {
+  );
+  try {
+    await writing;
+  } finally {
+    await tries?.settled();
     if (shared !== null) rmSync(shared, { recursive: true, force: true });
-  });
+  }
+  const examined = await writing;
   const events = readCompact(campaign.log, TRACE_KINDS);
   const sets = taskSets(events);
   const note = eventsOf(events, "exam.finished").findLast(({ event }) => event.data.session === id)?.event

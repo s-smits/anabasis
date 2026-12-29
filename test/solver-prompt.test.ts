@@ -64,9 +64,14 @@ describe("the solver's system prompt", () => {
   it("names the search a model has, beside whatever its commands can reach", () => {
     const told = (search: string | null, network: NetworkReach = "uv") =>
       systemPrompt({ ...TOLD, network, search });
-    expect(told(null)).not.toContain("searches the web");
-    for (const network of ["uv", "unreached"] as const)
-      expect(told("web_search", network)).toContain("`web_search` searches the web");
+    expect(told(null)).not.toContain("<rules>");
+    for (const network of ["uv", "unreached"] as const) {
+      const prompt = told("web_search", network);
+      expect(prompt).toMatch(
+        /pi, a coding agent harness\.\n\n<rules>\n- Use web_search when [^\n]+ web_search works whatever the commands can reach\.\n<\/rules>\n\n<addendum>/u,
+      );
+      expect(prompt.split("web_search")).toHaveLength(3);
+    }
   });
 
   it("states the role, duty, working directory and wall facts without duplicating tool schemas or micro-rules", () => {

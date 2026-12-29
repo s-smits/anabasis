@@ -213,12 +213,12 @@ async function rollout(ask: Asked, root: string) {
     guide: harness.guide,
     capabilities: ask.sandbox ? capabilities : { ...capabilities, editable: false },
     addendum: duty(ask, harness.guide),
-    environment: sandboxEnvironment({
-      search: webSearchOf(model.provider, ask.externalWebSearch),
-      ...(sandbox === null
+    environment: sandboxEnvironment(
+      sandbox === null
         ? { sandboxed: false }
-        : { limits: LIMITS, wallSeconds: ask.wallSeconds, network: await networkReach(sandbox) }),
-    }),
+        : { limits: LIMITS, wallSeconds: ask.wallSeconds, network: await networkReach(sandbox) },
+    ),
+    search: webSearchOf(model.provider, ask.externalWebSearch),
   });
   const prefix = path.length === 0 ? undefined : `export PATH=${shellQuote(path.join(":"))}:"$PATH"`;
   if (ask.dryRun) {

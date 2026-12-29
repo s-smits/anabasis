@@ -1035,7 +1035,7 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
         expect(result.prompt).toContain(piece);
       }
       expect(result.prompt).not.toContain("<tools>");
-      expect(result.prompt).not.toContain("<rules>");
+      expect(result.prompt).toMatch(/<rules>\n- Use WebSearch when [^\n]+\n<\/rules>/u);
       expect(result.prompt).not.toContain("Exam-only rule never shown outside.");
       expect(result.prompt).not.toContain("This task has no input.json, public/ folder, or answer.json");
       expect(dryRun("leaky", leakyTree).result.prompt).toContain(
@@ -1105,15 +1105,15 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       const codex = searching("codex-own-search", "openai-codex/gpt-6.3-astra", "");
       expect(codex.ending).toBe("dry-run");
       expect(codex.tools).toStrictEqual(["read", "bash", "edit", "write", "submit"]);
-      expect(codex.prompt).toContain("`web_search` searches the web");
-      expect(bare.prompt).toContain("`WebSearch` searches the web");
+      expect(codex.prompt).toContain("- Use web_search when");
+      expect(bare.prompt).toContain("- Use WebSearch when");
       const [other, token] = ["google/gemini-4-neon", "test-tavily-token"];
       const unasked = searching("tavily-default-off", other, token, false);
       expect(unasked.tools).toStrictEqual(["read", "bash", "edit", "write", "submit"]);
-      expect(unasked.prompt).not.toContain("searches the web");
+      expect(unasked.prompt).not.toContain("<rules>");
       const tavily = searching("tavily-on", other, token);
       expect(tavily.tools).toStrictEqual(["read", "bash", "edit", "write", "web_search", "submit"]);
-      expect(tavily.prompt).toContain("`web_search` searches the web");
+      expect(tavily.prompt).toContain("- Use web_search when");
       const missingKey = searching("tavily-no-key", other, "");
       expect(missingKey.ending).toBe("crash");
       expect(missingKey.crash).toContain("TAVILY_API_KEY");

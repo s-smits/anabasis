@@ -10,7 +10,7 @@ import { poolOf } from "../src/kernel/reports.ts";
 import { countedSolves, practiceRan } from "../src/kernel/solves.ts";
 import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
 import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
-import { isNumber, keyIfDefined } from "../src/meta/json-shape.ts";
+import { isNumber, isString, keyIfDefined } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { type Campaign, readyNewTasks, type Seats, trialOf } from "../tools/campaign/round.ts";
@@ -36,7 +36,8 @@ const PLAN: Plan = {
   promotions: null,
 };
 
-type Outcome = number | "fail" | "non-result" | "check" | { readonly share: number; readonly code?: number };
+type Outcome =
+  number | "fail" | "non-result" | "check" | "unserved" | { readonly share: number; readonly code?: number };
 
 function campaign(options: { readonly frozen?: boolean; readonly dollars?: number } = {}) {
   const { frozen = true, dollars } = options;
@@ -58,7 +59,7 @@ function campaign(options: { readonly frozen?: boolean; readonly dollars?: numbe
     const solve = `s-${String((solves += 1))}`;
     append(log, "condition.recorded", { id, condition: requireJsonValue(condition) });
     append(log, "solve.started", { solve, condition: id, comparison });
-    const passed = outcome !== "fail" && outcome !== "non-result" && outcome !== "check";
+    const passed = !isString(outcome);
     if (passed)
       append(log, "verdict", {
         solve,
@@ -70,7 +71,9 @@ function campaign(options: { readonly frozen?: boolean; readonly dollars?: numbe
       ending:
         outcome === "check"
           ? { outcome: "non-result", kind: "check" }
-          : { outcome: passed ? "pass" : outcome },
+          : outcome === "unserved"
+            ? { outcome: "non-result", kind: "provider", served: "older-model" }
+            : { outcome: passed ? "pass" : outcome },
       billed: 1,
     });
     if (passed && !isNumber(outcome))
@@ -165,6 +168,15 @@ describe("room for a harness to win", () => {
     mixed.write("x-1", { half: { share: 1, code: 0.6 }, unmarked: 1 });
     await expect(mixed.ready(both)).rejects.toThrow("no result on 1 new task");
     expect([...fellShort(read(mixed.log), both).keys()]).toEqual(["half"]);
+  });
+
+  it("sets a task aside after one try that another model answered, and goes on with the rest", async () => {
+    const c = campaign();
+    c.write("x-1", { elsewhere: "unserved", room: 0.4 });
+    expect(await c.ready()).toBe(true);
+    expect(c.held()).toEqual(["room"]);
+    expect(c.reasons()).toEqual([["elsewhere", "The provider answers this task with another model"]]);
+    expect(c.tried).toEqual(["elsewhere", "room"]);
   });
 
   it("leaves the trials out of practice and of every count that prices or reads a comparison", async () => {

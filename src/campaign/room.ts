@@ -4,9 +4,9 @@ import { append, type LogEvent, readCompact, TRACE_KINDS } from "../kernel/log.t
 import { pendingDecision, poolOf } from "../kernel/reports.ts";
 import { calibrationsOf, marksOf, passed, proposalsOf, verdictsOf } from "../kernel/solves.ts";
 import { ROOM_GATE } from "../kernel/task.ts";
-import { checkCouldNotRun } from "../kernel/solve.ts";
+import { checkCouldNotRun, servedByAnother } from "../kernel/solve.ts";
 import { objectiveOf } from "../kernel/verify.ts";
-import { asString } from "../meta/json-shape.ts";
+import { asString, type JsonObject } from "../meta/json-shape.ts";
 import { asError } from "../meta/process.ts";
 import { pooled } from "../meta/subprocess.ts";
 import { plural } from "../meta/text.ts";
@@ -111,13 +111,16 @@ export async function tryWritten(
       return tries.size > 0 || returned.length > 0;
     }
     if (stopped()) return tries.size > 0;
-    const crashed = new Set(
-      calibrationsOf(events).flatMap(({ ending, under }) => (checkCouldNotRun(ending) ? [under.task] : [])),
+    const ended = (holds: (ending: JsonObject | null) => boolean) =>
+      new Set(calibrationsOf(events).flatMap(({ ending, under }) => (holds(ending) ? [under.task] : [])));
+    const [crashed, unserved] = [ended(checkCouldNotRun), ended(servedByAnother)];
+    const spent = open.filter(
+      (version) => tries.get(version) === TRIES || (tries.has(version) && unserved.has(version)),
     );
-    const spent = open.filter((version) => tries.get(version) === TRIES);
-    const silent = spent.filter((version) => !crashed.has(version));
+    const silent = spent.filter((version) => !crashed.has(version) && !unserved.has(version));
     for (const version of spent)
       if (crashed.has(version)) refuse(version, "The scorer broke down on the plain agent's answer");
+      else if (unserved.has(version)) refuse(version, "The provider answers this task with another model");
     if (silent.length === 0 && spent.length > 0) continue;
     if (silent.length > 0)
       throw new Error(

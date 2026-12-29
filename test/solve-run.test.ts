@@ -386,6 +386,7 @@ describe.concurrent("a solve's ending precedence", () => {
         outcome: "non-result",
         kind: "provider",
         reason: `older-model answered in place of ${own}`,
+        served: "older-model",
       });
     expect(await attemptEnding(by(`${own}-20261101`, [own]))).toEqual({ outcome: "pass" });
     const routed = { model: { ...judgement.request.model, provider: "openrouter" } };
@@ -921,6 +922,7 @@ chmod +x "$ANA_TOOLCHAIN_BUILD/bin/helper"
             outcome: "non-result",
             kind: "provider",
             reason: `older-model answered in place of ${request.model.id}`,
+            served: "older-model",
           },
           ["older-model"],
         ],

@@ -384,8 +384,7 @@ export function plainWork(events: readonly LogEvent[]) {
       passed(solve) !== null &&
       current.has(textOf(solve.start.task)),
   );
-  const newest = tried.at(-1);
-  if (newest !== undefined) {
+  if (tried.length > 0) {
     const last = new Map(
       tried.map(({ id, start, under }) => {
         const [taskId, one] = [textOf(start.task), tryOf(id)];
@@ -393,7 +392,10 @@ export function plainWork(events: readonly LogEvent[]) {
         return [taskId, outdated ? { ...one, marked: { ...one.marked, marks: [] } } : one] as const;
       }),
     );
-    return { session: newest.id, tasks: [...last].map(([taskId, one]) => ({ taskId, tries: [one] })) };
+    const session = tried
+      .map(({ id }) => `${id}:${tryOf(id).marked === undefined ? "" : "marked"}`)
+      .join(",");
+    return { session, tasks: [...last].map(([taskId, one]) => ({ taskId, tries: [one] })) };
   }
   if (report === undefined) return null;
   const tasks = pairsReported(events, report).flatMap(({ task, solves }) => {

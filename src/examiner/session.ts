@@ -342,7 +342,7 @@ async function examining(
       trace: { log, of: mode.kind, as: () => asks.now.current.id },
       before: () => {
         if (!withinBudget(log, spent)) throw new Error("the campaign budget has no reserve left");
-        request.turning?.();
+        asks.now.current.turning?.();
       },
       waitForProvider: (reason) =>
         asks.now.clock.within(() =>

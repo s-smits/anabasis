@@ -1,6 +1,6 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { isContextOverflow } from "@earendil-works/pi-ai/utils/overflow";
-import { type JsonObject, keyIfDefined } from "../meta/json-shape.ts";
+import { isString, type JsonObject, keyIfDefined } from "../meta/json-shape.ts";
 
 type CancellationOrigin = "session-wall" | "campaign-budget" | "caller" | "invocation" | "admission";
 
@@ -16,6 +16,7 @@ export type Ending =
       readonly outcome: "non-result";
       readonly kind: "provider" | "sandbox-crash" | "moved-files" | "check" | "verifier";
       readonly reason: string;
+      readonly served?: string;
     }
   | {
       readonly outcome: "non-result";
@@ -43,6 +44,9 @@ export class Cancellation extends Error {
 export function checkCouldNotRun(ending: JsonObject | null): boolean {
   return ending?.outcome === "non-result" && ending.kind === "check";
 }
+
+export const servedByAnother = (ending: JsonObject | null): boolean =>
+  ending?.outcome === "non-result" && isString(ending.served);
 
 export function windowEnded(last: LastTurn): boolean {
   const { stopReason, errorMessage } = last;

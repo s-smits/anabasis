@@ -515,6 +515,7 @@ export async function judge(request: SolveRequest, id: string, run: SolveRun): P
       outcome: "non-result",
       kind: "provider",
       reason: `${other} answered in place of ${request.model.id}`,
+      served: other,
     };
   if (run.submitted !== undefined) {
     const verdict = await request.verify(request.task, run.submitted, request.kill, run.files);

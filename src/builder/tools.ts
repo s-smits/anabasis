@@ -542,6 +542,19 @@ async function runOpenBatch(
   return formatPracticeResults(bench, ran, under, results);
 }
 
+export async function referenceWork(bench: Bench): Promise<string> {
+  const events = readCompact(bench.request.log, CALL_KINDS);
+  if (events.some(({ kind }) => kind === "build.turn")) return "";
+  const asked = bench.tasks.flatMap(({ version, task }) => (bench.faulty.has(version) ? [] : [task.taskId]));
+  if (asked.length > practiceLeft(bench, events)) return "";
+  try {
+    const results = await bench.within(() => runOpenBatch(bench, bench.reference, "reference", asked));
+    return `The reference has tried each open task once for you, and its work lies in ${DELIVERED}/:\n${results}`;
+  } catch (error) {
+    throw bench.fatal ?? error;
+  }
+}
+
 export function practiceTool(bench: Bench): AgentTool {
   const { request } = bench;
   return tool({
@@ -605,7 +618,7 @@ export function practiceTool(bench: Bench): AgentTool {
         .then(async (note) => ((await steered.promise) ? bench.steer(note) : undefined));
       bench.practising = tail.catch(() => undefined).then(() => undefined);
       const keepWorking =
-        "Continue independent work now, or end your turn with plain text (without bash sleep) to wait until its results arrive.";
+        "Its results come to you by themselves: end your turn with plain text to wait for them (without bash sleep), or go on with work that does not rest on them.";
       if (queued) {
         steered.resolve(true);
         return text(`Practice queued behind an in-flight batch. ${keepWorking}`);

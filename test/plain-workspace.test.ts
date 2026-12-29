@@ -556,6 +556,7 @@ describe("plain workspaces and the native Python verifier", () => {
     expect(codeOnly).not.toContain("marker");
     expect(codeOnly).not.toContain("those points");
     const [handwork, mistake] = ["Build the largest of those first", "find the mistake itself"];
+    const first = "is its base prompt";
     for (const coded of [validityOnly, codeOnly]) {
       for (const said of [
         handwork,
@@ -565,6 +566,8 @@ describe("plain workspaces and the native Python verifier", () => {
       ])
         expect(coded).toContain(said);
       expect(coded).not.toContain(mistake);
+      expect(coded).not.toContain(first);
+      expect(coded).not.toContain("base prompt");
     }
     const judgeOnly = builderSystemPrompt(MODE_PROMPTS.builder, {
       quantity: "quality",
@@ -584,6 +587,8 @@ describe("plain workspaces and the native Python verifier", () => {
     expect(mixed).toContain("The score is the mean of code and points");
     for (const marked of [judgeOnly, mixed]) {
       expect(marked).toContain(mistake);
+      expect(marked).toContain(first);
+      expect(marked).toContain("base prompt to one page");
       for (const gone of [handwork, "Tools earn their keep", "by hand", "wait for again"])
         expect(marked).not.toContain(gone);
     }

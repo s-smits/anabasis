@@ -1,6 +1,7 @@
 import { type Static, Type } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
 import { openingOf } from "../campaign/opening.ts";
+import { fellShort } from "../campaign/room.ts";
 import { probeWitnessFiles } from "../kernel/acceptance.ts";
 import { type AnswerFile, keepAnswerFiles } from "../kernel/answer-files.ts";
 import type { Contract } from "../kernel/contract.ts";
@@ -321,16 +322,22 @@ function takeProposed(
   return { instance: { ...base, taskId }, ...carried };
 }
 
-function chooseTasks({ log, tasks }: Terms, remove: readonly string[]) {
+function chooseTasks({ log, tasks, contract }: Terms, remove: readonly string[]) {
   const events = readExaminerEvents(log, CALL_KINDS);
   requireBetweenDraws(events);
   const { held, states } = taskSets(events);
   const [eligible, proposals] = [new Set(held), proposalsOf(events)];
   const byId = Map.groupBy(proposals, (t) => t.taskId);
+  const short = fellShort(events, contract.objective);
   const removed = remove.map((id) => {
     const matches = byId.get(id) ?? [];
     const found = matches.filter((t) => eligible.has(t.version));
-    if (found.length === 1 && found[0]) return found[0];
+    if (found.length === 1 && found[0]) {
+      if (!short.has(found[0].version)) return found[0];
+      throw new Error(
+        `${id} stays: the plain agent fell short on it. If it is flawed, say so when you finish.`,
+      );
+    }
     const state = matches.length === 1 && matches[0] ? states.get(matches[0].version) : null;
     throw new Error(
       `${id} is ${state ?? "unknown or ambiguous"}. Choose a unique held task ID from metrics.json.`,

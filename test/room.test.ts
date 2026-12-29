@@ -155,9 +155,9 @@ describe("room for a harness to win", () => {
     expect(c.reasons().at(-1)?.[0]).toBe("late");
   });
 
-  it("reads points where a Judge marks, and code and points together where both count", async () => {
+  it("reads points where a Judge marks, code and points together where both count, and code by itself as well", async () => {
     const c = campaign();
-    c.write("x-1", { met: { share: 0.92 }, missed: { share: 0.6 } });
+    c.write("x-1", { met: { share: 0.92, code: 0.5 }, missed: { share: 0.6 } });
     expect(await c.ready(POINTS, 0)).toBe(true);
     expect(c.held()).toEqual(["missed"]);
     const both = { ...CODE, items: [{ id: "fit", weight: 1 }, ...(POINTS.items ?? [])] } satisfies Objective;
@@ -165,6 +165,16 @@ describe("room for a harness to win", () => {
     mixed.write("x-1", { half: { share: 1, code: 0.6 }, unmarked: 1 });
     await expect(mixed.ready(both)).rejects.toThrow("no result on 1 new task");
     expect([...fellShort(read(mixed.log), both).keys()]).toEqual(["half"]);
+    const hidden = campaign();
+    const [dear, terse] = [
+      { share: 1, code: ROOM.below - 0.01 },
+      { share: 0.85, code: 1 },
+    ];
+    hidden.write("x-1", { dear, edge: { share: 1, code: ROOM.below }, terse });
+    expect(await hidden.ready(both, 0)).toBe(true);
+    expect(hidden.held()).toEqual(["dear"]);
+    const unscaled: Objective = { quantity: "mass", direction: "lower" };
+    expect(fellShort(read(hidden.log), unscaled).size).toBe(0);
   });
 
   it("leaves the trials out of practice and of every count that prices or reads a comparison", async () => {

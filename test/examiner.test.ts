@@ -69,6 +69,7 @@ import {
   WALL,
   withFirstTurnCompaction,
 } from "./helpers/examiner-seat.ts";
+import { conditionOf } from "./helpers/logged-round.ts";
 import { present } from "./helpers/matchers.ts";
 import { lay } from "./helpers/lay.ts";
 
@@ -779,6 +780,31 @@ describe("a session that writes tasks", () => {
     expect(state.released).toEqual([firstVersion, "v-host"]);
     expect(state.states.get(secondVersion)).toBe("refused");
     expect(state.held).toHaveLength(1);
+  });
+
+  it("keeps a task on which the plain agent fell short, and lets a solved or untried one go", async () => {
+    const s = seat("write", []);
+    const objective = { quantity: "score", direction: "higher", scale: "unit" } as const;
+    const contract = { ...s.request.contract, objective };
+    const limits = { ...s.request.limits, puts: 3 };
+    const update = toolOf(writing({ ...s.request, contract, limits }, undefined));
+    await invoke(update, "add", { add: [7, 8, 9].map((base) => instance(base)) });
+    const [short = "", solved = "", untried = ""] = taskSets(read(s.log)).held;
+    for (const [version, score] of [
+      [short, 0.5],
+      [solved, 1],
+    ] as const) {
+      const tried = { ...conditionOf(version, "starter-h"), side: "calibrate" as const };
+      const [id, solve] = [hashJsonValue(tried), `s-${version}`];
+      append(s.log, "condition.recorded", { id, condition: requireJsonValue(tried) });
+      append(s.log, "solve.started", { solve, condition: id, comparison: "x-1" });
+      append(s.log, "verdict", { solve, kind: "pass", objective: score });
+      append(s.log, "solve.finished", { solve, ending: { outcome: "pass" }, billed: 1 });
+    }
+    await expect(invoke(update, "both", { remove: ["x-1-001", "x-1-002"] })).rejects.toThrow("x-1-001 stays");
+    expect(taskSets(read(s.log)).held).toEqual([short, solved, untried]);
+    await invoke(update, "rest", { remove: ["x-1-002", "x-1-003"] });
+    expect(taskSets(read(s.log)).held).toEqual([short]);
   });
 
   it("gives back the places of a batch that a comparison cuts short", async () => {

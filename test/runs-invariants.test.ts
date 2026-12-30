@@ -489,6 +489,55 @@ describe("firstComparisonDelay", () => {
     ];
     expect(firstComparisonDelay(releasedBelowFloor)).toBeNull();
 
+    const returned = (back: number) => [
+      ...trueHoldOff.slice(0, -1),
+      logged(at(30), "task.state" as const, { version: "v-3", state: "refused" }),
+      ...(back === 0
+        ? []
+        : [
+            logged(at(back), "task.proposed" as const, { version: "v-new" }),
+            logged(at(back), "task.gate" as const, { version: "v-new", gate: 1, outcome: "passed" }),
+          ]),
+      logged(at(150), "comparison.started" as const, { session: "g-1" }),
+    ];
+    expect(firstComparisonDelay(returned(0))).toBeNull();
+    const again = firstComparisonDelay(returned(140));
+    expect(again?.long).toBe(false);
+    expect(again?.hours).toBeCloseTo(10 / 60, 2);
+
+    const raised = (more: number) => [
+      ...build(
+        10,
+        Array.from({ length: 10 }, (_, i) => 5 + i),
+        150,
+      ).slice(0, -1),
+      logged(at(60), "campaign.setting" as const, { target: 20 }),
+      ...build(
+        undefined,
+        Array.from({ length: more }, () => 140),
+        150,
+      )
+        .slice(3)
+        .map((event, row) => ({
+          ...event,
+          data: "version" in event.data ? { ...event.data, version: `w-${String(row >> 1)}` } : event.data,
+        })),
+    ];
+    expect(firstComparisonDelay(raised(4))).toBeNull();
+    expect(firstComparisonDelay(raised(5))?.hours).toBeCloseTo(10 / 60, 2);
+
+    const capped = (dollars: number) => [
+      logged(at(0), "campaign.opened" as const, {
+        terms: { level: "0.02" },
+        budget: { dollars, reserve: 3 },
+      }),
+      logged(at(1), "solve.started" as const, { solve: "s-1", task: "ex-1", condition: "c" }),
+      logged(at(1), "solve.finished" as const, { solve: "s-1", ending: { outcome: "pass" }, billed: 2 }),
+      ...trueHoldOff.slice(1),
+    ];
+    expect(firstComparisonDelay(capped(40))).toBeNull();
+    expect(firstComparisonDelay(capped(400))?.long).toBe(true);
+
     const lateSetting = [
       ...build(
         undefined,

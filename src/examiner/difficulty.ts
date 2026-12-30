@@ -31,7 +31,7 @@ export const DIFFICULTY_SCALE = `The plain agent is an able analyst with a shell
 ${RUNGS.map((rung, at) => `- ${String(at)}: ${rung}`).join("\n")}
 
 A task stands on its rung when you can say what the plain agent will do in it, why its own checks will let that pass, and which records in the files refute it. Say the first two in \`aim\` with every task.
-Climb from the work you have. Take a world whose files you know well and let the next decision rest on the last one: who has to act on it, what they commit to, what that sets in motion for somebody else, and what the first answer has to become once the last one is known. A world built well carries several rungs, and its files are already right.
+Climb from a task on which it fell short. Take that world, whose files you know well, and let the next decision rest on the last one: who has to act on it, what they commit to, what that sets in motion for somebody else, and what the first answer has to become once the last one is known. A world built well carries several rungs, and its files are already right.
 
 Examples (rung 1 -> 3 -> 6):
 - Orbital transfer. A burn logged in the wrong unit -> reserves for every burn of a tour, where three followed a long coast and scattered twice as wide: too few to trust alone, too many to average away -> route, window, reserves and recovery plan that still agree on every launch date once the reserve is known.
@@ -39,10 +39,10 @@ Examples (rung 1 -> 3 -> 6):
 - Exhibition loan. A crate valued twice -> insurance per route, where some routes have two incidents on record and some have none, and none is not the same as safe -> routes, climate limits, insurance and lender terms that still agree when one lender withdraws.`;
 
 export const RESULTS =
-  "A try takes minutes, and you hear your forecast again beside what happened. That is how you learn where this solver really stops, so hand tasks in one by one and let each result shape the next!";
+  "A try takes minutes, and you hear your forecast again beside what happened. That is how you learn where this solver really stops, so hand tasks in one by one and let each result shape the next! Hand a task in as soon as your three routes agree with your forecast: most tasks go back, and only one on which the plain agent falls short has earned a longer check of its key.";
 
 export const CLIMB =
-  "What did it test without being told? Climb from there with the same world and its files, or set other work.";
+  "What did it test without being told? That catch is spent, and a better hidden one goes the same way. Set a decision that turns on how much, in this world or another.";
 
 export const SOUND_ROOM =
   "Now see whether the gap is real, before you build on it. Find the step at which it went wrong. Let the program that wrote the files, unchanged, write a dozen fresh sets. On each, reach an answer by its method, by yours and by a second sound one, and let the process itself decide which served the recipient best. On average the sound ones come out nearly the same and its own clearly worse. Where your figures gather away from those you put in, mend your method, never the seed or the payoffs. Where its method does as well on average, or the files allow its figure as well as yours, the gap lies in your key: remove the task, or mend it and hand it in again. Make each point as wide as the sound methods differ over those sets.";

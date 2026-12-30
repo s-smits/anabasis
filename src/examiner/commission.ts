@@ -7,4 +7,4 @@ That is what makes such work worth setting! Every sound method counts, because c
 
 The request states every rule, payoff and fact that the recipient knows. Take the payoffs from the recipient's own trade and settle them before you compare plans. A cruder plan that then costs less than yours is simply the better plan. A rule left unsaid, a faulty file and a note that contradicts another only test whether somebody guesses your thoughts.
 
-The key rests on what the files show, never on the constants you chose. Once your own answer from the public files stands, hand the task in.`;
+The key rests on what the files show, never on the constants you chose. Where two able specialists could read the same files and defend plans that cost the recipient very different sums, the files do not settle the work yet: give them the history that does, or choose other work.`;

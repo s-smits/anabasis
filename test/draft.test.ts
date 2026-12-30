@@ -15,7 +15,7 @@ import { draftExpectsDeliverables } from "../tools/wri/rejections.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { type Draft, draftContentDigest, draftFaults, drafting } from "../src/examiner/draft.ts";
 import { COMMISSION, HIGHER } from "../src/examiner/commission.ts";
-import { DIFFICULTY_SCALE, RESULTS } from "../src/examiner/difficulty.ts";
+import { CLIMB, DIFFICULTY_SCALE, RESULTS, SOUND_ROOM } from "../src/examiner/difficulty.ts";
 import { ASKED, POINTED, systemPrompt } from "../src/examiner/prompt.ts";
 import { referenceTrial, taskHistory } from "../src/examiner/record.ts";
 import { examine, type Session } from "../src/examiner/session.ts";
@@ -496,7 +496,8 @@ describe("draft shape and session gate", () => {
     const draftPrompt = mode.system;
     const examined =
       /buffer|ledger|invoice|reconcil|statist|regress|cohort|survey|codebook|truss|beam|column|esp32|gpio|pin map|microcontroller|kernel|memory.safety|overflow|double.free|C11|chemi|reaction|circuit|impedance|seating|guest|timetabl|roster/iu;
-    for (const text of [COMMISSION, DIFFICULTY_SCALE, draftPrompt]) expect(examined.exec(text)).toBeNull();
+    for (const text of [COMMISSION, DIFFICULTY_SCALE, RESULTS, CLIMB, SOUND_ROOM, draftPrompt])
+      expect(examined.exec(text)).toBeNull();
     expect([
       systemPrompt().includes(COMMISSION),
       !systemPrompt(OBJECTIVE).includes(RESULTS) && systemPrompt(RUBRIC_OBJECTIVE).includes(RESULTS),

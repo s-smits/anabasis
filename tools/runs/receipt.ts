@@ -43,6 +43,7 @@ import {
   type Run,
   type Running,
   runs,
+  runsAs,
   SEAT,
   writers,
 } from "./registry.ts";
@@ -569,7 +570,7 @@ export function seatsIn(table: readonly { readonly args: readonly string[] }[], 
   const seats = table.flatMap(({ args }) => {
     const own = ownArgs(args);
     const name = flagOf(own, "--name") ?? null;
-    return own.some((arg) => arg.endsWith(SEAT)) && own.includes("start") && name !== null
+    return runsAs(own, [SEAT]) && own.includes("start") && name !== null
       ? [{ name, login: flagOf(own, "--login") ?? null, host }]
       : [];
   });

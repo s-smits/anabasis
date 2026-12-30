@@ -129,9 +129,7 @@ export function domainOfPack(pack: string): string {
 
 function scriptOf(args: readonly string[]): string | undefined {
   const [bun, ...rest] = args[0] === "nice" ? args.slice(3) : args;
-  if (bun === undefined || basename(bun) !== "bun") return undefined;
-  const named = rest.filter((arg) => !arg.startsWith("-"));
-  return named[0] === "run" ? named[1] : named[0];
+  return bun !== undefined && basename(bun) === "bun" ? rest.find((arg) => arg.endsWith(".ts")) : undefined;
 }
 
 export const runsAs = (args: readonly string[], tools: readonly string[]): boolean => {
@@ -295,9 +293,7 @@ function cwdOf(pid: string): string {
 export function processes(table = runTextSyncOrThrow(["ps", "-axo", "pid=,args="]).split("\n")): Running[] {
   const found = table.flatMap((row) => {
     const [pid = "", ...args] = row.trim().split(/\s+/u);
-    return writesCampaign(args) || runsAs(args, [CLI]) || args.some((arg) => arg.endsWith(SEAT))
-      ? [{ pid, args }]
-      : [];
+    return writesCampaign(args) || runsAs(args, [CLI, SEAT]) ? [{ pid, args }] : [];
   });
   if (found.length === 0) return [];
   if (existsSync("/proc/self/cwd")) {

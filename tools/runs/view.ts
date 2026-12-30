@@ -37,7 +37,7 @@ import { taskSets } from "#src/kernel/task.ts";
 import { traced } from "#src/kernel/trace.ts";
 import { costText, HOUR_MS, MINUTE_MS, plural, tallyText } from "#src/meta/text.ts";
 import { gitText } from "#src/meta/git.ts";
-import { isString, numberOf } from "#src/meta/json-shape.ts";
+import { isString } from "#src/meta/json-shape.ts";
 import { dirname, join, resolve } from "#src/meta/path.ts";
 import { errorMessage, runtimeProcess } from "#src/meta/process.ts";
 import { askedIn, lastLaunch, lifeOf, ranWith, runReason, runState, sources } from "./receipt.ts";
@@ -55,7 +55,7 @@ const VIEW_OPTIONS = {
 } as const;
 type ViewFlags = { readonly [Flag in keyof typeof VIEW_OPTIONS]?: string | undefined };
 const SKIP_CLOSED: ReadonlySet<EventKind> = new Set(["solve.call", "referee.call"]);
-const ADMISSIBLE_KINDS: readonly EventKind[] = [
+const SUPPLY_KINDS: readonly EventKind[] = [
   "campaign.opened",
   "campaign.setting",
   "campaign.move",
@@ -65,6 +65,7 @@ const ADMISSIBLE_KINDS: readonly EventKind[] = [
   "checker.read",
   "checker.admitted",
   "contract.frozen",
+  "referee.marks",
   "task.proposed",
   "task.feasible",
   "task.gate",
@@ -249,22 +250,21 @@ export function examSupply(events: readonly LogEvent[]) {
   };
 }
 
-function firstAdmissibleIndex(events: readonly LogEvent[], end: number): number {
-  let [checkerRead, gates, level] = [false, 0, DEFAULT_LEVEL];
-  let [target, since]: [number, number] = [SIZE.tasks, -1];
-  for (const { index: at, event } of eventsOf(events, ADMISSIBLE_KINDS, end - 1)) {
-    const { kind, data } = event;
-    if (kind === "checker.read") checkerRead = true;
-    else if (kind === "task.gate" && data.outcome !== "refused") gates += 1;
-    else if (kind === "campaign.opened") level = safeLevel(openingOf([event])?.terms.level ?? "");
-    else if (kind === "campaign.setting" && numberOf(data.target) > 0) target = numberOf(data.target);
-    const floor = poweredFloor(level, Math.min(target, SIZE.tasks));
-    if (!checkerRead || gates < floor) continue;
-    const prefix = events.slice(0, at + 1);
-    const supply = supplyOf(prefix);
-    const ready = supply.held >= floor && refusals(supply, compareRequestOf(planOn(prefix))).length === 0;
-    if (!ready) since = -1;
-    else if (since === -1) since = at;
+const readyToCompare = (events: readonly LogEvent[]): boolean => {
+  const [plan, supply] = [planOn(events), supplyOf(events)];
+  return (
+    eventsOf(events, "checker.read").length > 0 &&
+    supply.held >= poweredFloor(plan.wanted.level, Math.min(plan.wanted.target, SIZE.tasks)) &&
+    refusals(supply, compareRequestOf(plan)).length === 0
+  );
+};
+
+function readySince(events: readonly LogEvent[], end: number): number {
+  let since = -1;
+  if (!readyToCompare(events.slice(0, end))) return since;
+  for (const { index } of eventsOf(events, SUPPLY_KINDS, end - 1).toReversed()) {
+    if (!readyToCompare(events.slice(0, index + 1))) return since;
+    since = index;
   }
   return since;
 }
@@ -272,7 +272,7 @@ function firstAdmissibleIndex(events: readonly LogEvent[], end: number): number 
 export function firstComparisonDelay(events: readonly LogEvent[]) {
   const first = eventsOf(events, "comparison.started")[0]?.index ?? -1;
   const limit = first === -1 ? events.length : first;
-  let index = firstAdmissibleIndex(events, limit);
+  let index = readySince(events, limit);
   if (index === -1) return null;
   const openExam = eventsOf(events, "exam.started", index).at(-1);
   const examId = openExam?.event.data.session;

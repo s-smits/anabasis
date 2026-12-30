@@ -505,6 +505,27 @@ describe("firstComparisonDelay", () => {
     expect(again?.long).toBe(false);
     expect(again?.hours).toBeCloseTo(10 / 60, 2);
 
+    const raised = (more: number) => [
+      ...build(
+        10,
+        Array.from({ length: 10 }, (_, i) => 5 + i),
+        150,
+      ).slice(0, -1),
+      logged(at(60), "campaign.setting" as const, { target: 20 }),
+      ...build(
+        undefined,
+        Array.from({ length: more }, () => 140),
+        150,
+      )
+        .slice(3)
+        .map((event, row) => ({
+          ...event,
+          data: "version" in event.data ? { ...event.data, version: `w-${String(row >> 1)}` } : event.data,
+        })),
+    ];
+    expect(firstComparisonDelay(raised(4))).toBeNull();
+    expect(firstComparisonDelay(raised(5))?.hours).toBeCloseTo(10 / 60, 2);
+
     const lateSetting = [
       ...build(
         undefined,

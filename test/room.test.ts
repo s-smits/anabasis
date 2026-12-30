@@ -37,7 +37,13 @@ const PLAN: Plan = {
 };
 
 type Outcome =
-  number | "fail" | "non-result" | "check" | "unserved" | { readonly share: number; readonly code?: number };
+  | number
+  | "fail"
+  | "non-result"
+  | "offline"
+  | "check"
+  | "unserved"
+  | { readonly share: number; readonly code?: number };
 
 function campaign(options: { readonly frozen?: boolean; readonly dollars?: number } = {}) {
   const { frozen = true, dollars } = options;
@@ -73,7 +79,9 @@ function campaign(options: { readonly frozen?: boolean; readonly dollars?: numbe
           ? { outcome: "non-result", kind: "check" }
           : outcome === "unserved"
             ? { outcome: "non-result", kind: "provider", served: "older-model" }
-            : { outcome: passed ? "pass" : outcome },
+            : outcome === "offline"
+              ? { outcome: "non-result", kind: "provider", reason: "read ECONNRESET" }
+              : { outcome: passed ? "pass" : outcome },
       billed: 1,
     });
     if (passed && !isNumber(outcome))
@@ -277,10 +285,10 @@ describe("room for a harness to win", () => {
     expect([countedSolves(events), practiceRan(events)]).toEqual([[], []]);
   });
 
-  it("tries nothing before a pair is frozen, on a quantity without a scale, without a trial, or once stopped or out of money", async () => {
+  it("tries a task before any pair is frozen, and nothing on a quantity without a scale, without a trial, or once stopped or out of money", async () => {
     const before = campaign({ frozen: false });
     before.write("x-1", { a: 1 });
-    expect(await before.ready()).toBe(false);
+    expect(await before.ready()).toBe(true);
     const c = campaign();
     c.write("x-1", { a: 1 });
     expect(await c.ready({ quantity: "loss", direction: "lower" })).toBe(false);
@@ -291,7 +299,7 @@ describe("room for a harness to win", () => {
     const poor = campaign({ dollars: 0.5 });
     poor.write("x-1", { a: 1 });
     expect(await poor.ready(CODE, 0)).toBe(false);
-    expect([before.tried, c.tried, poor.tried]).toEqual([[], [], []]);
+    expect([before.tried, c.tried, poor.tried]).toEqual([["a"], [], []]);
   });
 
   it("tries a task again after no result, and stops rather than guess when there is still none", async () => {
@@ -306,6 +314,9 @@ describe("room for a harness to win", () => {
     silent.write("x-1", { a: "non-result" });
     await expect(silent.ready()).rejects.toThrow("no result on 1 new task in 2 tries");
     expect(silent.held()).toEqual(["a"]);
+    const offline = campaign();
+    offline.write("x-1", { a: "offline" });
+    await expect(offline.ready()).rejects.toThrow("no result on 1 new task in 2 tries: read ECONNRESET");
   });
 
   it("returns a task whose scorer breaks down on the plain agent's answer, and goes on with the others", async () => {

@@ -823,22 +823,27 @@ describe("release proofs", () => {
     const freshChecked = check("v0.15.1", [freshProof, codexOne]);
     expect(freshChecked).toMatchObject({ met: true });
     expect(freshChecked.verified[0]).toContain("1 fresh promotion at");
-    const staleFreshProof = writeProofRun("fresh-incumbent-pre-checkpoint", {
-      confirmed: 0,
-      edits: { "campaign.opened": (data) => ({ ...data, freshIncumbent: true }) },
-      tail: ({ emit, compare, promote }) => {
-        const outcomes = spelled("p-1", "PF PP");
-        for (const version of Object.keys(outcomes)) {
-          const task = { taskId: version, family: "f", publicInput: {}, hidden: null };
-          emit("task.proposed", { version, taskId: version, task, session: "x-pre" });
-          emit("task.gate", { version, gate: 1, outcome: "passed" });
-        }
-        emit("build.checkpoint", { harness: harnessOf(1), incumbent: STARTER });
-        compare("g-1a", [STARTER, harnessOf(1)], outcomes);
-        promote(harnessOf(1), STARTER);
-      },
-    });
-    expect(check("v0.15.1", [staleFreshProof, codexOne])).toMatchObject({ met: false });
+    for (const [stem, by, met] of [
+      ["written-beside", { session: "x-pre" }, true],
+      ["opening-examples", {}, false],
+    ] as const) {
+      const early = writeProofRun(`fresh-incumbent-${stem}`, {
+        confirmed: 0,
+        edits: { "campaign.opened": (data) => ({ ...data, freshIncumbent: true }) },
+        tail: ({ emit, compare, promote }) => {
+          const outcomes = spelled("p-1", "PF PP");
+          for (const version of Object.keys(outcomes)) {
+            const task = { taskId: version, family: "f", publicInput: {}, hidden: null };
+            emit("task.proposed", { version, taskId: version, task, ...by });
+            emit("task.gate", { version, gate: 1, outcome: "passed" });
+          }
+          emit("build.checkpoint", { harness: harnessOf(1), incumbent: STARTER });
+          compare("g-1a", [STARTER, harnessOf(1)], outcomes);
+          promote(harnessOf(1), STARTER);
+        },
+      });
+      expect(check("v0.15.1", [early, codexOne])).toMatchObject({ met });
+    }
     const waived = check("v1.0.0", [], "operator approved dry run");
     expect(waived).toMatchObject({ met: false, blocking: false, waived: true });
     expect(waived.lines[0]).toContain("waived via --waive-proof (operator approved dry run)");

@@ -500,6 +500,7 @@ async function composeBuilder(input: {
             used: 0,
             began: before,
             failed: null,
+            over: new AbortController(),
           }),
         }
       : {}),

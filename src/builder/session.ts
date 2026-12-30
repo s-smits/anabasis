@@ -542,55 +542,60 @@ async function converse(
     }
     if (bench.halt.signal.aborted) throw new Error("The session has ended at a bound.");
   };
-  const started = bench.note === null ? await campaign?.start?.() : undefined;
-  const fullOpening = joinSections(await openingFor(bench), started, campaign?.hook());
-  writeOpening(bench.home, fullOpening);
-  const sat = await runAgent({
-    models: request.models,
-    home: join(host, "model"),
-    cwd: bench.home,
-    id: request.id,
-    model,
-    effort: request.effort,
-    system: systemPrompt(bench.modePrompts, request.contract.objective),
-    persistence,
-    opening:
-      offset === 0
-        ? fullOpening
-        : `Continue in the same workspace.\n${fullOpening}\n${usedLine(used(), limits)}`,
-    tools,
-    ...keyIfDefined("env", env),
-    toolTree: join(bench.home, HOME_TOOL_TREE),
-    trace: { log, of: "build" },
-    before: halted,
-    afterTools: async () => (early.length === 0 ? null : early.splice(0).join("\n\n")),
-    waitForProvider: campaign?.waitForProvider,
-    turns,
-    most: limits.turns - offset,
-    over: () => bench.note !== null || bench.fatal !== null,
-    next: async () => {
-      await bench.practising;
-      const waiting = early.splice(0);
-      if (compacted) return joinSections(await refreshedOpening(), ...waiting);
-      const hook = campaign?.hook(true);
-      const { line } = await practiceFeedback(bench, readCompact(log, TRACE_KINDS));
-      return joinSections(continuation(used(), limits, line, bench.modePrompts), hook, ...waiting);
-    },
-    onCompact: () => {
-      compacted = true;
-    },
-    steer: (send) => {
-      bench.steer = send;
-    },
-    stops: [clock.signal, bench.halt.signal, request.kill],
-  });
-  try {
-    if (bench.note === null) end.abort();
-    await bench.practising;
-    await clock.within(async () => {
+  const closing = () =>
+    clock.within(async () => {
       await campaign?.closing?.();
     });
+  try {
+    const started = bench.note === null ? await campaign?.start?.() : undefined;
+    const fullOpening = joinSections(await openingFor(bench), started, campaign?.hook());
+    writeOpening(bench.home, fullOpening);
+    const sat = await runAgent({
+      models: request.models,
+      home: join(host, "model"),
+      cwd: bench.home,
+      id: request.id,
+      model,
+      effort: request.effort,
+      system: systemPrompt(bench.modePrompts, request.contract.objective),
+      persistence,
+      opening:
+        offset === 0
+          ? fullOpening
+          : `Continue in the same workspace.\n${fullOpening}\n${usedLine(used(), limits)}`,
+      tools,
+      ...keyIfDefined("env", env),
+      toolTree: join(bench.home, HOME_TOOL_TREE),
+      trace: { log, of: "build" },
+      before: halted,
+      afterTools: async () => (early.length === 0 ? null : early.splice(0).join("\n\n")),
+      waitForProvider: campaign?.waitForProvider,
+      turns,
+      most: limits.turns - offset,
+      over: () => bench.note !== null || bench.fatal !== null,
+      next: async () => {
+        await bench.practising;
+        const waiting = early.splice(0);
+        if (compacted) return joinSections(await refreshedOpening(), ...waiting);
+        const hook = campaign?.hook(true);
+        const { line } = await practiceFeedback(bench, readCompact(log, TRACE_KINDS));
+        return joinSections(continuation(used(), limits, line, bench.modePrompts), hook, ...waiting);
+      },
+      onCompact: () => {
+        compacted = true;
+      },
+      steer: (send) => {
+        bench.steer = send;
+      },
+      stops: [clock.signal, bench.halt.signal, request.kill],
+    });
+    if (bench.note === null) end.abort();
+    await bench.practising;
+    await closing();
     return await finishSession(bench, sat, clock, turns.length + offset, persistence !== undefined);
+  } catch (error) {
+    await closing();
+    throw error;
   } finally {
     clock.close();
   }

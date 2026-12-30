@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { nextAction, tasksToAskFor, unaudited } from "../src/campaign/scheduler.ts";
+import { besideBuild, nextAction, tasksToAskFor, unaudited } from "../src/campaign/scheduler.ts";
 import type { Plan } from "../src/campaign/admission.ts";
 import type { EventKind, LogEvent } from "../src/kernel/log.ts";
 import { poweredFloor, screenOf } from "../src/kernel/compare.ts";
@@ -33,9 +33,14 @@ const FROZEN_PAIR = ev("build.checkpoint", { session: "b-1", harness: "h-1", inc
 const roomBoth = (): JsonObject => ({ old: [1, 1, 0], fresh: [1, 1, 0], informative: { old: 1, fresh: 1 } });
 const roomStep = (): JsonObject => ({ old: [1, 1, 0], fresh: [0, 1, 1], informative: { old: 1, fresh: 1 } });
 const held = (version: string): LogEvent[] => [
-  ev("task.proposed", { version }),
+  ev("task.proposed", { version, session: "x-w" }),
   ev("task.gate", { version, gate: 1, outcome: "passed" }),
 ];
+const examples = (count: number): LogEvent[] =>
+  Array.from({ length: count }, (_, i) => [
+    ev("task.proposed", { version: `t-${String(i)}` }),
+    ev("task.gate", { version: `t-${String(i)}`, gate: 1, outcome: "passed" }),
+  ]).flat();
 const manyHeld = (prefix: string, count: number): LogEvent[] =>
   Array.from({ length: count }, (_, i) => held(`${prefix}-${String(i)}`)).flat();
 const compared = (
@@ -78,7 +83,10 @@ describe("scheduler decision boundaries", () => {
       ...compared("g-1", STARTER, "h-1", "step", { valid: roomStep() }),
     ];
     expect(nextAction([...base, ...step, wants], PLAN)).toMatchObject({ move: "promote", harness: "h-1" });
-    const unprepared = [CHECKED, FROZEN, ...manyHeld("t", 14), ...step];
+    const registered = step.map((one) =>
+      one.kind === "comparison.started" ? { ...one, data: { ...one.data, tasks: ["t-1", "t-2"] } } : one,
+    );
+    const unprepared = [CHECKED, FROZEN, ...manyHeld("t", 14), ...registered];
     expect(nextAction(unprepared, { ...PLAN, practice: 3 }).move).toBe("prepare");
 
     expect(nextAction(base, { ...PLAN, left: { dollars: 3, reserve: 3 } }).move).not.toBe("end");
@@ -469,10 +477,10 @@ describe("scheduler decision boundaries", () => {
   });
 
   it("ends a frozen pair once the patience's Examiner sessions in a row add no task it can use", () => {
-    const start = [CHECKED, FROZEN, ...manyHeld("t", 8), released("t-0")];
+    const start = [opened(), CHECKED, FROZEN, ...examples(8), released("t-0")];
     const pair = [...start, FROZEN_PAIR];
     const sibling = (version: string) => [
-      ev("task.proposed", { version, family: "closed" }),
+      ev("task.proposed", { version, family: "closed", session: "x-w" }),
       ev("task.gate", { version, gate: 1, outcome: "passed" }),
     ];
     const [early, returning] = [sibling("early"), sibling("late")];
@@ -482,7 +490,7 @@ describe("scheduler decision boundaries", () => {
     for (const [log, expected] of [
       [[...pair, examFin("x-1")], goesOn],
       [[...pair, examFin("x-1"), examFin("x-2")], stopsOn],
-      [[...start, examFin("x-1"), examFin("x-2"), FROZEN_PAIR], goesOn],
+      [[...start, examFin("x-1"), examFin("x-2"), FROZEN_PAIR], stopsOn],
       [[...pair, examFin("x-1"), ...held("n-1"), examFin("x-2", ["n-1"]), examFin("x-3")], goesOn],
       [[...pair, examFin("x-1"), ...held("n-2"), repaired("n-1", "n-2"), examFin("x-2", ["n-1"])], goesOn],
       [[...pair, examFin("x-1", [], "killed"), examFin("x-2", [], "killed")], goesOn],
@@ -512,24 +520,39 @@ describe("scheduler decision boundaries", () => {
     });
   });
 
-  it("asks only for what the frozen pair still lacks, and for nothing before or after its decision", () => {
-    const start = [CHECKED, FROZEN, ...manyHeld("t", 3)];
+  it("asks for what the next draw still lacks, before a pair is frozen as after it, and never counts an example", () => {
+    const start = [opened(), CHECKED, FROZEN, ...examples(3)];
     expect([null, 2].map((practice) => nextAction(start, { ...PLAN, practice }).move)).toEqual([
       "build",
       "prepare",
     ]);
-    expect(tasksToAskFor(start, PLAN)).toBe(0);
+    const beside = (events: readonly LogEvent[]) => besideBuild(events, PLAN)?.move ?? null;
     for (const [written, asked] of [
       [0, 8],
       [5, 3],
       [8, 0],
       [9, 0],
     ] as const) {
-      const pending = [...start, FROZEN_PAIR, ...manyHeld("n", written)];
-      expect(tasksToAskFor(pending, PLAN)).toBe(asked);
-      const read = compared("g-1", STARTER, "h-1", "no-step", { valid: roomBoth() });
-      expect(tasksToAskFor([...pending, ...read], PLAN)).toBe(0);
+      const tasks = manyHeld("n", written);
+      for (const events of [
+        [...start, ...tasks],
+        [...start, FROZEN_PAIR, ...tasks],
+        [...start, ...tasks, FROZEN_PAIR],
+      ])
+        expect([tasksToAskFor(events, PLAN), beside(events)]).toEqual([asked, asked > 0 ? "examine" : null]);
+      const registered = ev("comparison.started", {
+        session: "g-1",
+        old: STARTER,
+        fresh: "h-1",
+        starter: STARTER,
+        tasks: Array.from({ length: written }, (_, at) => `n-${String(at)}`),
+      });
+      const [, report] = compared("g-1", STARTER, "h-1", "no-step", { valid: roomBoth() });
+      if (report === undefined) throw new Error("no report");
+      expect(tasksToAskFor([...start, FROZEN_PAIR, ...tasks, registered, report], PLAN)).toBe(8);
     }
+    const idle = [...start, examFin("x-1"), examFin("x-2")];
+    expect([beside(idle), beside(idle.slice(0, -1))]).toEqual([null, "examine"]);
     const small = { ...PLAN, practice: null, wanted: { ...PLAN.wanted, level: 0.02, target: 6 } };
     for (const [written, asked, move] of [
       [6, 2, "examine"],
@@ -624,7 +647,10 @@ describe("scheduler decision boundaries", () => {
           move: "end",
           ending: "stop",
         });
-        expect(nextAction([opened(3), ...log], PLAN).move).not.toBe("end");
+        const idle = tail.filter((ended) => ended === "finished").length;
+        expect(nextAction([opened(3), ...log], PLAN)).toMatchObject(
+          idle < PLAN.patience ? { move: "build" } : { move: "end", ending: "exam" },
+        );
         checked += 1;
       }
     }

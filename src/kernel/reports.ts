@@ -318,6 +318,22 @@ export function pendingDecision(events: readonly LogEvent[], upTo = events.lengt
   return decided || moved ? null : { after, old, fresh };
 }
 
+const openingTasks = (events: readonly LogEvent[], upTo?: number): unknown[] =>
+  eventsOf(events, "task.proposed", upTo).flatMap(({ event: { data } }) =>
+    data.session === undefined ? [data.version] : [],
+  );
+
+function comparedTasks(events: readonly LogEvent[], reports: readonly ComparisonReport[]): string[] {
+  const screened = new Map<unknown, boolean>(
+    reports.map(({ session, data }) => [session, data.screened === true]),
+  );
+  return eventsOf(events, STARTED).flatMap(({ event: { data } }) => {
+    const cut = screened.get(data.session);
+    if (cut === undefined) return [];
+    return asStrings(data.tasks).slice(0, cut && isNumber(data.screen) ? data.screen : undefined);
+  });
+}
+
 function computePool(events: readonly LogEvent[], upTo = events.length) {
   const { held, released } = taskSets(events, upTo);
   const heldSet = new Set(held);
@@ -396,12 +412,14 @@ function computePool(events: readonly LogEvent[], upTo = events.length) {
     if (scores !== null) bestScores.set(version, scores);
     else bestScores.delete(version);
   }
-  const pending = pendingDecision(events, upTo);
   const activeAt = freshIncumbent(events, upTo) ? null : activePromotionAt(events, upTo);
-  const prior = new Set(activeAt === null ? [] : taskSets(events, activeAt).held);
-  for (const { event } of eventsOf(events, "task.proposed", pending?.after ?? -1)) {
-    if (isString(event.data.version)) prior.add(event.data.version);
-  }
+  const uncountable = freshIncumbent(events, upTo)
+    ? [...openingTasks(events, upTo), ...comparedTasks(events, lastReports(events, "all", upTo))]
+    : [];
+  const prior = new Set<unknown>([
+    ...(activeAt === null ? [] : taskSets(events, activeAt).held),
+    ...uncountable,
+  ]);
   const awaitingReview = [...awaiting].filter((v) => heldSet.has(v));
   const families = familiesOf(events);
   const releases = releasedFamiliesOf(events, families, upTo);
@@ -464,14 +482,10 @@ export function publicDraw(events: readonly LogEvent[], versions: readonly strin
 
 export function freshPractice(events: readonly LogEvent[], practice: number): string[] {
   if (practice === 0 || pendingDecision(events) !== null) return [];
-  const [previous, last] = [undefined, undefined, ...lastReports(events)].slice(-2);
+  const last = lastReports(events).at(-1);
   if (last?.data.reading === "check-defects") return [];
-  const earlier = new Set(
-    eventsOf(events, "task.proposed", previous?.index ?? -1).map(({ event }) => event.data.version),
-  );
-  const { frontier, awaitingReview } = poolOf(events);
-  const compared = new Set([...frontier, ...awaitingReview]);
-  return taskSets(events).held.filter((version) => compared.has(version) && !earlier.has(version));
+  const due = new Set<unknown>(last === undefined ? openingTasks(events) : comparedTasks(events, [last]));
+  return taskSets(events).held.filter((version) => due.has(version));
 }
 
 const MAX_SEALED_PER_RELEASE = 6;

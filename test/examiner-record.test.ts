@@ -39,7 +39,7 @@ function logged() {
     hold: (ids: readonly string[], family = "fixture") => {
       for (const taskId of ids) {
         const task = { taskId, family, publicInput: {}, hidden: null };
-        add(PROPOSED, { version: `v-${taskId}`, taskId, task });
+        add(PROPOSED, { version: `v-${taskId}`, taskId, task, session: "x-w" });
         add(TASK_ADMISSION, { version: `v-${taskId}`, gate: 1, outcome: "passed" });
       }
     },
@@ -459,7 +459,8 @@ describe("a wake", () => {
       ...s.request,
       tasks,
       wanted: 1,
-      opened: () => {
+      turning: () => {
+        if (log.events.some(({ data }) => data.session === "b-2")) return;
         log.solved("b-2", "run", "h1", [false, false]);
         log.solved("b-2", "run", "h2", [true, true]);
         log.reported("b-2", ["h1", "h2"], ["run"]);
@@ -787,6 +788,7 @@ describe("a task the reference passed every attempt on", () => {
         taskId: "t2",
         family: "fixture",
         state: "held",
+        inDrawPool: true,
         outcome: "Not yet compared",
         feasible: true,
         turns: [],
@@ -1891,16 +1893,18 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
     expect(said).not.toMatch(/t-0|t-2 \(/u);
   });
 
-  it("asks for fresh tasks once a candidate is frozen", () => {
+  it("asks for fresh tasks before a candidate is frozen as after it, and counts no compared task", () => {
     const log = logged();
     log.add("campaign.opened", { starter: "h1", freshIncumbent: true });
     log.add("campaign.setting", { target: 12, solves: 2 });
     const tasks = ["t-1", "t-2", "t-3"].map(fixture);
     const wake = () => wakeMessage(taskHistory(log.events, tasks), { wallSeconds: 600, turns: 10, puts: 5 });
     log.add("campaign.move", { move: "examine", code: "tasks" });
-    expect(wake()).toContain("Write new tasks");
+    expect(wake()).toContain("0 of 12 new tasks ready. Write fresh tasks for the next comparison");
     log.hold(["t-1", "t-2"]);
     log.hold(["t-3"], "released");
+    expect(wake()).toContain("3 of 12 new tasks ready");
+    log.add("comparison.started", { session: "g-1", tasks: ["v-t-1"] });
     log.solved("g-1", "t-1", "h1", [true, true]);
     log.solved("g-1", "t-1", "h2", [true, true]);
     log.add("comparison.reported", {
@@ -1916,9 +1920,9 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
       scored: { differences: [0] },
       valid: { old: [0, 0, 1], fresh: [0, 0, 1], informative: { old: 1, fresh: 1 } },
     });
-    expect(wake()).toContain("Write new tasks");
-    expect(wake()).not.toContain("Write fresh tasks");
+    expect(wake()).toContain("2 of 12 new tasks ready. Write fresh tasks");
     for (const comparison of ["g-2", "g-3"]) {
+      log.add("comparison.started", { session: comparison, tasks: ["v-t-2", "v-t-3"] });
       for (const task of ["t-2", "t-3"]) {
         log.solved(comparison, task, "h1", [true, true]);
         log.solved(comparison, task, "h2", [true, true]);
@@ -1931,7 +1935,7 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
     const drawing = wake();
     expect(drawing).toContain("0 of 12 new tasks ready");
     expect(drawing).toContain("2 held, 0 without a recorded outcome, 1 in practice.");
-    expect(drawing).toContain("Write fresh tasks for the frozen candidate");
+    expect(drawing).toContain("Write fresh tasks for the next comparison");
     for (let count = 1; count <= 13; count++) {
       log.hold([`fresh-${String(count)}`]);
       const history = taskHistory(log.events, tasks);

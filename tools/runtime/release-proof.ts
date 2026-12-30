@@ -13,7 +13,7 @@ import { type Opening, openingOf } from "#src/campaign/opening.ts";
 import { unaudited } from "#src/campaign/scheduler.ts";
 import { checkerDigest, frozenChecker, unadmitted } from "#src/kernel/acceptance.ts";
 import { CALL_KINDS, eventsOf, LOG_FILE, type LogEvent, readLog } from "#src/kernel/log.ts";
-import { freshIncumbent, lastReports } from "#src/kernel/reports.ts";
+import { freshIncumbent, lastReports, poolOf } from "#src/kernel/reports.ts";
 import { effectiveRulings, ranUnder } from "#src/kernel/solves.ts";
 import { modelService, sameServedModel } from "#src/kernel/trace.ts";
 import { existsSync, realpathSync } from "#src/meta/filesystem.ts";
@@ -195,19 +195,11 @@ function summarizeProof(
     eventsOf(events, "harness.promoted"),
     freshIncumbent(events),
   ];
-  const [startedAt, checkpoints, proposedAt] = [
-    new Map(
-      eventsOf(events, "comparison.started").flatMap(({ index, event }) =>
-        isString(event.data.session) ? [[event.data.session, index] as const] : [],
-      ),
+  const startedAt = new Map(
+    eventsOf(events, "comparison.started").flatMap(({ index, event }) =>
+      isString(event.data.session) ? [[event.data.session, index] as const] : [],
     ),
-    eventsOf(events, "build.checkpoint"),
-    new Map<string, number>(),
-  ];
-  for (const { index, event } of eventsOf(events, "task.proposed")) {
-    if (isString(event.data.version) && !proposedAt.has(event.data.version))
-      proposedAt.set(event.data.version, index);
-  }
+  );
   const stepped = new Set(
     promotions.flatMap(({ index, event: { data } }, nth) => {
       const prevPromoAt = promotions[nth - 1]?.index ?? -1;
@@ -225,14 +217,8 @@ function summarizeProof(
           if (!fresh) return true;
           if (capped === true) return false;
           const compStart = startedAt.get(session) ?? -1;
-          const ckptAt =
-            checkpoints.findLast(
-              ({ index: i, event }) => i > prevPromoAt && i < compStart && event.data.harness === f,
-            )?.index ?? -1;
-          const scored = asStrings(versions);
-          return (
-            ckptAt !== -1 && scored.length > 0 && scored.every((v) => (proposedAt.get(v) ?? -1) > ckptAt)
-          );
+          const unseen = new Set(poolOf(events, compStart).frontier);
+          return asStrings(versions).every((version) => unseen.has(version));
         });
       return matched ? [index] : [];
     }),

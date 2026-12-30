@@ -1,7 +1,7 @@
 import { solveScore } from "../kernel/compare.ts";
 import type { Objective } from "../kernel/contract.ts";
 import { append, type LogEvent, readCompact, TRACE_KINDS } from "../kernel/log.ts";
-import { pendingDecision, poolOf } from "../kernel/reports.ts";
+import { poolOf } from "../kernel/reports.ts";
 import { calibrationsOf, marksOf, passed, proposalsOf, verdictsOf } from "../kernel/solves.ts";
 import { ROOM_GATE } from "../kernel/task.ts";
 import { checkCouldNotRun, servedByAnother } from "../kernel/solve.ts";
@@ -50,8 +50,7 @@ export const fellShort = (
     ),
   );
 
-const newTasks = (events: readonly LogEvent[]): readonly string[] =>
-  pendingDecision(events) === null ? [] : poolOf(events).frontier;
+const newTasks = (events: readonly LogEvent[]): readonly string[] => poolOf(events).frontier;
 
 function solvedByPlain(events: readonly LogEvent[], objective: Objective | undefined, target: number) {
   const tries = plainTries(events, objective);
@@ -135,11 +134,14 @@ export async function tryWritten(
       if (crashed.has(version)) refuse(version, "The scorer broke down on the plain agent's answer");
       else if (unserved.has(version)) refuse(version, "The provider answers this task with another model");
     if (silent.length === 0 && spent.length > 0) continue;
-    if (silent.length > 0)
+    if (silent.length > 0) {
+      const said =
+        silent.flatMap((version) => asString(latest.get(version)?.reason) ?? [])[0] ?? cause?.message;
       throw new Error(
-        `the plain agent brought no result on ${plural(silent.length, "new task")} in ${String(TRIES)} tries`,
+        `the plain agent brought no result on ${plural(silent.length, "new task")} in ${String(TRIES)} tries${said === undefined ? "" : `: ${said}`}`,
         { cause },
       );
+    }
     await pooled(open, concurrency, (version) => attempt(version, asString(writer.get(version))));
   }
 }

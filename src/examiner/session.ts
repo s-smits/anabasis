@@ -31,7 +31,6 @@ interface SessionBase {
   readonly externalWebSearch?: boolean | undefined;
   readonly kill?: AbortSignal;
   readonly sleep?: ((ms: number) => Promise<void>) | undefined;
-  readonly opened?: () => void;
   readonly turning?: () => void;
   readonly practiceAdvice?: () => string;
   readonly rest?: ((examined: Examined) => Promise<Ask | null>) | undefined;
@@ -266,7 +265,6 @@ function askCycle(given: {
       delete finish.environmentNotes;
       const woken = withAdvice(asking(next), next);
       start();
-      next.opened?.();
       return woken;
     },
   };
@@ -315,7 +313,6 @@ async function examining(
     }
     const initialPrompt = withAdvice(request.resumeWith ?? mode.opening, request);
     cycle.start();
-    request.opened?.();
     let lastCall: string | undefined;
     const used = (call: string) => (call === lastCall ? progressLine(mode, asks, turns.length) : "");
     const shell = await examinerShell(runtime?.shell, mode.enters);

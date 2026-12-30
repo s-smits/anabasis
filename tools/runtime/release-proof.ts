@@ -195,14 +195,11 @@ function summarizeProof(
     eventsOf(events, "harness.promoted"),
     freshIncumbent(events),
   ];
-  const [startedAt, checkpoints] = [
-    new Map(
-      eventsOf(events, "comparison.started").flatMap(({ index, event }) =>
-        isString(event.data.session) ? [[event.data.session, index] as const] : [],
-      ),
+  const startedAt = new Map(
+    eventsOf(events, "comparison.started").flatMap(({ index, event }) =>
+      isString(event.data.session) ? [[event.data.session, index] as const] : [],
     ),
-    eventsOf(events, "build.checkpoint"),
-  ];
+  );
   const stepped = new Set(
     promotions.flatMap(({ index, event: { data } }, nth) => {
       const prevPromoAt = promotions[nth - 1]?.index ?? -1;
@@ -221,10 +218,7 @@ function summarizeProof(
           if (capped === true) return false;
           const compStart = startedAt.get(session) ?? -1;
           const unseen = new Set(poolOf(events, compStart).frontier);
-          const frozen = checkpoints.some(
-            ({ index: i, event }) => i > prevPromoAt && i < compStart && event.data.harness === f,
-          );
-          return frozen && asStrings(versions).every((version) => unseen.has(version));
+          return asStrings(versions).every((version) => unseen.has(version));
         });
       return matched ? [index] : [];
     }),

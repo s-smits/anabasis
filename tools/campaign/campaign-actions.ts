@@ -152,8 +152,8 @@ function halted(c: CampaignContext, b: Bench) {
   return reading;
 }
 
-function supplyTurn(c: CampaignContext, b: Bench) {
-  const { turn, decided } = halted(c, b);
+function supplyTurn(c: CampaignContext) {
+  const { turn, decided } = actionTurn(c);
   const beside = decided.move === "build" ? besideBuild(turn.events, turn.plan) : null;
   return { turn, decided: beside ?? decided };
 }
@@ -249,14 +249,13 @@ async function examined(
     await examPass(c, b, asked, kill);
     halted(c, b);
     await waitCrashed(c.log, c.seats.host, kill);
-    const ended = eventsOf(turnOf(c).events, "exam.finished").at(-1)?.event.data;
-    return ended?.session === session && ended.ended !== "killed" && ended.ended !== "stopped";
   } catch (error) {
-    if (await waitedFor(c.log, error, c.seats.host, { kill, exam: session })) return true;
-    throw error;
+    if (!(await waitedFor(c.log, error, c.seats.host, { kill, exam: session }))) throw error;
   } finally {
     c.examining = false;
   }
+  const ended = eventsOf(turnOf(c).events, "exam.finished").at(-1)?.event.data.ended;
+  return ended !== "killed" && ended !== "stopped";
 }
 
 export function releasePendingPractice(c: CampaignContext, cause: string, b?: Bench): Promise<boolean> {
@@ -304,7 +303,6 @@ async function freezePair(
   before: readonly LogEvent[],
 ) {
   const candidate = async () => {
-    if (b.halt.signal.aborted) return null;
     const { turn, decided } = actionTurn(c);
     if (decided.move === "end") return null;
     const named = await candidateOf(c, b, turn.events, signal);
@@ -348,15 +346,13 @@ async function attacked(c: CampaignContext, b: Bench, kill: AbortSignal): Promis
 
 async function supply(c: CampaignContext, b: Bench, kill: AbortSignal): Promise<void> {
   const { host } = c.seats;
-  const goesOn = () => !kill.aborted && !spent(c, b) && !pausedAt(c);
+  const goesOn = () => {
+    halted(c, b);
+    return !kill.aborted && !spent(c, b) && !pausedAt(c);
+  };
   while (goesOn()) {
     if (await waitPaused(c.log, c.began, c.campaign.limits.wallSeconds, { host, signal: kill })) continue;
-    const { turn, decided } = supplyTurn(c, b);
-    if (
-      !["build", "examine"].includes(decided.move) &&
-      (decided.move !== "compare" || decided.id !== undefined)
-    )
-      return;
+    const { turn, decided } = supplyTurn(c);
     if (await attacked(c, b, kill)) continue;
     if (decided.move !== "examine" || !hasExaminerSeat(c) || c.used + 1 >= c.maxMoves || !goesOn()) return;
     if (!(await examined(c, b, { turn, decided }, kill))) return;

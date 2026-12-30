@@ -72,13 +72,14 @@ import {
   triggerOf,
   word,
 } from "./summary.ts";
-import { firstComparisonDelay } from "./view.ts";
+import { examSupply, firstComparisonDelay } from "./view.ts";
 
 interface Seen {
   readonly lines: number;
   readonly open: boolean;
   readonly quiet: boolean;
   readonly heldOff?: boolean;
+  readonly easy?: number;
   readonly due?: boolean | string;
   readonly state?: string;
   readonly pause?: string;
@@ -102,6 +103,8 @@ const BEGAN: EventKind = "comparison.started";
 const START_KINDS: readonly EventKind[] = ["draft.started", "build.started", "exam.started", BEGAN];
 const LOAD_WAIT_MS = 15 * 60_000;
 const GATE_REFUSAL_BURST = 3;
+const SILENT_MS = 5 * 60_000;
+const LITTLE_ROOM = { tried: 4, share: 0.25 } as const;
 const PEERS_MS = 33_000;
 const ACK_LINE = /^ack ([0-9a-f]+)$/u;
 
@@ -155,7 +158,8 @@ function stage(log: readonly LogEvent[], stand: Standing, state: RunState, open:
     ).length;
     return `compare ${openComparison}${starter}${expected > 0 ? ` ${String(done)}/${String(expected)}` : ""}`;
   }
-  const openSeats = unfinished(log, log.length - 1, begun);
+  const launched = log[begun]?.at;
+  const openSeats = unfinished(log).filter(({ last }) => launched !== undefined && last >= launched);
   const auditing = openSeats.some(({ of }) => of === "referee");
   const seats = openSeats
     .filter(({ of }) => ["draft", "build", "exam"].includes(of))
@@ -212,6 +216,28 @@ function solveCounts(list: readonly Solve[], runningCount: number): string[] {
   return said;
 }
 
+type ExamSupply = NonNullable<ReturnType<typeof examSupply>>;
+
+const triesText = ({ short: hard, tried }: Pick<ExamSupply, "short" | "tried">) =>
+  `the plain agent fell short on ${String(hard)} of ${plural(tried, "new task")}`;
+
+const supplyText = ({ scaled, held, needed, hard, untried, ...tries }: ExamSupply) =>
+  [
+    `${String(held)} of ${String(needed)} tasks ready to compare${scaled ? ` (${String(hard)} hard, ${String(held - hard - untried)} easy, ${String(untried)} untried)` : ""}`,
+    ...(tries.tried === 0 ? [] : [triesText(tries)]),
+  ].join(", ");
+
+function clock(log: readonly LogEvent[], open: boolean, now: number): string[] {
+  const [first, last] = [log[0], log.at(-1)];
+  if (first === undefined || last === undefined) return ["no events"];
+  const [began, ended] = [Date.parse(first.at), Date.parse(last.at)];
+  const hours = (((open ? now : ended) - began) / HOUR_MS).toFixed(1);
+  return [
+    open ? `${hours} h since the start` : `ran ${hours} h`,
+    ...(now - ended >= SILENT_MS ? [`${minutes(now - ended)} since the last event`] : []),
+  ];
+}
+
 function status(
   run: Run,
   log: readonly LogEvent[],
@@ -245,13 +271,14 @@ function status(
         : `${String(promoted.length)} promoted, ${String(confirmed)} confirmed`,
     );
   }
-  const last = log.at(-1);
+  const supply = open && openComparisons(log).length === 0 ? examSupply(log) : null;
   return [
     `${run.name}${run.seed === true ? " (a seed)" : ""}  ${stage(log, stand, state, open)}`,
     `${calOnly ? "cal" : "solves"} ${said.join(", ") || "none"}`,
+    ...(supply === null ? [] : [supplyText(supply)]),
     ...(pauseLabel === null ? [] : [pauseLabel]),
     dollars(billedAll(log)),
-    last === undefined ? "no events" : `${minutes(now - Date.parse(last.at))} since the last event`,
+    ...clock(log, open, now),
   ].join(" · ");
 }
 
@@ -270,7 +297,7 @@ function troubles(log: readonly LogEvent[], from: number): string[] {
     if (kind === "campaign.waited" && !isString(data.for) && isNumber(data.ms) && data.ms > LOAD_WAIT_MS)
       loaded.push(data);
     else if (kind.endsWith(".turn") && isString(data.error)) errors.push(data.error);
-    else if (kind.endsWith(".compacted")) compacted.push(e);
+    else if (kind.endsWith(".compacted") && isString(data.error)) compacted.push(e);
     else if (kind === "task.gate" && !heldAtGate(data.outcome)) refused += 1;
     if (Array.isArray(data.environmentNotes)) {
       const seat = kind.split(".")[0] ?? "seat";
@@ -297,9 +324,7 @@ function troubles(log: readonly LogEvent[], from: number): string[] {
     const parts = [...Map.groupBy(compacted, ({ kind }) => kind.split(".")[0] ?? "seat")].map(
       ([seat, list]) => `${seat} ×${String(list.length)}`,
     );
-    lines.push(
-      `${compacted.some(({ data }) => isString(data.error)) ? "⚠" : "◆"} compacted: ${parts.join(", ")}`,
-    );
+    lines.push(`⚠ compaction failed: ${parts.join(", ")}`);
   }
   for (const note of [...new Set(notes)].slice(0, 3)) lines.push(`⚠ environment note (${note})`);
   if (refused >= GATE_REFUSAL_BURST) lines.push(`⚠ ${plural(refused, "task")} refused at gate`);
@@ -440,6 +465,13 @@ export function pulse(
   if (delay?.long === true) {
     lines.push(`⚠ first comparison admissible for ${delay.hours.toFixed(2)} h without starting`);
   }
+  const supply = open ? examSupply(log) : null;
+  const easy =
+    read &&
+    supply !== null &&
+    supply.tried >= LITTLE_ROOM.tried &&
+    supply.short < supply.tried * LITTLE_ROOM.share;
+  if (easy && before?.easy !== supply.round) lines.push(`⚠ little room: ${triesText(supply)}`);
   return {
     state,
     status: status(run, log, { stand, state, open, now, pauseLabel }),
@@ -451,6 +483,7 @@ export function pulse(
       state: state.kind,
       ...keyIfDefined("pause", pauseLabel ?? undefined),
       ...keyIfDefined("due", due?.dueKey ?? before?.due),
+      ...keyIfDefined("easy", easy ? supply.round : before?.easy),
       ...keyIfDefined("heldOff", delay?.long === true || before?.heldOff === true ? true : undefined),
     },
   };

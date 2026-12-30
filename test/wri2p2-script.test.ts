@@ -9,10 +9,11 @@ import {
 } from "#skills/run-improvement-campaign/scripts/wri2p2.ts";
 import { pulse } from "#tools/runs/pulse.ts";
 import { promptOpeningOf, type Run } from "#tools/runs/registry.ts";
-import { progressOf as rowOf, triggerOf } from "#tools/runs/summary.ts";
+import { reportLine, progressOf as rowOf, triggerOf } from "#tools/runs/summary.ts";
 import { idsOf, openForecasts, outcomesOf } from "#tools/wri/findings.ts";
 import type { LogEvent } from "../src/kernel/log.ts";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "../src/meta/filesystem.ts";
+import { hashJsonValue } from "../src/meta/digest.ts";
 import type { JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { capturedExecPath, capturedSpawn } from "../src/meta/process.ts";
@@ -354,6 +355,151 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
     );
   });
 
+  it("shows how many tasks wait for the comparison, and says once when the plain agent leaves little room", () => {
+    const run: Run = { name: "camp-room", path: join(scratch(), "log.jsonl"), tree: "/" };
+    const life = { writing: true, kept: false };
+    const plain = (version: string) => ({
+      task: version,
+      side: "calibrate",
+      harness: "s",
+      model: "m",
+      prices: { m: {} },
+    });
+    const task = (version: string, session: string | undefined, score: number | null): LogEvent[] => [
+      event(0.3, "task.proposed", {
+        version,
+        taskId: version,
+        ...(session === undefined ? {} : { session }),
+      }),
+      event(0.3, "task.gate", { version, gate: 1, outcome: "passed" }),
+      ...(score === null
+        ? []
+        : [
+            event(0.35, "condition.recorded", {
+              id: hashJsonValue(plain(version)),
+              condition: plain(version),
+            }),
+            event(0.4, "solve.started", {
+              solve: `s-${version}`,
+              comparison: session ?? "d-1",
+              task: version,
+              condition: hashJsonValue(plain(version)),
+            }),
+            event(0.4, "verdict", { solve: `s-${version}`, task: version, kind: "pass", objective: score }),
+            event(0.4, "solve.finished", { solve: `s-${version}`, ending: { outcome: "pass" } }),
+          ]),
+    ];
+    const written = (scores: readonly (number | null)[], scale = "unit") => [
+      opening(),
+      event(0.05, "campaign.setting", { target: 8 }),
+      event(0.1, "draft.started", { session: "d-1" }),
+      event(0.1, "exam.drafted", {
+        session: "d-1",
+        draft: { objective: { quantity: "share", direction: "higher", scale } },
+      }),
+      ...task("example", undefined, 0.2),
+      event(0.2, "contract.frozen"),
+      event(0.2, "task.state", { version: "example", state: "released" }),
+      event(0.25, "exam.started", { session: "x-1" }),
+      ...scores.flatMap((score, nth) => task(`t-${String(nth)}`, "x-1", score)),
+    ];
+    const look = (scores: readonly (number | null)[], before?: Parameters<typeof pulse>[3]) =>
+      pulse(run, written(scores), life, before, { now: OPENED + HOUR });
+
+    expect(look([]).status).toContain("0 of 8 tasks ready to compare (0 hard, 0 easy, 0 untried) · $");
+    const three = look([0.4, 0.95, 0.9, null]);
+    expect(three.status).toContain(
+      "4 of 8 tasks ready to compare (1 hard, 2 easy, 1 untried), the plain agent fell short on 1 of 3 new tasks",
+    );
+    expect(three.said.join("\n")).not.toContain("little room");
+    expect(look([0.4, 1, 1, 1], three.seen).said.join("\n")).not.toContain("little room");
+    const little = look([0.95, 1, 1, 1], three.seen);
+    expect(little.said).toContain("⚠ little room: the plain agent fell short on 0 of 4 new tasks");
+    expect(look([0.95, 1, 1, 1, 1], little.seen).said).toEqual([]);
+    const roomier = look([0.4, 0.4, 1, 1], little.seen);
+    expect(look([0.4, 1, 1, 1, 1], roomier.seen).said).toEqual([]);
+
+    const later = (tail: readonly LogEvent[], before = little.seen) =>
+      pulse(run, [...written([0.4, 0.4, 1, 1]), ...tail], life, before, { now: OPENED + 3 * HOUR });
+    const compared = [
+      event(1, "comparison.started", { session: "g-1" }),
+      event(1.1, "comparison.reported", { session: "g-1", reading: "no-step" }),
+    ];
+    const second = [1, 1, 1, 0.2, 1].flatMap((score, nth) => task(`u-${String(nth)}`, "x-2", score));
+    expect(later(compared).status).not.toContain("new task");
+    expect(later(compared.slice(0, 1)).status).not.toContain("ready to compare");
+    expect(later([...compared, ...second]).said).toContain(
+      "⚠ little room: the plain agent fell short on 1 of 5 new tasks",
+    );
+    const repaired = event(1.3, "referee.repair", { from: "u-3", to: "u-4" });
+    expect(later([...compared, ...second, repaired]).status).toContain("fell short on 0 of 4 new tasks");
+
+    const unscaled = pulse(run, written([null, null], "none"), life, undefined, { now: OPENED + HOUR });
+    expect(unscaled.status).toContain("· 2 of 8 tasks ready to compare · $");
+    expect(
+      pulse(run, written([0.4]), { writing: false, kept: false }, undefined, { now: OPENED }).status,
+    ).not.toContain("ready to compare");
+  });
+
+  it("names the last event only after five silent minutes, and the lead beside a comparison's tally", () => {
+    const run: Run = { name: "camp-lead", path: join(scratch(), "log.jsonl"), tree: "/" };
+    const after = (minutesLater: number) =>
+      pulse(run, [opening()], { writing: true, kept: false }, undefined, {
+        now: OPENED + (minutesLater * HOUR) / 60,
+      }).status;
+    expect(after(4.9)).not.toContain("last event");
+    expect(after(5)).toContain("0.1 h since the start · 5m since the last event");
+    const closed = pulse(
+      run,
+      [opening(), event(2, "build.started")],
+      { writing: false, kept: false },
+      undefined,
+      { now: OPENED + 9 * HOUR },
+    );
+    expect(closed.status).toContain("ran 2.0 h · 420m since the last event");
+    expect(pulse(run, [], { writing: false, kept: false }, undefined, { now: OPENED }).status).toContain(
+      "no events",
+    );
+    const read = (
+      old: string | undefined,
+      differences: readonly number[],
+      starter: string | undefined = "s",
+    ) =>
+      reportLine({
+        reading: "no-step",
+        ...(old === undefined ? {} : { old }),
+        ...(starter === "" ? {} : { starter }),
+        level: 0.15,
+        scored: { wins: 1, losses: 1, ties: 0, differences },
+      });
+    expect(read("s", [100, -40])).toContain("mean lead +0.030 over the plain agent");
+    expect(read("h", [40, -100])).toContain("mean lead -0.030 over the reference harness");
+    expect(read("s", [-1, 0, 0])).toContain("mean lead +0.000 over the plain agent");
+    expect(read(undefined, [100, -40], "")).toContain("over the reference harness");
+    expect(reportLine({ reading: "no-step", scored: { wins: 0, losses: 0, ties: 0 } })).not.toContain("lead");
+  });
+
+  it("keeps showing a Builder that a restart resumed, and leaves out a session that a restart left behind", () => {
+    const folder = scratch();
+    const run: Run = { name: "camp-again", path: join(folder, "log.jsonl"), tree: folder };
+    const stage = (relaunched: number) => {
+      writeFileSync(join(folder, "launch-run-2.json"), JSON.stringify({ at: at(relaunched) }));
+      const log = [
+        opening(),
+        event(0.1, "build.started", { session: "b-1" }),
+        event(0.1, "exam.started", { session: "x-1" }),
+        event(0.2, "exam.turn", { session: "x-1" }),
+        event(1, "campaign.move", { move: "build" }),
+        event(1.1, "build.turn", { session: "b-1" }),
+      ];
+      return pulse(run, log, { writing: true, kept: false }, undefined, { now: OPENED + 2 * HOUR }).status;
+    };
+    expect(stage(0)).toContain("camp-again  build b-1 turn 1 + exam x-1 turn 1 ·");
+    expect(stage(0.9)).toContain("camp-again  build b-1 turn 1 ·");
+    expect(stage(1.1)).toContain("camp-again  build b-1 turn 1 ·");
+    expect(stage(1.5)).toContain("camp-again  working ·");
+  });
+
   it("reports exact stage, concurrent sessions, comparison progress, armed pauses, troubles, and harness footprint", () => {
     const root = scratch();
     const runDir = join(root, "camp-stage");
@@ -540,7 +686,7 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
     ];
     const troublePulse = pulse(run, troubleEvents, liveLife, afterReport.seen, { now: OPENED + 3 * HOUR });
     const joined = troublePulse.said.join("\n");
-    expect(joined).toContain("⚠ compacted: build ×1, exam ×1");
+    expect(joined).toContain("⚠ compaction failed: exam ×1");
     expect(joined).toContain("⚠ environment note (build: uv cache missing)");
     expect(joined).toContain("⚠ 3 tasks refused at gate");
     expect(joined).toContain("⚠ Referee ruled check-defect on t1: bad assert");

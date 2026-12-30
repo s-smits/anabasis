@@ -20,11 +20,11 @@ const GATE = "task.gate";
 const TRIES = 2;
 const SUBSTITUTED = 3;
 
-const hasScale = (objective: Objective | undefined): boolean =>
+export const hasScale = (objective: Objective | undefined): boolean =>
   judgeWeightsFor(objective) !== undefined ||
   (objective?.scale === "unit" && objective.direction === "higher");
 
-function plainTries(events: readonly LogEvent[], objective: Objective | undefined) {
+export function plainTries(events: readonly LogEvent[], objective: Objective | undefined) {
   const judge = judgeWeightsFor(objective);
   const [verdicts, marks] = [verdictsOf(events), marksOf(events)];
   const tries = new Map<string, { readonly solve: string; readonly score: number }>();

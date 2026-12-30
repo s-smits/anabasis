@@ -864,7 +864,7 @@ describe("a session that writes tasks", () => {
     expect(said[2]).toStartWith("x-1-001");
   });
 
-  it("hands back new kinds of work below rung 5 unchecked and uncounted, and takes any rung on practised ones", async () => {
+  it("hands back new kinds of work below rung 3 unchecked and uncounted, and takes any rung on practised ones", async () => {
     const s = seat("write", []);
     let checked = 0;
     const counted: Verifier = async (...given) => {
@@ -879,13 +879,16 @@ describe("a session that writes tasks", () => {
       aim: { ...AIM, rung },
     });
     const low = JSON.stringify(
-      (await invoke(update, "low", { add: [0, 1, 2, 3, 4].map((rung) => on(rung, rung)) })).output,
+      (await invoke(update, "low", { add: [0, 1, 2].map((rung) => on(rung, rung)) })).output,
     );
-    for (const rung of [0, 1, 2, 3, 4]) expect(low).toContain(`fixture: rung ${String(rung)} is too low`);
+    for (const rung of [0, 1, 2]) expect(low).toContain(`fixture: rung ${String(rung)} is too low`);
     expect([checked, mode.counted().proposed, s.of(PROPOSED).length]).toEqual([0, 0, 0]);
-    await invoke(update, "same", { add: [on(5, 4), on(7, 5)] });
+    await invoke(update, "same", { add: [on(3, 4), on(7, 5)] });
     expect(mode.counted()).toMatchObject({ proposed: 2, refused: [] });
-    expect(s.of(PROPOSED).map(({ aim }) => aim)).toEqual([AIM, { ...AIM, rung: 7 }]);
+    expect(s.of(PROPOSED).map(({ aim }) => aim)).toEqual([
+      { ...AIM, rung: 3 },
+      { ...AIM, rung: 7 },
+    ]);
     for (const task of s.of(PROPOSED)) expect(JSON.stringify(task.task)).not.toContain(AIM.slip);
     append(s.log, PROPOSED, {
       version: "v-prac",

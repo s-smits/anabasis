@@ -40,7 +40,6 @@ import {
   append,
   CALL_KINDS,
   countLogLines,
-  eventsOf,
   type LogEvent,
   readCompact,
   TRACE_KINDS,
@@ -242,7 +241,7 @@ async function examined(
   b: Bench,
   asked: { readonly turn: Turn; readonly decided: Writing },
   kill: AbortSignal,
-): Promise<boolean> {
+): Promise<void> {
   const session = nextId(asked.turn.events, "x");
   c.examining = true;
   try {
@@ -254,8 +253,6 @@ async function examined(
   } finally {
     c.examining = false;
   }
-  const ended = eventsOf(turnOf(c).events, "exam.finished").at(-1)?.event.data.ended;
-  return ended !== "killed" && ended !== "stopped";
 }
 
 export function releasePendingPractice(c: CampaignContext, cause: string, b?: Bench): Promise<boolean> {
@@ -355,7 +352,7 @@ async function supply(c: CampaignContext, b: Bench, kill: AbortSignal): Promise<
     const { turn, decided } = supplyTurn(c);
     if (await attacked(c, b, kill)) continue;
     if (decided.move !== "examine" || !hasExaminerSeat(c) || c.used + 1 >= c.maxMoves || !goesOn()) return;
-    if (!(await examined(c, b, { turn, decided }, kill))) return;
+    await examined(c, b, { turn, decided }, kill);
   }
 }
 

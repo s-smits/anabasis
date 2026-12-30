@@ -157,7 +157,7 @@ describe("room for a harness to win", () => {
     expect(await c.ready()).toBe(true);
     expect(c.held()).toEqual(["easy-0", "easy-1", "easy-2", "easy-3", "edge", "below", "failed"]);
     expect(c.reasons().map(([version]) => version)).toEqual(["easy-4", "easy-5", "easy-6"]);
-    expect(c.reasons()[0]?.[1]).toContain("1.00 of 1 on its first try");
+    expect(c.reasons()[0]?.[1]).toContain("1.00 of 1 by code on its first try");
     expect(await c.ready()).toBe(false);
     expect(c.tried).toHaveLength(10);
     c.write("x-2", { late: 0.95, room: 0.2 });

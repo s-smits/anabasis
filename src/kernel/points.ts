@@ -10,6 +10,8 @@ export interface RubricPoint {
 }
 
 export const POINTS = { least: 3, most: 12, characters: 400 } as const;
+export const GREAT_POINT =
+  "A great point is a finding on which the decision turns: whoever misses it commits to something else, and the recipient pays for that. The proof of a method, a rival that was ruled out, a total, a limit of the data and advice on what to watch later are points only where the request asks for them by name. A great point is wide enough for every sound method, can be checked in the delivery alone, reads one way and asks one thing. Its parts stay together only where they cannot stand apart, such as a table and the totals its rows must add up to.";
 export const DELIVERY_CHECK_ID = "check-deliverables";
 export { DELIVERY_CHECK_PY };
 export const isHostDeliveryCheck = (source: string): boolean => source.trim() === DELIVERY_CHECK_PY.trim();

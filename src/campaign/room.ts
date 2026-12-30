@@ -109,7 +109,7 @@ export async function tryWritten(
       returned = true;
       refuse(
         version,
-        `No room: the plain agent, with no harness, already does this work well (${score.toFixed(2)} of 1 on its first try)`,
+        `No room: the plain agent, with no harness, already does this work well (${score.toFixed(2)} of 1${judgeWeightsFor(objective)?.code === 0 ? "" : " by code"} on its first try)`,
       );
     }
     if (open.length === 0) return tries.size > 0 || returned;

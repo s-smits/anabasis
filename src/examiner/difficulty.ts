@@ -26,7 +26,7 @@ export const AIM = Type.Object(
 );
 export type Aim = Static<typeof AIM>;
 
-export const DIFFICULTY_SCALE = `The plain agent is an able analyst with a shell, and it knows this field as well as you do. It opens every file, looks for every flaw that has a name and checks its own sums, so it sees through rungs 0 to 2 in its first pass, however many files they fill. Start high! From the very first one, every new kind of work stands on rung ${String(LEAST)} or higher, and the host hands back anything lower.
+export const DIFFICULTY_SCALE = `The plain agent is an able analyst with a shell, and it knows this field as well as you do. It opens every file, looks for every flaw that has a name and checks its own sums, so it sees through rungs 0 to 2 in its first pass, however many files they fill. Start on rungs ${String(LEAST)} and ${String(LEAST + 1)}, where an able analyst has to judge how much, and where good and poor judgement both leave a tidy file behind. The host hands back a new kind of work below rung ${String(LEAST)}. The rungs above are for a world in which the plain agent has already fallen short. A catch that one table gives away is no such rung: the plain agent finds it, however well it is hidden.
 
 ${RUNGS.map((rung, at) => `- ${String(at)}: ${rung}`).join("\n")}
 
@@ -45,7 +45,7 @@ export const CLIMB =
   "What did it test without being told? Climb from there with the same world and its files, or set other work.";
 
 export const SOUND_ROOM =
-  "Find the step at which it went wrong, and let its method and yours meet a few fresh sets from the same program. Where its method does as well on average, or the files allow its figure as well as yours, the gap lies in your key: remove the task, or mend it and hand it in again.";
+  "Now see whether the gap is real, before you build on it. Find the step at which it went wrong. Let the program that wrote the files, unchanged, write a dozen fresh sets. On each, reach an answer by its method, by yours and by a second sound one, and let the process itself decide which served the recipient best. On average the sound ones come out nearly the same and its own clearly worse. Where your figures gather away from those you put in, mend your method, never the seed or the payoffs. Where its method does as well on average, or the files allow its figure as well as yours, the gap lies in your key: remove the task, or mend it and hand it in again. Make each point as wide as the sound methods differ over those sets.";
 
 export const tooLow = ({ rung }: Aim): string | null =>
   rung < LEAST

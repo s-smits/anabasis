@@ -227,6 +227,17 @@ const supplyText = ({ scaled, held, needed, hard, untried, ...tries }: ExamSuppl
     ...(tries.tried === 0 ? [] : [triesText(tries)]),
   ].join(", ");
 
+function clock(log: readonly LogEvent[], open: boolean, now: number): string[] {
+  const [first, last] = [log[0], log.at(-1)];
+  if (first === undefined || last === undefined) return ["no events"];
+  const [began, ended] = [Date.parse(first.at), Date.parse(last.at)];
+  const hours = (((open ? now : ended) - began) / HOUR_MS).toFixed(1);
+  return [
+    open ? `${hours} h since the start` : `ran ${hours} h`,
+    ...(now - ended >= SILENT_MS ? [`${minutes(now - ended)} since the last event`] : []),
+  ];
+}
+
 function status(
   run: Run,
   log: readonly LogEvent[],
@@ -243,7 +254,6 @@ function status(
     readonly now: number;
     readonly pauseLabel: string | null;
   },
-  supply = open ? examSupply(log) : null,
 ): string {
   const { solves, calSolves } = stand;
   const calOnly = solves.length === 0 && calSolves.length > 0;
@@ -261,21 +271,14 @@ function status(
         : `${String(promoted.length)} promoted, ${String(confirmed)} confirmed`,
     );
   }
-  const [first, last] = [log[0], log.at(-1)];
-  const silent = last === undefined ? 0 : now - Date.parse(last.at);
-  const ran = first === undefined ? 0 : (now - Date.parse(first.at) - (open ? 0 : silent)) / HOUR_MS;
+  const supply = open && openComparisons(log).length === 0 ? examSupply(log) : null;
   return [
     `${run.name}${run.seed === true ? " (a seed)" : ""}  ${stage(log, stand, state, open)}`,
     `${calOnly ? "cal" : "solves"} ${said.join(", ") || "none"}`,
-    ...(supply === null || openComparisons(log).length > 0 ? [] : [supplyText(supply)]),
+    ...(supply === null ? [] : [supplyText(supply)]),
     ...(pauseLabel === null ? [] : [pauseLabel]),
     dollars(billedAll(log)),
-    first === undefined
-      ? "no events"
-      : open
-        ? `${ran.toFixed(1)} h since the start`
-        : `ran ${ran.toFixed(1)} h`,
-    ...(silent >= SILENT_MS ? [`${minutes(silent)} since the last event`] : []),
+    ...clock(log, open, now),
   ].join(" · ");
 }
 
@@ -471,7 +474,7 @@ export function pulse(
   if (easy && before?.easy !== supply.round) lines.push(`⚠ little room: ${triesText(supply)}`);
   return {
     state,
-    status: status(run, log, { stand, state, open, now, pauseLabel }, supply),
+    status: status(run, log, { stand, state, open, now, pauseLabel }),
     said: [...folded(events, lines), ...events.flatMap(({ line, below }) => (line === null ? below : []))],
     seen: {
       lines: log.length,

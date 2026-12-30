@@ -427,6 +427,7 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
     ];
     const second = [1, 1, 1, 0.2, 1].flatMap((score, nth) => task(`u-${String(nth)}`, "x-2", score));
     expect(later(compared).status).not.toContain("new task");
+    expect(later(compared.slice(0, 1)).status).not.toContain("ready to compare");
     expect(later([...compared, ...second]).said).toContain(
       "⚠ little room: the plain agent fell short on 1 of 5 new tasks",
     );
@@ -456,6 +457,9 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
       { now: OPENED + 9 * HOUR },
     );
     expect(closed.status).toContain("ran 2.0 h · 420m since the last event");
+    expect(pulse(run, [], { writing: false, kept: false }, undefined, { now: OPENED }).status).toContain(
+      "no events",
+    );
     const read = (
       old: string | undefined,
       differences: readonly number[],
@@ -492,6 +496,7 @@ describe("pulse per-promotion surfacing and until.ts :next chaining", () => {
     };
     expect(stage(0)).toContain("camp-again  build b-1 turn 1 + exam x-1 turn 1 ·");
     expect(stage(0.9)).toContain("camp-again  build b-1 turn 1 ·");
+    expect(stage(1.1)).toContain("camp-again  build b-1 turn 1 ·");
     expect(stage(1.5)).toContain("camp-again  working ·");
   });
 

@@ -224,12 +224,15 @@ export function examSupply(events: readonly LogEvent[]) {
   if (eventsOf(events, "contract.frozen").length === 0) return null;
   const objective = draftObjectiveOf(events);
   const tries = plainTries(events, objective);
-  const hard = (version: string) => (tries.get(version)?.score ?? 1) < ROOM.below;
+  const hard = (version: string) => {
+    const tried = tries.get(version);
+    return tried !== undefined && tried.score < ROOM.below;
+  };
   const { frontier } = poolOf(events);
-  const round = eventsOf(events, "comparison.started").at(-1)?.index ?? -1;
+  const round = eventsOf(events, "comparison.started").at(-1)?.index ?? 0;
   const repaired = new Set(eventsOf(events, "referee.repair").map(({ event }) => event.data.from));
-  const tried = eventsOf(events, "task.proposed").flatMap(({ index, event: { data } }) =>
-    index > round && isString(data.session) && isString(data.version) && !repaired.has(data.version)
+  const tried = eventsOf(events.slice(round), "task.proposed").flatMap(({ event: { data } }) =>
+    isString(data.session) && isString(data.version) && !repaired.has(data.version)
       ? [data.version].filter((version) => tries.has(version))
       : [],
   );

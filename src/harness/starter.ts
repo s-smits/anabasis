@@ -1,22 +1,11 @@
 import { AGENT_DIR, CODING_TOOLS } from "../meta/bundle-layout.ts";
 import { mkdirSync } from "../meta/filesystem.ts";
-import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { join } from "../meta/path.ts";
 
 const PLANNER = "plan-rota";
 
-const TOOL = {
-  name: PLANNER,
-  description:
-    "Plan a rota within staff hour caps, save it as JSON, and report its overtime beside the least any rota can have.",
-  parameters: {
-    limits: { type: "string", description: "Path to JSON staff limits and shift lengths in hours." },
-    out: { type: "string", description: "Path for the saved rota JSON." },
-  },
-};
-
 export const EXAMPLE = {
-  spec: { presets: [...CODING_TOOLS], tools: [TOOL] },
+  spec: { presets: [...CODING_TOOLS], tools: [] },
   env: 'export PYTHONPATH="$ANA_TOOLCHAIN/lib${PYTHONPATH:+:$PYTHONPATH}"\n',
   libraries: {
     "rota.py": `"""Plan staff shift rotas and count their hours against the caps."""
@@ -63,35 +52,22 @@ def overtime(rota, limits):
   programs: {
     [PLANNER]: `#!/usr/bin/env python3
 """plan-rota: plan a rota within hour caps; saves it and reports overtime beside the least possible."""
-import json, sys
+import argparse, json, sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 from rota import assess, load, overtime, plan
 
-spec = json.loads(r'''${capturedJsonStringify(TOOL, null, 2)}''')
-
-if sys.argv[1:] == ["--tool-spec"]:
-    print(json.dumps(spec))
-    sys.exit(0)
+parser = argparse.ArgumentParser(description="Plan a rota within staff hour caps.")
+parser.add_argument("--limits", required=True, help="Path to JSON staff limits and shift lengths in hours.")
+parser.add_argument("--out", required=True, help="Path for the saved rota JSON.")
+args = parser.parse_args()
 
 try:
-    if len(sys.argv) == 2 and sys.argv[1].startswith("{"):
-        args = json.loads(sys.argv[1])
-    else:
-        import argparse
-        parser = argparse.ArgumentParser()
-        for name in spec["parameters"]:
-            parser.add_argument(f"--{name}", required=True)
-        args = vars(parser.parse_args())
-    if unknown := args.keys() - spec["parameters"].keys():
-        raise ValueError(f"unknown {', '.join(sorted(unknown))}")
-    if missing := spec["parameters"].keys() - args.keys():
-        raise ValueError(f"missing {', '.join(sorted(missing))}")
-    limits = load(args["limits"])
+    limits = load(args.limits)
     rota = plan(limits)
     hours, (over, lower) = assess(rota, limits), overtime(rota, limits)
-    out = Path(args["out"])
+    out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(rota))
 except KeyError as error:
@@ -142,7 +118,7 @@ Every line is read on every task and takes attention from the others, so keep it
 
 ## The tools behind it
 
-A line can ask for work that the Solver gets wrong even when told, or writes again on every task. Put that work in \`.toolchain/lib/\` as importable functions with explicit inputs, with a thin program in \`.toolchain/bin/\` in front of the ones worth a command, and name it in the line it serves. Say in the first line of the docstring what goes in, what comes out and what it saves. Put \`export PYTHONPATH="$ANA_TOOLCHAIN/lib\${PYTHONPATH:+:$PYTHONPATH}"\` in \`.toolchain/env.sh\` so the Solver can run the program or import the functions and combine them its own way.
+A line can ask for work that the Solver gets wrong even when told, or writes again on every task. Put that work in \`.toolchain/lib/\` as importable functions with explicit inputs, with a thin program in \`.toolchain/bin/\` in front of the ones worth a command, and name it in the line it serves. Programs in \`.toolchain/bin/\` are on PATH and listed in \`<harness_toolkit>\` at zero per-turn schema cost. Say in the first line of the docstring what goes in, what comes out and what it saves. Put \`export PYTHONPATH="$ANA_TOOLCHAIN/lib\${PYTHONPATH:+:$PYTHONPATH}"\` in \`.toolchain/env.sh\` so the Solver can run the program or import the functions and combine them its own way.
 
 When a later task needs a variation, widen the existing function before you add another. State whether a tool searches exhaustively or uses a heuristic, and leave the choice to the Solver. Keep scratch scripts in \`$TMPDIR\` (never submitted); where a request asks for standalone delivered code, tell the Solver to copy the needed package folder cleanly beside it rather than importing from \`$ANA_TOOLCHAIN\`. In a long calculation use \`$ANA_SOLVE_CPUS\` workers, and stop with what you have before a command would time out.
 
@@ -161,10 +137,6 @@ Test imports from a fresh workspace with \`check_harness\`, including package de
 \`\`\`python
 ${EXAMPLE.programs[PLANNER].trimEnd()}
 \`\`\`
-
-## Optional native registration
-
-Programs in \`.toolchain/bin/\` are already on PATH and listed in \`<harness_toolkit>\` at zero per-turn schema cost. Add \`agent/tools-spec.json\` (\`presets\` from \`${capturedJsonStringify(CODING_TOOLS)}\`, plus \`tools\`) only when a program benefits from native tool registration; each entry runs \`.toolchain/bin/<name>\` with one JSON object in \`argv[1]\`, and its schema loads on every turn, so keep it short and run \`check_harness\` after editing. Tool names take up to 45 letters, digits, underscores or hyphens starting with a letter; parameter types are \`string\`, \`number\`, \`integer\`, \`boolean\` and \`string[]\` (plus \`optional\` or \`enum\`). Without a spec the solver gets the four defaults.
 
 ## Dependencies
 

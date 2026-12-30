@@ -308,7 +308,7 @@ async function solverTools(
   const digests = seededDigests(request.task.publicInput, request.resources);
   return await Promise.resolve()
     .then(() => [
-      ...codingTools(sandbox, selectedCodingTools(harness.presets), harness.tools),
+      ...codingTools(sandbox, selectedCodingTools(harness.presets)),
       ...searchTools,
       submitTool(desk, digests),
     ])

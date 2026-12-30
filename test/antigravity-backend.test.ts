@@ -168,9 +168,6 @@ describe("the Antigravity CLI backend", () => {
     const workDir = mkdtempSync(join(root, "work-"));
     const toolTree = mkdtempSync(join(root, "tools-"));
     lay(toolTree, { "bin": null, "env.sh": "export TOOL_ENV=1\n" });
-    const programs = [
-      { name: "echo_args", description: "Show arguments.", parameters: Type.Object({ n: Type.Integer() }) },
-    ];
     writeFileSync(join(toolTree, "bin", "echo_args"), '#!/bin/sh\nprintf "%s" "$1"\n', { mode: 0o755 });
     const logPath = join(workDir, "log.jsonl");
     const recordPath = join(root, "captured-run.json");
@@ -380,7 +377,13 @@ writeFileSync(
         toolEvents.push(`${phase}:${tool}`);
       },
       tools: [
-        ...directCodingTools(overlay ? ["read", "bash"] : ["read", "bash", "edit"], undefined, programs),
+        ...directCodingTools(overlay ? ["read", "bash"] : ["read", "bash", "edit"]),
+        fromHome(workDir, {
+          name: "echo_args",
+          description: "Show arguments.",
+          parameters: Type.Object({ n: Type.Integer() }),
+          execute: async () => ({ output: [{ type: "text", text: "ok" }] }),
+        }),
         fromHome(workDir, {
           name: "submit",
           description: "Submit answer",

@@ -277,7 +277,7 @@ export function stripHostOnly(harnessDir: string): { readonly guideStripped: boo
   const info = readHarnessFiles(harnessDir, [], []);
   const blockers = [
     ...(existsSync(join(root, TOOL_HOST_DIR)) ? [`.toolchain/${TOOL_HOST_DIR}/`] : []),
-    ...info.campaignRefFiles.map((file) => (file === "tools" ? TOOLS_SPEC_FILE : `.toolchain/${file}`)),
+    ...info.campaignRefFiles.map((file) => `.toolchain/${file}`),
     ...info.unvendoredFetchers.map((file) => `.toolchain/${file}`),
   ];
   if (blockers.length > 0) {

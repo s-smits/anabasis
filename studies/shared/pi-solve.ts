@@ -227,12 +227,7 @@ async function rollout(ask: Asked, root: string) {
       sandbox === null
         ? resolved(prefix, visiblePrograms)
         : await resolvedSandboxed(sandbox, visiblePrograms, harness.toolTree);
-    const tools = [
-      ...selected,
-      ...harness.tools.map((entry) => entry.name),
-      ...searchTools.map((entry) => entry.name),
-      "submit",
-    ];
+    const tools = [...selected, ...searchTools.map((entry) => entry.name), "submit"];
     return {
       ending: "dry-run",
       harness: harness.digest,
@@ -273,9 +268,7 @@ async function rollout(ask: Asked, root: string) {
         })
       : sandboxedEnv(sandbox);
   const defined = [
-    ...(sandbox === null
-      ? directCodingTools(selected, prefix, harness.tools)
-      : codingTools(sandbox, selected, harness.tools)),
+    ...(sandbox === null ? directCodingTools(selected, prefix) : codingTools(sandbox, selected)),
     ...searchTools,
     submitTool(said),
   ];

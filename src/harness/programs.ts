@@ -1,7 +1,6 @@
 import {
   AGENT_DIR,
   BYTECODE,
-  CODING_TOOLS,
   CORRECTNESS_MODEL_DIR,
   GUIDE_FILE,
   TOOL_TREE_DIR,
@@ -22,19 +21,10 @@ import {
   realpathSync,
   statSync,
 } from "../meta/filesystem.ts";
-import {
-  asRecord,
-  isBoolean,
-  isString,
-  type JsonObject,
-  type JsonValue,
-  keysIf,
-  textOf,
-} from "../meta/json-shape.ts";
+import { asRecord, isString } from "../meta/json-shape.ts";
 import { basename, dirname, join, relative, resolve } from "../meta/path.ts";
 import { hasWholeToken, nonblankLines, plural } from "../meta/text.ts";
 import { toolchainSearchDirs, toolTreeEnv } from "../sandbox/isolation.ts";
-import type { ProgramTool } from "../tools/answer.ts";
 import {
   agentPath,
   DEFAULT_SPEC,
@@ -49,22 +39,10 @@ import {
 
 export interface Harness {
   readonly guide: string | null;
-  readonly tools: readonly ProgramTool[];
   readonly presets: readonly string[];
   readonly toolTree: string | null;
   readonly digest: string;
 }
-
-const PARAMETER_TYPES = new Map<string, JsonObject>([
-  ...["string", "number", "integer", "boolean"].map((type): readonly [string, JsonObject] => [
-    type,
-    { type },
-  ]),
-  ["string[]", { type: "array", items: { type: "string" } }],
-]);
-const IDENTIFIER = /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/u;
-const TOOL_NAME = /^[a-zA-Z][a-zA-Z0-9_-]{0,44}$/u;
-const PARAMETER_KEYS = new Set(["type", "description", "optional", "enum"]);
 
 const HEAD_BYTES = 4096;
 const DEF_BYTES = 32 * 1024;
@@ -99,7 +77,6 @@ export interface DirCount {
 }
 
 export interface HarnessCapabilities {
-  readonly registered?: boolean;
   readonly editable?: boolean;
   readonly programs: readonly string[];
   readonly envScript: boolean;
@@ -347,7 +324,7 @@ function externalBinsOf(
 
 export function harnessCapabilities(
   stateDir: string,
-  { toolTree, tools, presets }: Pick<Harness, "toolTree" | "tools" | "presets">,
+  { toolTree, presets }: Pick<Harness, "toolTree" | "presets">,
   toolBuild: string | null = null,
 ): HarnessCapabilities {
   if (toolTree === null || !existsSync(toolTree)) {
@@ -366,7 +343,6 @@ export function harnessCapabilities(
   const canRead = bash || presets.includes("read");
   const own = bash ? installedPrograms(toolTree) : [];
   const allPrograms = bash ? installedPrograms(toolTree, toolBuild) : [];
-  const registeredNames = new Set(tools.map(({ name }) => name));
   const ownSet = new Set(
     ownFiles(stateDir)
       .paths.filter(isBinPath)
@@ -374,20 +350,16 @@ export function harnessCapabilities(
   );
   const ownSummaries = bash
     ? programsOf(stateDir)
-        .filter(({ name }) => ownSet.has(name) && !registeredNames.has(name))
+        .filter(({ name }) => ownSet.has(name))
         .map(({ name, account }) => ({ name, summary: firstSummaryLine(account) }))
     : [];
   const libraries = canRead ? ownFiles(stateDir).paths.filter(isLibraryPath) : [];
   const moduleIndex = canRead ? modulesOf(stateDir) : [];
   const otherLibs = libraries.filter((rel) => moduleNameFor(rel) === null);
-  const thirdPartyBins = bash
-    ? externalBinsOf(toolTree, toolBuild, new Set([...ownSet, ...registeredNames]))
-    : [];
+  const thirdPartyBins = bash ? externalBinsOf(toolTree, toolBuild, ownSet) : [];
   const otherLibraryDirs = groupDirCounts(otherLibs);
   return {
-    editable:
-      (bash || presets.includes("edit") || presets.includes("write")) && tools.length + own.length > 0,
-    registered: bash && tools.length > 0,
+    editable: own.length > 0,
     programs: allPrograms,
     envScript: toolTreeEnv(toolTree) !== undefined,
     docs: installedDocs(toolTree).map(({ name }) => name),
@@ -480,73 +452,6 @@ export function formatHarnessInventory(inv: HarnessInventory): string {
     .join(" · ");
 }
 
-function programTools(declared: readonly JsonValue[], tree: string | null): ProgramTool[] {
-  const names = new Set<string>([...CODING_TOOLS, "submit", "web_search", "WebSearch", WITHDRAWN_COMMAND]);
-  return declared.map((entry) => {
-    const { name, description, parameters } = asRecord(entry) ?? {};
-    if (
-      !isString(name) ||
-      !TOOL_NAME.test(name) ||
-      name.startsWith("mcp__") ||
-      names.has(name) ||
-      Object.hasOwn(Object.prototype, name)
-    )
-      throw new Error(
-        `${TOOLS_SPEC_FILE} needs distinct tool names of at most 45 letters, digits, _ or -, that start with a letter, not with mcp__, and replace no built-in: ${textOf(name)}`,
-      );
-    names.add(name);
-    const fields = asRecord(parameters);
-    if (!isString(description) || description.trim() === "" || fields === null)
-      throw new Error(`${TOOLS_SPEC_FILE} needs a description and parameters for ${name}`);
-    if (!executableIn(tree, `bin/${name}`))
-      throw new Error(`${TOOLS_SPEC_FILE} needs an executable at ${TOOL_TREE_DIR}/bin/${name}`);
-    const keys = Object.keys(fields).toSorted(compareCodeUnits);
-    const properties = keys.map((field) => {
-      const kind = fields[field];
-      const parameter = asRecord(kind);
-      const type = parameter?.type ?? kind;
-      const schema = isString(type) ? PARAMETER_TYPES.get(type) : undefined;
-      if (!IDENTIFIER.test(field) || Object.hasOwn(Object.prototype, field) || schema === undefined)
-        throw new Error(`${TOOLS_SPEC_FILE} has an invalid parameter ${field} for ${name}`);
-      if (parameter === null) return [field, schema] as const;
-      const { description: help, optional, enum: choices } = parameter;
-      const unknown = Object.keys(parameter).filter((key) => !PARAMETER_KEYS.has(key));
-      if (unknown.length > 0)
-        throw new Error(
-          `${TOOLS_SPEC_FILE} has unknown keys ${unknown.join(", ")} for ${name}.${field}: use ${[...PARAMETER_KEYS].join(", ")}`,
-        );
-      if (!isString(help) || help.trim() === "" || !(optional === undefined || isBoolean(optional)))
-        throw new Error(
-          `${TOOLS_SPEC_FILE} has an invalid description or optional flag for ${name}.${field}`,
-        );
-      if (
-        choices !== undefined &&
-        (type !== "string" ||
-          !Array.isArray(choices) ||
-          choices.length === 0 ||
-          !choices.every(isString) ||
-          new Set(choices).size !== choices.length)
-      )
-        throw new Error(`${TOOLS_SPEC_FILE} needs distinct string choices for ${name}.${field}`);
-      return [
-        field,
-        { ...schema, description: help, ...keysIf(choices !== undefined, () => ({ enum: choices })) },
-      ] as const;
-    });
-    const required = keys.filter((key) => asRecord(fields[key])?.optional !== true);
-    return {
-      name,
-      description,
-      parameters: {
-        type: "object",
-        properties: Object.fromEntries(properties),
-        ...keysIf(required.length > 0, () => ({ required })),
-        additionalProperties: false,
-      },
-    };
-  });
-}
-
 async function readHarnessSnapshot(dir: string): Promise<HarnessSnapshot> {
   const guideFile = agentPath(dir, `${AGENT_DIR}${GUIDE_FILE}`);
   const guide = guideFile === null ? null : await Bun.file(guideFile).text();
@@ -573,6 +478,7 @@ export async function openHarness(dir: string): Promise<Harness> {
   const toolTree = snapshot.tree === null ? null : resolve(dir, TOOL_TREE_DIR);
   const withdrawn = [
     ...WITHDRAWN_HOOKS.filter((path) => executableIn(toolTree, path)),
+    ...(declared.length > 0 ? [`custom tools in ${TOOLS_SPEC_FILE}`] : []),
     ...(hasWholeToken(snapshot.guide ?? "", WITHDRAWN_COMMAND)
       ? [`${WITHDRAWN_COMMAND} in ${GUIDE_FILE}`]
       : []),
@@ -586,7 +492,6 @@ export async function openHarness(dir: string): Promise<Harness> {
   return {
     guide: read.trim() === "" ? null : read,
     presets,
-    tools: programTools(declared, toolTree),
     toolTree,
     digest: harnessDigestFromSnapshot(snapshot),
   };

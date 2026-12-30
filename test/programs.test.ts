@@ -274,10 +274,9 @@ describe("the programs a harness installed", () => {
     program(join(tree, "docs", "survey.md"), "# Survey notes\nBody.\n", 0o644);
     symlinkSync(join(host, "escape.py"), join(tree, "lib", "escape.py"));
 
-    const harness = { presets: ["bash"], tools: [] };
+    const harness = { presets: ["bash"] };
     expect(harnessCapabilities(state, { ...harness, toolTree: tree })).toEqual({
       editable: true,
-      registered: false,
       programs: ["svy-est"],
       envScript: true,
       docs: ["survey.md"],
@@ -287,38 +286,20 @@ describe("the programs a harness installed", () => {
       moduleIndex: [{ name: "anastat.survey", path: "lib/anastat/survey.py", summary: null, defs: [] }],
       otherLibraryDirs: [{ dir: "R/", count: 1 }],
     });
-    const withTool = {
-      name: "svy_est",
-      description: "Estimate.",
-      parameters: { type: "object", properties: {} },
-    };
     expect(
-      harnessCapabilities(state, { presets: ["bash"], tools: [withTool], toolTree: tree }).moduleIndex.map(
-        ({ path }) => path,
-      ),
+      harnessCapabilities(state, { presets: ["read"], toolTree: tree }).moduleIndex.map(({ path }) => path),
     ).toEqual(["lib/anastat/survey.py"]);
-    expect(
-      harnessCapabilities(state, { presets: ["read"], tools: [withTool], toolTree: tree }).moduleIndex.map(
-        ({ path }) => path,
-      ),
-    ).toEqual(["lib/anastat/survey.py"]);
-    expect(
-      harnessCapabilities(state, { presets: [], tools: [withTool], toolTree: tree }).moduleIndex,
-    ).toEqual([]);
+    expect(harnessCapabilities(state, { presets: [], toolTree: tree }).moduleIndex).toEqual([]);
     const plain = join(folder(), ".toolchain");
     mkdirSync(plain);
-    for (const [presets, tools, toolTree, editable, registered] of [
-      [["edit"], [], tree, false, false],
-      [["edit"], [withTool], plain, true, false],
-      [["write"], [withTool], plain, true, false],
-      [["read"], [withTool], plain, false, false],
-      [["bash"], [], plain, false, false],
-      [["bash"], [withTool], plain, true, true],
+    for (const [presets, toolTree, editable] of [
+      [["edit"], tree, false],
+      [["write"], tree, false],
+      [["read"], tree, false],
+      [["bash"], plain, false],
+      [["bash"], tree, true],
     ] as const)
-      expect(harnessCapabilities(state, { presets, tools, toolTree })).toMatchObject({
-        editable,
-        registered,
-      });
+      expect(harnessCapabilities(state, { presets, toolTree })).toMatchObject({ editable });
     for (const absent of [null, join(state, "missing")]) {
       expect(harnessCapabilities(state, { ...harness, toolTree: absent })).toEqual({
         programs: [],
@@ -388,28 +369,18 @@ describe("the programs a harness installed", () => {
     expect(mods.find((m) => m.name === "pkg.sub")?.defs).toEqual(["helper(x)"]);
     expect(firstSummaryLine("SPDX-License-Identifier: MIT\n\nReal summary.\nMore.")).toBe("Real summary.");
 
-    const caps = harnessCapabilities(state, {
-      presets: ["bash"],
-      tools: [
-        { name: "native-tool", description: "Native.", parameters: { type: "object", properties: {} } },
-      ],
-      toolTree: tree,
-    });
-    expect(caps.programIndex).toEqual([{ name: "run-stats", summary: "Run stats cleanly." }]);
+    const caps = harnessCapabilities(state, { presets: ["bash"], toolTree: tree });
+    expect(caps.programIndex).toEqual([
+      { name: "native-tool", summary: "Hidden when registered." },
+      { name: "run-stats", summary: "Run stats cleanly." },
+    ]);
     expect(caps.thirdPartyBins).toEqual([{ dir: "venv/bin/", count: 1 }]);
 
-    const regOnly = folder();
-    const regTree = join(regOnly, ".toolchain");
-    program(join(regTree, "bin", "native-tool"), "#!/bin/sh\n# Registered.\n");
-    program(join(regTree, "venv", "bin", "pytest"), "#!/bin/sh\n");
-    const regCaps = harnessCapabilities(regOnly, {
-      presets: ["bash"],
-      tools: [
-        { name: "native-tool", description: "Native.", parameters: { type: "object", properties: {} } },
-      ],
-      toolTree: regTree,
-    });
-    expect(regCaps.programIndex).toEqual([]);
-    expect(regCaps.thirdPartyBins).toEqual([{ dir: "venv/bin/", count: 1 }]);
+    const venvOnly = folder();
+    const venvTree = join(venvOnly, ".toolchain");
+    program(join(venvTree, "venv", "bin", "pytest"), "#!/bin/sh\n");
+    const venvCaps = harnessCapabilities(venvOnly, { presets: ["bash"], toolTree: venvTree });
+    expect(venvCaps.programIndex).toEqual([]);
+    expect(venvCaps.thirdPartyBins).toEqual([{ dir: "venv/bin/", count: 1 }]);
   });
 });

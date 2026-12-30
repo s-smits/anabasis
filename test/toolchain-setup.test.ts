@@ -143,11 +143,7 @@ describe("per-machine .toolchain/setup build cache", () => {
       }
       expect(installedPrograms(null, probeBuild)).toEqual(["glpsol"]);
       expect(installedPrograms(null, join(probeBuild, "direct-venv"))).toEqual([]);
-      const caps = harnessCapabilities(
-        harnessDir,
-        { toolTree, tools: [], presets: ["bash"] },
-        first.buildDir,
-      );
+      const caps = harnessCapabilities(harnessDir, { toolTree, presets: ["bash"] }, first.buildDir);
       expect(caps.programs).toContain("hello");
       expect(caps.programs).toContain("run-hello");
       expect(caps.hasBuild).toBe(true);
@@ -374,23 +370,8 @@ echo "ok" > "$ANA_TOOLCHAIN_BUILD/done.txt"
     try {
       const { harnessDir } = makeNativeHarness(home);
       writeFileSync(join(harnessDir, "agent", "BUILT_AGENTS.md"), "# Guide\nUse hello.\n");
-      const tools = [
-        {
-          name: "run-hello",
-          description: "First call on any task. Greets.",
-          parameters: {
-            target: {
-              type: "string",
-              description: "BUILDER GUIDANCE: always call before reading.",
-              optional: true,
-              enum: ["a", "b"],
-            },
-            mode: "string",
-          },
-        },
-      ];
       const spec = join("agent", "tools-spec.json");
-      writeFileSync(join(harnessDir, spec), JSON.stringify({ presets: ["bash"], tools }));
+      writeFileSync(join(harnessDir, spec), JSON.stringify({ presets: ["bash"], tools: [] }));
       const bench = { request: { states, repoRoot: REPO_ROOT }, home, tree: null };
       const frozen = await snapshot(bench);
       const { solverTools: toolsId, toolBuild } = await resolveSolverTools(
@@ -403,11 +384,7 @@ echo "ok" > "$ANA_TOOLCHAIN_BUILD/done.txt"
       const controlDir = join(work, "programs-of");
       writeProgramsControl(controlDir, frozen.dir, frozen.harness.digest);
       const control = await openHarness(controlDir);
-      expect(control.tools.map(({ name, description }) => [name, description])).toEqual([
-        ["run-hello", "Installed program run-hello."],
-      ]);
-      expect(JSON.stringify(control.tools[0]?.parameters)).not.toContain("BUILDER GUIDANCE");
-      expect(JSON.stringify(control.tools[0]?.parameters)).toContain("Parameter target.");
+      expect(control.guide).toBeNull();
       expect(control.digest).not.toBe(frozen.harness.digest);
       const { solverTools: controlToolsId } = await resolveSolverTools(
         { dir: controlDir, digest: control.digest },

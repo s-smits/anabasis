@@ -90,10 +90,7 @@ describe("a harness frozen from a Builder's home", () => {
     const name = "a".repeat(45);
     const bench = building([
       [`.toolchain/bin/${name}`, () => "#!/bin/sh\n", 0o755],
-      [
-        "agent/tools-spec.json",
-        () => JSON.stringify({ presets: ["bash"], tools: [{ name, description: "Echo.", parameters: {} }] }),
-      ],
+      ["agent/tools-spec.json", () => JSON.stringify({ presets: ["bash"], tools: [] })],
     ]);
     const first = await snapshot(bench);
     const { tree } = bench;

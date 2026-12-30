@@ -84,32 +84,23 @@ function renderToolkit(
   } = capabilities;
   const lines: string[] = [];
   if (capabilities.editable === true) {
-    lines.push(
-      "You may edit tools under `$ANA_TOOLCHAIN` for this task. Calls use your edits immediately. Registered names and parameters stay fixed.",
-    );
+    lines.push("You may edit tools under `$ANA_TOOLCHAIN` for this task. Calls use your edits immediately.");
   }
-  const regNote =
-    capabilities.registered === true
-      ? `Registered tools also accept one JSON argument on PATH: \`"$ANA_TOOLCHAIN/bin/NAME" '{"field": "value"}'\`.`
-      : "";
   if (programs.length > 0) {
-    const suffix = regNote === "" ? "" : ` ${regNote}`;
     if (detail === "names") {
       lines.push(
-        `Programs on PATH (\`NAME --help\` shows arguments): ${programs.map(({ name }) => `\`${name}\``).join(", ")}.${suffix}`,
+        `Programs on PATH (\`NAME --help\` shows arguments): ${programs.map(({ name }) => `\`${name}\``).join(", ")}.`,
       );
     } else {
       lines.push(
         [
-          `Programs on PATH (\`NAME --help\` shows arguments):${suffix}`,
+          "Programs on PATH (`NAME --help` shows arguments):",
           ...programs.map(({ name, summary }) =>
             summary === null ? `- \`${name}\`` : `- \`${name}\`: ${summary}`,
           ),
         ].join("\n"),
       );
     }
-  } else if (regNote !== "") {
-    lines.push(regNote);
   }
   if (thirdParty.length > 0) lines.push(`Other executables on PATH: ${dirList(thirdParty)}.`);
   if (modules.length > 0) {

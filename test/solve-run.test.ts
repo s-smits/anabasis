@@ -495,14 +495,9 @@ describe.concurrent.skipIf(!walled)("a solve under the real wall", () => {
     });
     expect(readFileSync(s.request.log, "utf8")).not.toContain('"base64"');
   });
-  it("isolates four simultaneous tool edits over one read-only build and shares each across files, native calls and the CLI", async () => {
+  it("isolates four simultaneous tool edits over one read-only build and shares each across files and the CLI", async () => {
     const { request } = setup([]);
-    writeHarness(request.harness, {
-      spec: {
-        presets: ["bash", "read", "edit"],
-        tools: [{ name: "inspect", description: "Inspect data.", parameters: {} }],
-      },
-    });
+    writeHarness(request.harness, { spec: { presets: ["bash", "read", "edit"], tools: [] } });
     linkLauncher(request.harness, ["inspect"]);
     writeFileSync(
       join(request.harness, ".toolchain/setup"),
@@ -537,14 +532,14 @@ chmod +x "$ANA_TOOLCHAIN_BUILD/bin/helper"
             }),
             toolUse,
           ),
-          fauxAssistantMessage(fauxToolCall("inspect", {}), toolUse),
+          fauxAssistantMessage(fauxToolCall("bash", { command: "inspect '{}'" }), toolUse),
           fauxAssistantMessage(
             fauxToolCall("bash", {
               command: `"$ANA_TOOLCHAIN/bin/inspect" '{}' && ! touch "$ANA_TOOLCHAIN_BUILD/bin/helper" && echo 'export SOLVE_MARK=visible' > "$ANA_TOOLCHAIN/env.sh" && echo 'import os; print("shell-edit", os.environ["SOLVE_MARK"])' >> "$ANA_TOOLCHAIN/lib/dispatch"`,
             }),
             toolUse,
           ),
-          fauxAssistantMessage(fauxToolCall("inspect", {}), toolUse),
+          fauxAssistantMessage(fauxToolCall("bash", { command: "inspect '{}'" }), toolUse),
           fauxAssistantMessage(fauxToolCall("submit", {}), toolUse),
         ],
         { harness: request.harness, repoRoot: request.repoRoot },
@@ -572,7 +567,7 @@ chmod +x "$ANA_TOOLCHAIN_BUILD/bin/helper"
           {
             ...setup(
               [
-                fauxAssistantMessage(fauxToolCall("inspect", {}), toolUse),
+                fauxAssistantMessage(fauxToolCall("bash", { command: "inspect '{}'" }), toolUse),
                 fauxAssistantMessage(fauxToolCall("submit", {}), toolUse),
               ],
               { harness: request.harness, repoRoot: request.repoRoot },
@@ -598,64 +593,6 @@ chmod +x "$ANA_TOOLCHAIN_BUILD/bin/helper"
       else Bun.env.ANA_TOOLCHAIN_CACHE = before;
     }
     expect(readFileSync(original, "utf8")).toBe(frozen);
-  });
-
-  it.concurrent(
-    "registers every tool once and passes typed arguments as data without exposing bash",
-    async () => {
-      const args = { files: ["chef's notes", "$(echo expanded)"], n: 42, check: true, fraction: 0.25 };
-      const tools = Array.from({ length: 21 }, (_, i) => ({
-        name: `inspect_${String(i)}`,
-        description: `Inspect batch ${String(i)}.`,
-        parameters: { files: "string[]", n: "integer", check: "boolean", fraction: "number" },
-      }));
-      const { sent, request, events } = setup([
-        fauxAssistantMessage(fauxToolCall("inspect_20", args), toolUse),
-        fauxAssistantMessage(fauxToolCall("submit", {}), toolUse),
-      ]);
-      writeHarness(request.harness, { spec: { presets: [], tools } });
-      linkLauncher(
-        request.harness,
-        tools.map(({ name }) => name),
-      );
-      expect(await solve(request, noWait)).toEqual({ outcome: "pass" });
-      expect(sent[0]?.match(/Inspect batch \d+\./gu)).toHaveLength(tools.length);
-      expect(sent[0]).not.toContain('"name":"bash"');
-      expect(sent[0]).not.toContain("one JSON argument");
-      expect(sent[0]).not.toContain("executables are on PATH");
-      expect(sent[0]).not.toContain("Reusable files under");
-      expect(sent[0]).not.toContain("## CLI programs");
-      expect(sent.join("")).not.toContain(CANARY);
-      const call = events().find(({ kind }) => kind === "solve.call");
-      expect(call?.data).toMatchObject({ tool: "inspect_20", isError: false });
-      expect(call?.data.text).toContain(`inspect_20 ${JSON.stringify(args)}`);
-    },
-  );
-
-  it("refuses a wrong choice in a native call and runs the same program by its path in Bash", async () => {
-    const run = (name: string, args: JsonObject) => fauxAssistantMessage(fauxToolCall(name, args), toolUse);
-    const { sent, request, events } = setup([
-      run("convert", { unit: "hr" }),
-      run("convert", { unit: "hours" }),
-      run("bash", { command: `"$ANA_TOOLCHAIN/bin/convert" '{"unit": "days"}'` }),
-      run("submit", {}),
-    ]);
-    const unit = { type: "string", description: "Time unit", enum: ["hours", "days"], optional: true };
-    writeHarness(request.harness, {
-      spec: {
-        presets: ["bash"],
-        tools: [{ name: "convert", description: "Convert.", parameters: { unit } }],
-      },
-    });
-    linkLauncher(request.harness, ["convert"]);
-    expect(await solve(request, noWait)).toEqual({ outcome: "pass" });
-    const calls = events()
-      .filter(({ kind }) => kind === "solve.call")
-      .map(({ data }) => data);
-    expect(calls.map((call) => call.isError)).toEqual([true, false, false, false]);
-    expect(calls[1]?.text).toContain('convert {"unit":"hours"}');
-    expect(calls[2]?.text).toContain('convert {"unit": "days"}');
-    expect(sent[0]).toContain("one JSON argument");
   });
 
   it("reports Solver time to the Builder before the private verifier runs", async () => {

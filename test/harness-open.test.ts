@@ -50,88 +50,15 @@ describe("opening a harness", () => {
     );
   });
 
-  it("requires distinct tools with typed parameters and executable programs inside the tree", async () => {
+  it("refuses custom native tools in tools-spec.json while allowing presets and empty tools", async () => {
     const tool = { name: "count_hours", description: "Count hours.", parameters: { rota: "string" } };
     const dir = written("declared", { ...PLAIN, programs: { count_hours: "#!/bin/sh\nexit 0\n" } });
-    for (const tools of [
-      [tool, tool],
-      [{ ...tool, description: " " }],
-      [{ ...tool, parameters: { rota: "unknown" } }],
-      [{ ...tool, parameters: { rota: { type: "string", description: "" } } }],
-      [{ ...tool, parameters: { rota: { type: "string", description: "Path", optional: "true" } } }],
-      ...[[], ["hrs", "hrs"], ["days", 1], "hours", null].map((choices) => [
-        { ...tool, parameters: { unit: { type: "string", description: "Unit", enum: choices } } },
-      ]),
-      [{ ...tool, parameters: { unit: { type: "integer", description: "Unit", enum: ["hours"] } } }],
-      [{ ...tool, parameters: { "bad field": "number" } }],
-      ...["bash", "web_search", "submit", "missing", "../outside", "x$HOME"].map((name) => [
-        { ...tool, name },
-      ]),
-    ]) {
-      writeHarness(dir, { spec: { presets: [], tools } });
-      await expect(openHarness(dir)).rejects.toThrow("agent/tools-spec.json");
-    }
-    writeHarness(dir, {
-      spec: {
-        presets: [],
-        tools: [
-          { ...tool, parameters: { unit: { type: "string", description: "Unit", choices: ["hours"] } } },
-        ],
-      },
-    });
-    await expect(openHarness(dir)).rejects.toThrow("unknown keys choices for count_hours.unit");
-    writeHarness(dir, { spec: { presets: [], tools: [tool] } });
-    const original = await openHarness(dir);
-    const [most45, over45] = [`a${"b".repeat(44)}`, `a${"b".repeat(45)}`];
-    const max64 = `a${"b".repeat(63)}`;
-    const over65 = `a${"b".repeat(64)}`;
-    const capDir = written("id-cap", {
-      ...PLAIN,
-      programs: { [most45]: "#!/bin/sh\nexit 0\n", [over45]: "#!/bin/sh\nexit 0\n" },
-    });
-    writeHarness(capDir, {
-      spec: {
-        presets: ["bash"],
-        tools: [{ name: most45, description: "The longest name.", parameters: { [max64]: "string" } }],
-      },
-    });
-    expect((await openHarness(capDir)).tools.map(({ name }) => name)).toEqual([most45]);
-    writeHarness(capDir, {
-      spec: { presets: ["bash"], tools: [{ name: over45, description: "One over.", parameters: {} }] },
-    });
-    await expect(openHarness(capDir)).rejects.toThrow("agent/tools-spec.json");
-    writeHarness(capDir, {
-      spec: {
-        presets: ["bash"],
-        tools: [{ name: most45, description: "Over-64 param.", parameters: { [over65]: "string" } }],
-      },
-    });
-    await expect(openHarness(capDir)).rejects.toThrow("agent/tools-spec.json");
-    writeHarness(dir, { spec: { presets: [], tools: [{ ...tool, description: "Check hours." }] } });
-    expect((await openHarness(dir)).digest).not.toBe(original.digest);
-    for (const [parameters, required] of [
-      [{ start_date: "integer", startDate: "string" }, ["startDate", "start_date"]],
-      [{ startDate: "string", start_date: "integer" }, ["startDate", "start_date"]],
-      [{ startDate: "string" }, ["startDate"]],
-    ] as const) {
-      writeHarness(dir, { spec: { presets: ["bash"], tools: [{ ...tool, parameters }] } });
-      expect((await openHarness(dir)).tools[0]?.parameters).toMatchObject({
-        required,
-        additionalProperties: false,
-      });
-    }
-    for (const parameters of [{}, { rota: { type: "string", description: "Path", optional: true } }]) {
-      writeHarness(dir, { spec: { presets: [], tools: [{ ...tool, parameters }] } });
-      expect((await openHarness(dir)).tools[0]?.parameters).not.toHaveProperty("required");
-    }
-    const bin = join(dir, ".toolchain/bin/count_hours");
-    for (const mode of [0o644, 0o641]) {
-      chmodSync(bin, mode);
-      await expect(openHarness(dir)).rejects.toThrow("executable");
-    }
-    rmSync(bin);
-    symlinkSync("/bin/sh", bin);
-    await expect(openHarness(dir)).rejects.toThrow("executable");
+    writeHarness(dir, { spec: { presets: ["bash"], tools: [tool] } });
+    await expect(openHarness(dir)).rejects.toThrow(
+      "custom tools in agent/tools-spec.json: no solve runs this any more",
+    );
+    writeHarness(dir, { spec: { presets: ["bash"], tools: [] } });
+    expect((await openHarness(dir)).presets).toEqual(["bash"]);
   });
 
   it("names a harness without a tool as the opener that bundled its tool module named it", async () => {

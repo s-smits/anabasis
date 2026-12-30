@@ -20,10 +20,7 @@ messages say `"a person"` only for these seven decisions.
 
 ### The harness
 
-The Builder can add any number of native solver tools. Each entry in `agent/tools-spec.json` supplies
-a name, description and typed parameters. The solver runs `.toolchain/bin/<name>` with one JSON
-argument under its normal command limits. The same executable is on `PATH` for use in scripts.
-`HARNESS.md` shows a complete declaration. The guide and spec must be regular files in `agent/`.
+The Builder installs executables in `.toolchain/bin/` (on `PATH`, listed in `<harness_toolkit>` at zero per-turn schema cost) and importable libraries in `.toolchain/lib/` (via `.toolchain/env.sh`), backed by a lean `agent/BUILT_AGENTS.md`. Custom native tool declarations in `agent/tools-spec.json` (`tools: [...]`) are retired and refused by `openHarness`; `agent/tools-spec.json` (when present, with `"tools": []`) retains `presets` selection only, defaulting to the four coding tools. `HARNESS.md` shows a complete library, CLI, and guide example. The guide and spec must be regular files in `agent/`.
 The harness digest excludes `__pycache__` and compiled bytecode
 (`src/meta/bundle-layout.ts`); any other modification produces a distinct harness identity, so
 solves recorded under a previous digest do not carry over. Two solver states exist: `bareSolver` === `baseStarter` (`src/harness/starter.ts`, `writeStarter`: the raw `pi-durable` agent with its four coding tools and no operating guide or programs; paired with Builder-only `HARNESS.md` it forms the Starter Pack), and `builtSolver` (promoted candidates). Inside a campaign each candidate meets the latest promoted harness (or the starter before any promotion, `opponentOf`). Outside, a harness is measured against `bareSolver`.

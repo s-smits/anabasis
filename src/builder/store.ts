@@ -14,13 +14,11 @@ import { passed, practiceRan, ranUnder, solvesIn } from "../kernel/solves.ts";
 import { type Call, ownersOf, traced } from "../kernel/trace.ts";
 import type { PublicTask } from "../solver/prompt.ts";
 import {
-  CODING_TOOLS,
   CORRECTNESS_MODEL_DIR,
   TOOL_HOST_DIR,
   TOOL_TREE_DIR,
   TOOL_TREE_ENV,
   TOOL_TREE_SETUP,
-  TOOLS_SPEC_FILE,
 } from "../meta/bundle-layout.ts";
 import {
   containsPath,
@@ -38,22 +36,14 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
-  writeFileSync,
 } from "../meta/filesystem.ts";
 import { basename, dirname, join, relative, resolve } from "../meta/path.ts";
 import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asRecord, isString, keyIfDefined } from "../meta/json-shape.ts";
+import { isString, keyIfDefined } from "../meta/json-shape.ts";
 import { asError, errorMessage } from "../meta/process.ts";
 import { hasText, nonblankLines, plural, pushTo, shortList } from "../meta/text.ts";
 import { shellQuote, toolTreeEnv } from "../sandbox/isolation.ts";
-import {
-  isBinPath,
-  isLibraryPath,
-  namedTaskIds,
-  ownFiles,
-  readHarnessFiles,
-  toolSpec,
-} from "../harness/files.ts";
+import { isBinPath, isLibraryPath, namedTaskIds, ownFiles, readHarnessFiles } from "../harness/files.ts";
 import {
   firstSummaryLine,
   formatBytes,
@@ -159,33 +149,6 @@ export function writeProgramsControl(into: string, state: string, digest: string
     throw new Error(`${digest} installed no program, so the control for its programs is the starter itself`);
   }
   writeStarter(into);
-  const tools = asRecord(toolSpec(state))?.tools;
-  if (Array.isArray(tools)) {
-    const neutral = tools.map((entry) => {
-      const row = asRecord(entry);
-      if (row === null) return entry;
-      const label = isString(row.name) && row.name.trim() !== "" ? row.name : "program";
-      const params = asRecord(row.parameters);
-      const parameters =
-        params === null
-          ? undefined
-          : Object.fromEntries(
-              Object.entries(params).map(([param, spec]) => {
-                const detail = asRecord(spec);
-                return [param, detail === null ? spec : { ...detail, description: `Parameter ${param}.` }];
-              }),
-            );
-      return {
-        ...row,
-        description: `Installed program ${label}.`,
-        ...(parameters === undefined ? {} : { parameters }),
-      };
-    });
-    writeFileSync(
-      join(into, TOOLS_SPEC_FILE),
-      capturedJsonStringify({ presets: CODING_TOOLS, tools: neutral }),
-    );
-  }
   copyTree(tree, join(into, TOOL_TREE_DIR));
 }
 
@@ -298,7 +261,7 @@ function campaignTies(dir: string, files: ReturnType<typeof readHarnessFiles>): 
   const guideRefs = files.keptHostRefNames;
   return [
     ...(existsSync(join(dir, TOOL_TREE_DIR, TOOL_HOST_DIR)) ? [`.toolchain/${TOOL_HOST_DIR}/`] : []),
-    ...files.campaignRefFiles.map((file) => (file === "tools" ? TOOLS_SPEC_FILE : `.toolchain/${file}`)),
+    ...files.campaignRefFiles.map((file) => `.toolchain/${file}`),
     ...(guideRefs.length > 0 ? [`the guide (${guideRefs.join(", ")})`] : []),
   ];
 }
@@ -593,16 +556,12 @@ function checkSummary(
     .toSorted();
   const envScript = toolTreeEnv(harness.toolTree) !== undefined;
   const ownMods = modulesOf(dir);
-  const registered = new Set(harness.tools.map(({ name }) => name));
   const ownBinNames = new Set(
     info.written.filter(({ path }) => path.startsWith("bin/")).map(({ path }) => basename(path)),
   );
   const noSummary = [
     ...programsOf(dir)
-      .filter(
-        ({ name, account }) =>
-          ownBinNames.has(name) && !registered.has(name) && firstSummaryLine(account) === null,
-      )
+      .filter(({ name, account }) => ownBinNames.has(name) && firstSummaryLine(account) === null)
       .map(({ name }) => name),
     ...ownMods.filter(({ summary }) => summary === null).map(({ name }) => `module ${name}`),
   ];
@@ -622,13 +581,10 @@ function checkSummary(
     .filter(({ length }) => length > 0);
   const calls = readSolveCalls(bench.request.log, tried.flat());
   const tries = tried.map((solves) => solves.flatMap((solve) => calls.get(solve) ?? []));
-  const toolBytes = harness.tools.length === 0 ? 0 : Buffer.byteLength(capturedJsonStringify(harness.tools));
   const guideBytes = Buffer.byteLength(harness.guide ?? "", "utf8");
-  const opening = Math.ceil((toolBytes + guideBytes) / 4);
+  const opening = Math.ceil(guideBytes / 4);
   return [
     "The harness opens.",
-    harness.tools.length > 0 &&
-      `Solver tools: ${harness.tools.map(({ name }) => name).join(", ")}. Definitions: ${formatBytes(toolBytes)} of JSON, loaded on every turn.`,
     `Programs: ${programs.join(", ") || "none"}.`,
     (libraries.length > 0 || envScript) &&
       `Libraries: ${shortList(libraries, 8) || "none"}${envScript ? " (env.sh auto-sourced)" : ""}.`,
@@ -638,7 +594,7 @@ function checkSummary(
     harness.guide === null
       ? "Guide: none."
       : `Guide: ${plural(nonblankLines(harness.guide), "line")} (${formatBytes(guideBytes)})${info.hasSplit ? ` (text after "Validity and score" is ignored)` : ""}.`,
-    opening !== 0 && `Opening overhead: ~${String(opening)} tokens/turn (guide + tool schemas).`,
+    opening !== 0 && `Opening overhead: ~${String(opening)} tokens/turn (guide).`,
     env,
     moduleCheck,
     formatForeignFiles(harness.toolTree),

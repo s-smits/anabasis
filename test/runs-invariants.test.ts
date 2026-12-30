@@ -9,7 +9,7 @@ import { GOES_ON, type Live, liveHere, liveOf, payerOf, seatsIn } from "../tools
 import { allowedLogins, asGathered, capOf, startRefusal } from "../tools/runs/logins.ts";
 import type { Host } from "../tools/runs/host-config.ts";
 import { leastOccupied } from "../tools/runs/fresh.ts";
-import { packOf, type Run, runNamed } from "../tools/runs/registry.ts";
+import { packOf, processes, type Run, runNamed } from "../tools/runs/registry.ts";
 import { seed } from "../tools/runs/manage.ts";
 import { decidedOn, firstComparisonDelay, planOn } from "../tools/runs/view.ts";
 import { EVENT_FORMATTERS } from "../tools/runs/summary.ts";
@@ -66,8 +66,14 @@ describe("each login's live runs, on every host", () => {
     expect(seatsIn(table, "here")).toEqual([{ name: "sim-a", login: "3", host: "here" }]);
     const olderTree = seat.replace("try-before-launch", "system-path-simulation").split(" ");
     expect(seatsIn([{ args: olderTree }], "here")).toHaveLength(1);
-    const elsewhere = `ssh runner cd ~/tree && ${seat}`.split(" ");
-    expect(seatsIn([{ args: elsewhere }], "here")).toEqual([]);
+    const [apart, elsewhere] = [
+      seat.replace("bun ", "bun --env-file /p/.env "),
+      `ssh runner cd ~/tree && ${seat}`,
+    ];
+    const found = processes([`1 ${seat}`, `2 ${apart}`, `3 ${elsewhere}`]);
+    expect(found.map(({ pid }) => pid)).toEqual([1, 2]);
+    expect(seatsIn(found.slice(1), "here")).toEqual([{ name: "sim-a", login: "3", host: "here" }]);
+    expect(seatsIn([{ args: elsewhere.split(" ") }], "here")).toEqual([]);
   });
 
   it("takes a login's cap from its subscription, below its own entry and above the bare number", () => {

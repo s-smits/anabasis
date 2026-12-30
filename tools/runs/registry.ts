@@ -129,9 +129,7 @@ export function domainOfPack(pack: string): string {
 
 function scriptOf(args: readonly string[]): string | undefined {
   const [bun, ...rest] = args[0] === "nice" ? args.slice(3) : args;
-  if (bun === undefined || basename(bun) !== "bun") return undefined;
-  const named = rest.filter((arg) => !arg.startsWith("-"));
-  return named[0] === "run" ? named[1] : named[0];
+  return bun !== undefined && basename(bun) === "bun" ? rest.find((arg) => arg.endsWith(".ts")) : undefined;
 }
 
 export const runsAs = (args: readonly string[], tools: readonly string[]): boolean => {

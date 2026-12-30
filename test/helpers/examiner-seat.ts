@@ -119,7 +119,6 @@ export const draftArgs = (draft: Draft): JsonObject => ({
     family,
     public_input: publicInput,
     hidden,
-    aim: AIM,
   })),
   accept_controls: draft.accept.map(controlArgs),
   ...keyIfDefined("baseline_controls", draft.baseline?.map(controlArgs)),

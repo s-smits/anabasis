@@ -17,12 +17,7 @@ import {
   readCompact,
   TRACE_KINDS,
 } from "../kernel/log.ts";
-import {
-  canonicalFamily,
-  releasedFamiliesOf,
-  requireBetweenDraws,
-  shownFamiliesOf,
-} from "../kernel/reports.ts";
+import { canonicalFamily, requireBetweenDraws, shownFamiliesOf } from "../kernel/reports.ts";
 import {
   packageGate as checkPackage,
   publicInputIdentity,
@@ -59,7 +54,7 @@ import { hasText } from "../meta/text.ts";
 import { hashJsonValue } from "../meta/digest.ts";
 import { text, tool } from "../tools/answer.ts";
 import { TEXT_FILES, type Witness, witnessFingerprints, witnessOf } from "./draft.ts";
-import { AIM, type Aim, CLIMB, forecast, SOUND_ROOM, tooLow } from "./difficulty.ts";
+import { AIM, type Aim, CLIMB, forecast, SOUND_ROOM } from "./difficulty.ts";
 import { type CheckRow, firstMessage, type SolveBudget, systemPrompt, wakeMessage } from "./prompt.ts";
 import { measured, plainWork, reviewsOf, taskHistory } from "./record.ts";
 import { type ExaminerRuntime, fromHome, PLAIN_ANSWERS, showPlainWork, syncExamHome } from "./shell.ts";
@@ -314,7 +309,7 @@ const room = (desk: Desk): number => desk.request.limits.puts - desk.proposed;
 function takeProposed(
   desk: Desk,
   given: Static<typeof INSTANCE>,
-  { releasedInputs, practised }: Pick<ReturnType<typeof chooseTasks>, "releasedInputs" | "practised">,
+  { releasedInputs }: Pick<ReturnType<typeof chooseTasks>, "releasedInputs">,
 ): string | { readonly instance: Task; readonly witness?: Witness } {
   let witness: Witness | undefined;
   try {
@@ -326,8 +321,6 @@ function takeProposed(
   const content = contentOf(base);
   if (releasedInputs.has(publicInputIdentity(base.publicInput)))
     return "These inputs were released for practice.";
-  const low = practised.has(canonicalFamily(base.family)) ? null : tooLow(given.aim);
-  if (low !== null) return `${base.family}: ${low}`;
   const before = desk.seen.get(content);
   if (before !== undefined)
     return `An instance ${before === "now" ? "proposed before" : "an earlier session wrote"} was not taken again.`;
@@ -460,7 +453,7 @@ function chooseTasks(
         return publicInputIdentity(task.publicInput);
       }),
   );
-  return { removed, releasedInputs, practised: releasedFamiliesOf(events) };
+  return { removed, releasedInputs };
 }
 
 function updateTaskset(desk: Desk): AgentTool {

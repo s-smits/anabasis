@@ -971,7 +971,6 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
           family,
           public_input: publicInput,
           hidden,
-          aim: AIM,
         })),
         accept_controls: WORKSPACE_DRAFT.accept.map(({ task, files }) => ({ task, files })),
         baseline_controls: (WORKSPACE_DRAFT.baseline ?? []).map(({ task, files }) => ({ task, files })),

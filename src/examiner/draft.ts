@@ -30,7 +30,7 @@ import { decodeOutput, runSync } from "../meta/subprocess.ts";
 import { plural } from "../meta/text.ts";
 import { ending, text, tool } from "../tools/answer.ts";
 import { COMMISSION, HIGHER } from "./commission.ts";
-import { AIM, DIFFICULTY_SCALE, tooLow } from "./difficulty.ts";
+import { DIFFICULTY_SCALE } from "./difficulty.ts";
 import { ASKED, budgetLine, FAIR, ORACLE_GROUNDING, POINTED, type SolveBudget, TASK } from "./prompt.ts";
 import { fromHome } from "./shell.ts";
 
@@ -152,7 +152,6 @@ const TASK_FIELDS = {
   ),
   public_input: Type.Unknown(),
   hidden: Type.Unknown({ description: "What the evaluator scores this task from." }),
-  aim: AIM,
 };
 const CHECK_ITEM = Type.Object({
   id: Type.String({ pattern: "^check-[a-z0-9-]+$" }),
@@ -452,10 +451,6 @@ export function drafting(
                 "the objective is a quantity with its direction (and any items), or nothing: this draft gives part of one",
               ]),
           ...draftFaults(draft),
-          ...args.tasks.flatMap(({ aim }, i) => {
-            const low = tooLow(aim);
-            return low === null ? [] : [`example ${String(i)}: ${low}`];
-          }),
         ];
         const reading: DraftReading =
           unformed.length > 0

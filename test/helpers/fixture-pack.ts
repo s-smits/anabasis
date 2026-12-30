@@ -14,7 +14,7 @@ import type { JsonObject } from "#src/meta/json-shape.ts";
 import { join } from "#src/meta/path.ts";
 import type { Seats } from "#tools/campaign/campaign-terms.ts";
 import { exampleId } from "#tools/campaign/exam.ts";
-import { answered, control, HANDED, handed, pythonCheck } from "./examiner-seat.ts";
+import { AIM, answered, control, HANDED, handed, pythonCheck } from "./examiner-seat.ts";
 
 export const INSTRUCTION = `Write six times the base to ${HANDED}.`;
 const TOOL_USE = { stopReason: "toolUse" } as const;
@@ -111,6 +111,7 @@ export const proposing = (
         rehearsal_copy: { of: "ex-001", n: n + from },
       },
       hidden: null,
+      aim: AIM,
       ...witness,
     })),
   },

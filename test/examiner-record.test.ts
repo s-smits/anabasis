@@ -1893,14 +1893,14 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
     expect(said).not.toMatch(/t-0|t-2 \(/u);
   });
 
-  it("asks for fresh tasks before a candidate is frozen as after it, and counts no compared task", () => {
+  it("counts new tasks before a candidate is frozen as after it, and no compared one", () => {
     const log = logged();
     log.add("campaign.opened", { starter: "h1", freshIncumbent: true });
     log.add("campaign.setting", { target: 12, solves: 2 });
     const tasks = ["t-1", "t-2", "t-3"].map(fixture);
     const wake = () => wakeMessage(taskHistory(log.events, tasks), { wallSeconds: 600, turns: 10, puts: 5 });
     log.add("campaign.move", { move: "examine", code: "tasks" });
-    expect(wake()).toContain("0 of 12 new tasks ready. Write fresh tasks for the next comparison");
+    expect(wake()).toContain("0 of 12 new tasks ready.");
     log.hold(["t-1", "t-2"]);
     log.hold(["t-3"], "released");
     expect(wake()).toContain("3 of 12 new tasks ready");
@@ -1920,7 +1920,7 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
       scored: { differences: [0] },
       valid: { old: [0, 0, 1], fresh: [0, 0, 1], informative: { old: 1, fresh: 1 } },
     });
-    expect(wake()).toContain("2 of 12 new tasks ready. Write fresh tasks");
+    expect(wake()).toContain("2 of 12 new tasks ready.");
     for (const comparison of ["g-2", "g-3"]) {
       log.add("comparison.started", { session: comparison, tasks: ["v-t-2", "v-t-3"] });
       for (const task of ["t-2", "t-3"]) {
@@ -1935,19 +1935,17 @@ describe("Examiner review projection (reviewsOf & reviews.json)", () => {
     const drawing = wake();
     expect(drawing).toContain("0 of 12 new tasks ready");
     expect(drawing).toContain("2 held, 0 without a recorded outcome, 1 in practice.");
-    expect(drawing).toContain("Write fresh tasks for the next comparison");
     for (let count = 1; count <= 13; count++) {
       log.hold([`fresh-${String(count)}`]);
       const history = taskHistory(log.events, tasks);
       const message = wakeMessage(history, { wallSeconds: 600, turns: 10, puts: 5 });
       for (const text of [history.health, message]) {
         expect(text).toContain(`${String(count)} of 12 new tasks ready`);
-        expect(text.includes("Write fresh tasks")).toBe(count < 12);
         expect(text.includes("finish")).toBe(count >= 12);
       }
     }
     for (const version of ["v-fresh-1", "v-fresh-2"]) log.add(TASK_STATE, { version, state: "refused" });
-    expect(wake()).toContain("11 of 12 new tasks ready. Write fresh tasks");
+    expect(wake()).toContain("11 of 12 new tasks ready.");
     expect(wake()).toContain("13 held, 11 without a recorded outcome, 1 in practice.");
   });
 });

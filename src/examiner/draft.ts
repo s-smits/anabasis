@@ -29,7 +29,8 @@ import { compareCodeUnits, hashJsonValue } from "../meta/digest.ts";
 import { decodeOutput, runSync } from "../meta/subprocess.ts";
 import { plural } from "../meta/text.ts";
 import { ending, text, tool } from "../tools/answer.ts";
-import { COMMISSION, RULED_OUT } from "./commission.ts";
+import { COMMISSION, HIGHER } from "./commission.ts";
+import { AIM, DIFFICULTY_SCALE, tooLow } from "./difficulty.ts";
 import { ASKED, budgetLine, FAIR, ORACLE_GROUNDING, POINTED, type SolveBudget, TASK } from "./prompt.ts";
 import { fromHome } from "./shell.ts";
 
@@ -151,6 +152,7 @@ const TASK_FIELDS = {
   ),
   public_input: Type.Unknown(),
   hidden: Type.Unknown({ description: "What the evaluator scores this task from." }),
+  aim: AIM,
 };
 const CHECK_ITEM = Type.Object({
   id: Type.String({ pattern: "^check-[a-z0-9-]+$" }),
@@ -206,7 +208,7 @@ type CheckerSource = Pick<
 >;
 
 const RANKING = `Rank valid work by what able solvers still do differently, because whatever they all get right ranks nobody!
-- Both suit a plan that comes with its reasons, so they suit most commissions. One weighted \`code\` item charges the plan its expected cost, and the points read what the recipient needs beside it: the figures the plan rests on, the advice and its limits. Valid work is then ranked by the mean of both. One small evaluator serves every such task when \`hidden\` holds the cost of each choice, worked out by you beforehand, with the limits the plan must keep.
+- Both suit a plan that comes with its reasons, so they suit most commissions. One weighted \`code\` item charges the plan its expected cost, and the points read what the recipient needs beside it: the figures the plan rests on, the advice and its limits. Valid work is then ranked by the mean of both. One small evaluator serves every such task when \`hidden\` holds the cases and what the choices cost in them, worked out by you beforehand, with the limits the plan must keep. Let it charge the plan as a whole and not only row by row, since on the higher rungs one choice raises what another costs, uses up a limit that all share or decides what a later stage can still do.
 - Points alone suit work that ends without a plan anybody can charge, as in some review and advice. Declare one unweighted \`judge\` item, whose criterion says what the points of every task establish together. Omit \`evaluator\`, \`checks\` and \`reject_controls\` and list each task's required relative file paths in \`hidden.deliverables\`: the host supplies a fixed delivery check verifying every required file exists, is non-empty and opens cleanly, and a wrong figure that matters is a point.
 - Code alone suits work where measurable quantities under hard limits decide, as in much engineering and planning. Where the operator's prompt fixes one quantity with a true zero, such as spend, mass or time, declare it in its own unit without items and return it from \`objective(request, runtime)\`; where tasks can have different goals, read each task's goal from \`hidden\` (declare \`direction: "lower"\` and return \`1 / x\` where a higher positive value \`x\` is better, since the host compares relative gaps and no best value has to be guessed). Numerical ties then stand.`;
 export const trialText = (trial: readonly string[]): string =>
@@ -230,6 +232,7 @@ const systemPromptOf = (): string =>
 - Choose how to rank valid answers; treat any grading formula in the brief as a proposal.
 - Validity comes first; pairwise gaps below ${TIE_FLOOR} (of the larger magnitude or on [0, 1]) tie. ${RANKING}
 - ${ORACLE_GROUNDING} For a single positive quantity such as spend, mass or time, prefer declaring the raw scalar quantity without items; where \`[0, 1]\` code items score, scale averaged excess losses linearly (never \`1 / (1 + r)\`, \`exp(-c * r)\`, or flat-top deadbands).`,
+    `## Difficulty\n${DIFFICULTY_SCALE}`,
     `## Commissions\n${COMMISSION}`,
     `## Check Program
 - On a points-only exam (one \`judge\` item, no code items), omit \`evaluator\`, \`checks\` and \`reject_controls\`, and put each task's required relative file paths in \`hidden.deliverables\`: the host supplies the fixed delivery check.
@@ -449,6 +452,10 @@ export function drafting(
                 "the objective is a quantity with its direction (and any items), or nothing: this draft gives part of one",
               ]),
           ...draftFaults(draft),
+          ...args.tasks.flatMap(({ aim }, i) => {
+            const low = tooLow(aim);
+            return low === null ? [] : [`example ${String(i)}: ${low}`];
+          }),
         ];
         const reading: DraftReading =
           unformed.length > 0
@@ -472,7 +479,7 @@ export function drafting(
               ? " Drop any code item that only repeats figures the points read, and any point beside the decision that plain work already meets."
               : " Drop any point beside the decision that plain work already meets.";
           return text(
-            `${trialText(trial)}${noteBlock}\nWhere this try already scores nearly full, no harness can show that it works better: ${RULED_OUT}${codeClause}.${judgeClause} Revise the exam where this shows a problem, or put the same draft again to go on to the review. This one is not counted.`,
+            `${trialText(trial)}${noteBlock}\nWhere this try already scores nearly full, no harness can show that it works better: ${HIGHER}${codeClause}.${judgeClause} Revise the exam where this shows a problem, or put the same draft again to go on to the review. This one is not counted.`,
           );
         }
         if (unformed.length === 0) tries += 1;

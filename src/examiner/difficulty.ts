@@ -1,0 +1,56 @@
+import { type Static, Type } from "typebox";
+
+const RUNGS = [
+  "one known method on clean files",
+  "one flaw that has a name in every textbook of the field, and the files show it to anybody who looks",
+  "several such flaws side by side, each mended by itself, so the work is longer and no harder",
+  "a plain method and an amount that is not plain: how far one short record leans on the others, how wide a reserve has to be, which shape holds past the last measurement, where both easy extremes cost the recipient dearly and records held back from the fit settle it",
+  "parts that act on one another, such as a queue that builds up, stock that ages, a limit that all share or a finding that changes what the next one means, so that careful work part by part ends in a confident wrong plan",
+  "an early choice that shapes all later work and fits well on the whole, but fails in the cases that carry the cost, where only a second, independent route or a replay against the records shows it",
+  "a whole commission for several readers, whose parts stand on rungs 3 to 5 and rest on one another, so that a late finding has to travel back through every file, figure and sentence",
+  "more than a specialist's usual assignment: all of this in a plan that must hold in cases the recipient has yet to face, where goals pull apart and one omission reverses the advice",
+] as const;
+const LEAST = 5;
+const TOP = RUNGS.length - 1;
+
+export const AIM = Type.Object(
+  {
+    rung: Type.Integer({ minimum: 0, maximum: TOP, description: "Its rung on the difficulty scale." }),
+    slip: Type.String({
+      pattern: "\\S",
+      maxLength: 400,
+      description: "What the plain agent will do in this task, and why its own checks will let it pass.",
+    }),
+  },
+  { description: "Your forecast. No Solver, Builder or marker sees it." },
+);
+export type Aim = Static<typeof AIM>;
+
+export const DIFFICULTY_SCALE = `The plain agent is an able analyst with a shell, and it knows this field as well as you do. It opens every file, looks for every flaw that has a name and checks its own sums, so it sees through rungs 0 to 2 in its first pass, however many files they fill. Start high! From the very first one, every new kind of work stands on rung ${String(LEAST)}, 6 or ${String(TOP)}, and the host hands back anything lower.
+
+${RUNGS.map((rung, at) => `- ${String(at)}: ${rung}`).join("\n")}
+
+A task stands on its rung when you can say what the plain agent will do in it, why its own checks will let that pass, and which records in the files refute it. Say the first two in \`aim\` with every task.
+Climb from the work you have. Take a world whose files you know well and let the next decision rest on the last one: who has to act on it, what they commit to, what that sets in motion for somebody else, and what the first answer has to become once the last one is known. A world built well carries several rungs, and its files are already right.
+
+Examples (rung 1 -> 4 -> 7):
+- Orbital transfer. A burn logged in the wrong unit -> burns on one tank, where a late correction eats the reserve of every stop after it -> route, window, reserves and recovery plan that still agree on every launch date once the reserve is known.
+- Watershed. A gauge that was moved in one year -> dikes on one river, where each one raised sends more water to the next -> dikes, staged budget and public notice that agree under floods nobody has seen, from a rating curve trusted above any flow it was measured at.
+- Exhibition loan. A crate valued twice -> crates that share a lorry, so that one accident takes them together -> routes, climate limits, insurance and lender terms that still agree when one lender withdraws.`;
+
+export const RESULTS =
+  "A try takes minutes, and you hear your forecast again beside what happened. That is how you learn where this solver really stops, so hand tasks in one by one and let each result shape the next!";
+
+export const CLIMB =
+  "What did it test without being told? Climb from there with the same world and its files, or set other work.";
+
+export const SOUND_ROOM =
+  "Find the step at which it went wrong. Where the files allow its figure as well as yours, the gap lies in your key: remove the task, or mend it and hand it in again.";
+
+export const tooLow = ({ rung }: Aim): string | null =>
+  rung < LEAST
+    ? `rung ${String(rung)} is too low for a new kind of work: ${RUNGS[rung] ?? ""}. Start on rung ${String(LEAST)} or higher.`
+    : null;
+
+export const forecast = ({ rung, slip }: Aim): string =>
+  `You put it on rung ${String(rung)} (${RUNGS[rung] ?? ""}) and expected: ${slip}`;

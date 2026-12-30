@@ -618,8 +618,8 @@ function supplyHealthLines(
   const ready = pool.frontier.length;
   const request =
     ready < target
-      ? "Write fresh tasks for the next comparison."
-      : "Target met, and now the best part! Read all tasks again as a quick, capable colleague would. Which new kind of work could they finish in full without one hard thought, and which returning job could they hand in carelessly without a loss? Replace the weakest with `update_taskset` while proposals are left, then call `finish`.";
+      ? ""
+      : " Target met, and now the best part! Read all tasks again as a quick, capable colleague would. Which new kind of work could they finish in full without one hard thought, and which returning job could they hand in carelessly without a loss? Replace the weakest with `update_taskset` while proposals are left, then call `finish`.";
   const highVariance = [...heldIdByVersion].flatMap(([v, id]) =>
     pool.outcomes.get(v) === "reference-all" && ctx.answered.get(v)?.spread === true ? [id] : [],
   );
@@ -627,7 +627,7 @@ function supplyHealthLines(
   const unseen = [...ctx.states].filter(([v, state]) => state === "held" && !pool.outcomes.has(v)).length;
   return keep([
     `${String(pool.held)} held, ${String(unseen)} without a recorded outcome, ${String(pool.released)} in practice.`,
-    `${String(ready)} of ${plural(target, "new task")} ready. ${request}`,
+    `${String(ready)} of ${plural(target, "new task")} ready.${request}`,
     highVariance.length > 0 &&
       `High-variance held (${String(highVariance.length)}): ${highVariance.join(", ")}.`,
     conc.concentrated &&

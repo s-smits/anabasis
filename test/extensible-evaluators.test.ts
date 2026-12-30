@@ -13,7 +13,7 @@ import type { JsonObject } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
 import { contractOf, readPack, stageExam, taskCheckers } from "../tools/campaign/exam.ts";
-import { control, HANDED, handed, invoke, pythonCheck, SOUND, toolOf } from "./helpers/examiner-seat.ts";
+import { AIM, control, HANDED, handed, invoke, pythonCheck, SOUND, toolOf } from "./helpers/examiner-seat.ts";
 import { present } from "./helpers/matchers.ts";
 
 const dirs: string[] = [];
@@ -52,6 +52,7 @@ const totals = (n: number) => ({
   family: "totals",
   public_input: asked("sum", [n, 1]),
   hidden: null,
+  aim: AIM,
   ...handed(String(n + 1)),
 });
 
@@ -113,8 +114,8 @@ it("blocks re-adding released public inputs across text and base64 encodings", a
   };
   await ask({
     add: [
-      { family: "Survey", public_input: textPayload, hidden: null, ...handed("12") },
-      { family: " survey ", public_input: asked("sum", [3, 4, 5]), hidden: null, ...handed("12") },
+      { family: "Survey", public_input: textPayload, hidden: null, aim: AIM, ...handed("12") },
+      { family: " survey ", public_input: asked("sum", [3, 4, 5]), hidden: null, aim: AIM, ...handed("12") },
     ],
   });
   const versions = proposalsOf(read(log)).map(({ version }) => version);
@@ -133,9 +134,10 @@ it("blocks re-adding released public inputs across text and base64 encodings", a
           ],
         },
         hidden: null,
+        aim: AIM,
         ...handed("12"),
       },
-      { family: "SURVEY", public_input: asked("sum", [9, 1]), hidden: null, ...handed("10") },
+      { family: "SURVEY", public_input: asked("sum", [9, 1]), hidden: null, aim: AIM, ...handed("10") },
     ],
   });
   expect(b64Dup).toContain("released for practice");

@@ -44,6 +44,7 @@ interface Script {
 }
 
 const COPY = "rehearsal_copy";
+const AIM = { rung: 5, slip: "A scripted seat forecasts nothing." };
 const OWN = new Set(["held", "starter", "supply", "no-comparison"]);
 const TOOL_USE = { stopReason: "toolUse" } as const;
 const PRICE = { input: 1, output: 1, cacheRead: 1, cacheWrite: 1 };
@@ -338,7 +339,7 @@ function scriptedExaminer(
     }
     const all = [...own, ...copied];
     const add = all.map((task): JsonObject => {
-      const instance = { family: task.family, public_input: task.publicInput, hidden: task.hidden ?? null };
+      const instance = { family: task.family, public_input: task.publicInput, hidden: task.hidden, aim: AIM };
       const source = asRecord(asRecord(task.publicInput)?.[COPY])?.of;
       const answer =
         answers.get(contentOf(task))?.pass ?? (isString(source) ? answers.get(source)?.pass : undefined);

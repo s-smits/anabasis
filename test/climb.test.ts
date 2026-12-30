@@ -26,7 +26,7 @@ import { hashJsonValue, requireJsonValue } from "../src/meta/digest.ts";
 import type { Seats } from "../tools/campaign/campaign-terms.ts";
 import { barLines, epochLine, promotionCosts, riskLines, validityOf } from "../tools/campaign/close.ts";
 import { harnessBuilder } from "../tools/campaign/harness-builder.ts";
-import { condition, HANDED, handed } from "./helpers/examiner-seat.ts";
+import { AIM, condition, HANDED, handed } from "./helpers/examiner-seat.ts";
 import { fixtureTasks, INSTRUCTION, layOutPack, OPENED_FROM, scriptedModel } from "./helpers/fixture-pack.ts";
 import { present } from "./helpers/matchers.ts";
 import { objectiveLog } from "./helpers/starter-chain.ts";
@@ -136,6 +136,7 @@ describe("the climb", () => {
             family: `written-${String(written)}`,
             public_input: { instruction: INSTRUCTION, base: strength + above, n: written * 100 + index },
             hidden: null,
+            aim: AIM,
             ...handed(String((strength + above) * 6)),
           }));
           return examine({

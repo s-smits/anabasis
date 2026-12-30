@@ -93,12 +93,13 @@ describe("the Starter and its worked harness", () => {
   });
 
   it.skipIf(!osIsolationSupport().ok)(
-    "runs the worked native tool under the command wall with bash deselected",
+    "runs the worked CLI and library under the command wall",
     async () => {
       const example = join(root, "example");
       const dirs = solveDirs(`starter-${String(runtimeProcess.pid)}-${String(Date.now())}`);
       try {
         writeHarness(example, EXAMPLE);
+        expect((await openHarness(example)).presets).toEqual([...CODING_TOOLS]);
         makeSolveDirs(dirs);
         mkdirSync(join(dirs.home, "public"), { recursive: true });
         for (const [file, value] of [
@@ -121,13 +122,6 @@ describe("the Starter and its worked harness", () => {
             (result.output ?? []).map((part) => (part.type === "text" ? part.text : "")).join(""),
             ...(result.diagnostics ?? []).map(({ message }) => message),
           ].join("\n\n");
-        const [planner] = codingTools(wall, [], (await openHarness(example)).tools);
-        if (planner?.name !== "plan-rota") throw new Error("Missing the worked tool");
-        expect(planner.parameters).toMatchObject({
-          required: ["limits", "out"],
-          properties: { limits: { type: "string" }, out: { type: "string" } },
-        });
-        expect(JSON.stringify(planner.parameters)).not.toContain("~optional");
         const execute = async (tool: AgentTool, args: Record<string, string | boolean>) => {
           const chunks: string[] = [];
           const api: Pick<
@@ -148,15 +142,10 @@ describe("the Starter and its worked harness", () => {
           if (result.kind !== undefined) return result;
           return { ...result, output: result.output ?? [{ type: "text" as const, text: chunks.join("") }] };
         };
-        const [shell] = codingTools(wall, ["bash"], (await openHarness(example)).tools);
+        const [shell] = codingTools(wall, ["bash"]);
         if (shell === undefined) throw new Error("Missing bash");
-        const byPath = async (args: Record<string, string>) =>
-          said(await execute(shell, { command: `"$ANA_TOOLCHAIN/bin/plan-rota" '${JSON.stringify(args)}'` }));
-        expect(JSON.parse(said(await execute(shell, { command: "plan-rota --tool-spec" })))).toEqual(
-          EXAMPLE.spec.tools[0],
-        );
-        const run = async (extra = {}) =>
-          execute(planner, { limits: "limits.json", out: "new/best.json", ...extra });
+        const run = async (limits = "limits.json", out = "new/best.json") =>
+          execute(shell, { command: `plan-rota --limits ${limits} --out ${out}` });
         const limitsAre = (value: typeof TASK.publicInput) =>
           writeFileSync(join(dirs.home, "limits.json"), JSON.stringify(value));
         const imported = await execute(shell, {
@@ -177,28 +166,20 @@ PY`,
         expect(said(imported).trim()).toBe("14\nTrue\n6 0");
         writeFileSync(join(dirs.home, "public", "unrelated.json"), "{");
         expect(readHarnessFiles(example, [], []).campaignRefFiles).toEqual([]);
-        expect(said(await run({ limits: "absent.json" }))).toEndWith("Command exited with code 2");
+        expect(said(await execute(shell, { command: "plan-rota --help" }))).toContain("--limits");
+        expect(said(await run("absent.json"))).toEndWith("Command exited with code 2");
         expect(existsSync(join(dirs.home, "new"))).toBe(false);
-        expect(await byPath({ limits: "limits.json", out: "new/best.json", extra: "bad" })).toContain(
-          "unknown extra",
-        );
-        expect(await byPath({ limits: "limits.json" })).toContain("missing out");
-        const asked = { limits: "limits.json", out: "new/best.json" };
         const planned = said(await run());
         expect(planned).toContain(
           "Saved rota to new/best.json: 0 hours over the limits (ann 8 of 12, bo 6 of 8). Matches lower bound.",
         );
-        expect(await byPath(asked)).toBe(planned);
-        expect(
-          said(await execute(shell, { command: "plan-rota --limits limits.json --out new/flags.json" })),
-        ).toContain("Saved rota to new/flags.json: 0 hours over the limits");
         writeFileSync(
           join(dirs.home, "bad-limits.json"),
           JSON.stringify({ staff: [{ id: "a" }], shifts: [] }),
         );
-        expect(
-          said(await execute(shell, { command: "plan-rota --limits bad-limits.json --out new/bad.json" })),
-        ).toContain("expected staff[id, maxHours] and shifts[id, hours]");
+        expect(said(await run("bad-limits.json", "new/bad.json"))).toContain(
+          "expected staff[id, maxHours] and shifts[id, hours]",
+        );
         expect(readFileSync(join(dirs.home, "new", "best.json"), "utf8").replaceAll(" ", "")).toBe(
           JSON.stringify(WITHIN),
         );
@@ -217,8 +198,7 @@ PY`,
         const chosen = await run();
         expect(chosen.isError).not.toBe(true);
         expect(said(chosen)).toContain("0 hours over the limits (ann 8 of 8, bo 5 of 8)");
-        for (const command of ["plan-rota", "plan-rota '[]'"])
-          expect(said(await execute(shell, { command }))).toEndWith("Command exited with code 2");
+        expect(said(await execute(shell, { command: "plan-rota" }))).toEndWith("Command exited with code 2");
         limitsAre({
           staff: staff(3.3, 1),
           shifts: [

@@ -75,7 +75,7 @@ Code and OS kernels own walls, limits, verification, pairing, swaps, weights, st
 Five agents around one host system, and the operator keeps it at that. One reviewer model, which every paid campaign names, serves Auditor, Referee and Practice Auditor in separate conversations. `design-and-seats` (`seats.md`, `operator-and-harness.md`) owns tools and home layouts.
 - **Examiner** (`src/examiner/`): stages OSS engines, drafts the exam, and writes tasks with private points while the Builder works, for the next comparison.
 - **Builder** (`src/builder/`): edits `harness/`, practises, inspects traces and freezes candidates. It sees only §1's inputs and `kept/`.
-- **Solver** (`src/solver/`): has selected coding tools, those of its harness (`agent/tools-spec.json`, `.toolchain/bin/`) and `submit`, within the OS wall and `$ANA_SOLVE_CPUS`.
+- **Solver** (`src/solver/`): has selected coding tools, those of its harness (`.toolchain/bin/`, `.toolchain/lib/`) and `submit`, within the OS wall and `$ANA_SOLVE_CPUS`.
 - **Auditor** (`src/audit/`): attacks the draft and every new task, repairs the tasks (§1), and rules on reproducible rejections (`solver-fail`, `check-defect`, `unclear`) with probes. As Practice Auditor it advises the Builder on released work (§1).
 - **Referee** or marker (`src/audit/judge.ts`): marks each answer alone against its points. Marks of compared work (`referee.marks`) stay on the exam side.
 

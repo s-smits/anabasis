@@ -10,7 +10,7 @@ Holding the solver model constant throughout isolates the causal effect of the h
 
 | Component | Contents |
 | --- | --- |
-| **Built Harness** | Content-addressed directory built on pi's coding agent (`agent/BUILT_AGENTS.md`, `agent/tools-spec.json`, `.toolchain/`) used by a fixed solver |
+| **Built Harness** | Content-addressed directory built on pi's coding agent (`agent/BUILT_AGENTS.md`, `.toolchain/`) used by a fixed solver |
 | **Exam** | Public contract (cited rules and an objective: one number or weighted items), hidden per-rule verification checks, and tasks with hidden parameters and, where a marker reads the work, private points, all authored by a separate Examiner |
 | **Run evidence** | Append-only JSONL log recording every solve trajectory, verifier verdict, Auditor ruling, comparison specification, statistical reading, promotion and token cost |
 | **Handover** | Standalone exported reference Harness alongside public rules and a closing report |

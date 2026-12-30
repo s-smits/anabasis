@@ -14,8 +14,8 @@ import {
   readFileSync,
   realpathSync,
 } from "../meta/filesystem.ts";
-import { capturedJsonParse, capturedJsonStringify } from "../meta/json-runtime.ts";
-import { asArray, asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
+import { capturedJsonParse } from "../meta/json-runtime.ts";
+import { asRecord, isString, type JsonValue } from "../meta/json-shape.ts";
 import { basename, dirname, join, resolve } from "../meta/path.ts";
 import { hashJsonValue } from "../meta/digest.ts";
 import { addToSet, hasWholeToken, nonblankLines } from "../meta/text.ts";
@@ -226,8 +226,7 @@ export function readHarnessFiles(
   }
   const guideFile = agentPath(stateDir, GUIDE_PATH);
   const rawGuide = guideFile === null ? "" : readFileSync(guideFile, "utf8");
-  const tools = asArray(asRecord(toolSpec(stateDir))?.tools);
-  written.push({ path: "guide", text: rawGuide }, { path: "tools", text: capturedJsonStringify(tools) });
+  written.push({ path: "guide", text: rawGuide });
   const size = existsSync(stateDir) ? { guide: nonblankLines(rawGuide), files: paths.length, lines } : null;
   const examKeys = [...new Set(answerKeys)];
   const specificKeys = examKeys.filter((k) => !GENERIC_KEY_RE.test(k));

@@ -1,9 +1,10 @@
 import { usesExternalWebSearch } from "#src/agent/backends/antigravity-auth.ts";
 import type { Models, ThinkingLevel } from "@earendil-works/pi-ai";
 import { PROGRAMS_OF } from "#src/harness/files.ts";
-import { modulesOf, openHarness } from "#src/harness/programs.ts";
+import { harnessCapabilities, modulesOf, openHarness } from "#src/harness/programs.ts";
 import { allowedExternalSymlinkTarget, hasSetup, materializeToolchain, placeOf } from "#src/harness/setup.ts";
 import { toolchainSearchDirs } from "#src/sandbox/isolation.ts";
+import { summarizeSolvePrograms } from "#src/kernel/call-programs.ts";
 import { read } from "#src/kernel/log.ts";
 import { billedAll } from "#src/kernel/meter.ts";
 import { lastReports } from "#src/kernel/reports.ts";
@@ -378,7 +379,7 @@ export function piDry(
 
 const MOVED = `Your tools, libraries and guide were moved here from another machine. Do all of them work properly?
 
-Test everything before real work depends on it. You have most of an hour, so leave nothing out for lack of time. Call every native tool, every executable in .toolchain/bin/ and every importable module under .toolchain/lib/ (importing it and exercising at least one function on small data you make in this folder and in every file format they read). Stay with each native tool until one call on sound input ends without an error: a refused input, a fault it was meant to find or a mistake in your own test script proves little. Repeat some calls in Bash, by the full path of the program with one JSON argument, and compare the results. Follow the steps of your guide once from start to finish. Include a path with a space, a missing value and a wrong input, and check at least one result of each tool against a value you work out another way. Leave the installed files as they are.
+Test everything before real work depends on it. You have most of an hour, so leave nothing out for lack of time. Run every executable in .toolchain/bin/ (using --help and its CLI flags on small inputs) and import every module under .toolchain/lib/ (exercising at least one function on small data you make in this folder and in every file format they read). Stay with each executable until one call on sound input ends without an error: a refused input, a fault it was meant to find or a mistake in your own test script proves little. Follow the steps of your guide once from start to finish. Include a path with a space, a missing value and a wrong input, and check at least one result of each tool against a value you work out another way. Leave the installed files as they are.
 
 Report back in \`report.md\` in this folder. Begin with the line \`Broken by the move: none\`, or name there every tool and function that fails because of this machine: a path, a missing program or library, another system or version. Then give one row for each tool and function: works or fails, the exact command and the exact error. List faults a tool would have on any machine apart from those, and name what you could not test. Then submit.`;
 
@@ -432,13 +433,17 @@ export async function exercise(
       subtype === "success"
         ? read(trace).filter(({ kind, data }) => kind === "solve.call" && data.isError !== true)
         : [];
-    const ran = new Set(okCalls.map(({ data }) => data.tool));
     const commands = okCalls
       .filter(({ data }) => data.tool === "bash")
       .map(({ data }) => text(field(data.args, "command")));
     const harnessDir = join(treeDir, HARNESS_DIR);
-    const { tools } = await openHarness(harnessDir);
-    const idle = tools.flatMap(({ name }) => (ran.has(name) ? [] : [name]));
+    const opened = await openHarness(harnessDir);
+    const programs = harnessCapabilities(harnessDir, opened).programIndex.map(({ name }) => name);
+    const parsed = summarizeSolvePrograms(
+      okCalls.map(({ data }) => ({ tool: text(data.tool), args: data.args ?? null, isError: false })),
+      programs,
+    );
+    const idle = parsed.filter(({ substantiveCalls }) => substantiveCalls === 0).map(({ name }) => name);
     const modules = modulesOf(harnessDir).map(({ name }) => name);
     const untestedLibraries = modules.filter((mod) => {
       const escaped = mod.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&");

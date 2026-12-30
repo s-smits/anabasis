@@ -124,11 +124,7 @@ describe("an arm's harness, taken from a campaign", () => {
         append(log, "harness.promoted", { harness: child, from: starter, rests: ["g-1"] });
         append(log, "campaign.ended", { ending: "budget", why: "spent", reference: child });
       },
-      {
-        ...MARKED,
-        spec: { presets: [], tools: [{ name: "mark", description: "Mark a draft.", parameters: {} }] },
-        guide: "# Custom domain guide\n",
-      },
+      { ...MARKED, spec: { presets: ["bash"], tools: [] }, guide: "# Custom domain guide\n" },
     );
     const statesBefore = readdirSync(withPrograms.states).toSorted();
     const staged = join(root, "arm-programs-of");
@@ -144,7 +140,6 @@ describe("an arm's harness, taken from a campaign", () => {
     });
     expect(await openHarness(staged)).toMatchObject({
       presets: ["read", "bash", "edit", "write"],
-      tools: [{ name: "mark", description: "Installed program mark." }],
       guide: null,
     });
     expect((await openHarness(staged)).digest).not.toBe(withPrograms.child);
@@ -449,12 +444,13 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
     for (const name of ["scan", "check"]) {
       writeFileSync(join(bin, name), "#!/bin/sh\necho '{}'\n", { mode: 0o755 });
     }
+    mkdirSync(join(tree, "harness", ".toolchain", "venv", "bin"), { recursive: true });
+    writeFileSync(join(tree, "harness", ".toolchain", "venv", "bin", "pytest"), "#!/bin/sh\nexit 0\n", {
+      mode: 0o755,
+    });
     writeFileSync(
       join(tree, "harness", "agent", "tools-spec.json"),
-      capturedJsonStringify({
-        presets: [],
-        tools: ["scan", "check"].map((name) => ({ name, description: `Runs ${name}.`, parameters: {} })),
-      }),
+      capturedJsonStringify({ presets: ["bash"], tools: [] }),
     );
     const clean = "Broken by the move: none\n";
     const tried = async (
@@ -486,15 +482,38 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
       );
       return { first, again, starts, asked };
     };
-    const both = [{ tool: "scan" }, { tool: "check", isError: false }];
+    const both = [
+      { tool: "bash", args: { command: '"$ANA_TOOLCHAIN/bin/scan" --in data.csv' } },
+      { tool: "bash", args: { command: "check --in data.csv" }, isError: false },
+    ];
     const good = await tried("good", both, clean);
     expect(good).toMatchObject({ first: "cleared", again: "goes on", starts: 1 });
     expect(good.asked).toStartWith("Your tools, libraries and guide were moved here from another machine.");
+    expect(good.asked).not.toContain("one JSON argument");
     for (const [name, calls, report, subtype, why] of [
-      ["idle", [{ tool: "scan" }], clean, "success", "never ran cleanly: check"],
-      ["failed", [{ tool: "scan" }, { tool: "check", isError: true }], clean, "success", "cleanly: check"],
+      ["idle", [{ tool: "bash", args: { command: "scan" } }], clean, "success", "never ran cleanly: check"],
+      [
+        "help-and-ls-only",
+        [
+          { tool: "bash", args: { command: "scan --in a.csv" } },
+          { tool: "bash", args: { command: "ls .toolchain/bin/check && check --help" } },
+        ],
+        clean,
+        "success",
+        "never ran cleanly: check",
+      ],
+      [
+        "failed",
+        [
+          { tool: "bash", args: { command: "scan" } },
+          { tool: "bash", args: { command: "check" }, isError: true },
+        ],
+        clean,
+        "success",
+        "cleanly: check",
+      ],
       ["broken", both, "Broken by the move: scan\n", "success", "never ran cleanly: none"],
-      ["crashed", both, clean, "refused", "never ran cleanly: scan, check"],
+      ["crashed", both, clean, "refused", "never ran cleanly: check, scan"],
     ] as const) {
       const got = await tried(name, calls, report, subtype);
       expect(got.first).toContain(why);
@@ -1055,16 +1074,13 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
         "harness/.toolchain/bin/portable-tool": ["#!/bin/sh\necho ok\n", 0o755],
         "harness/.toolchain/bin/audit": ["#!/bin/sh\necho portable-audit\n", 0o755],
         "harness/.toolchain/docs/methods.md": "# Domain methods\nDetails.\n",
-        "harness/agent/tools-spec.json": JSON.stringify({
-          presets: ["read"],
-          tools: [{ name: "audit", description: "Inspect the draft.", parameters: {} }],
-        }),
+        "harness/agent/tools-spec.json": JSON.stringify({ presets: ["read"], tools: [] }),
       });
       const { argv: instructionArgv, result: instructionDry } = dryRun("instruction", instructionTree);
       const stagedInstruction = instructionArgv[instructionArgv.indexOf("--harness") + 1] ?? "";
       expect(instructionDry.prompt).toContain("This task has no input.json, public/ folder, or answer.json");
       expect(instructionDry.prompt).toContain("<harness_toolkit>");
-      expect(instructionDry.tools).toEqual(["read", "audit", "submit"]);
+      expect(instructionDry.tools).toEqual(["read", "submit"]);
       expect(instructionDry.prompt).not.toContain("portable-tool");
       expect(instructionDry.prompt).not.toContain("## CLI programs");
       expect(instructionDry.prompt).not.toContain("one JSON argument");
@@ -1157,7 +1173,7 @@ describe("a harness solved on pi-durable in the benchmark's rollout", () => {
 
     const linkedDir = join(root, "linked-export");
     writeHarness(linkedDir, {
-      spec: { presets: ["bash"], tools: [{ name: "ws-scan", description: "scan", parameters: {} }] },
+      spec: { presets: ["bash"], tools: [] },
       programs: { "ws-scan": "#!/bin/sh\necho portable-scan-ok\n" },
       guide: `# Guide\n\nKeep this.\n\n${HOST_ONLY}\nRun run-host.\n`,
     });

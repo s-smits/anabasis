@@ -2315,7 +2315,7 @@ describe.concurrent("a Builder session", () => {
     },
   );
 
-  it("refuses an incomplete tool declaration, and shows the Builder no path of the host's", async () => {
+  it("refuses custom native tools in tools-spec.json, and shows the Builder no path of the host's", async () => {
     const declaring = '{ "presets": ["bash"], "tools": [{ "name": "scale_base", "kind": "reader" }] }\n';
     const s = await setup([
       call(WRITE_FILE, { path: "harness/agent/tools-spec.json", content: declaring }),
@@ -2324,7 +2324,7 @@ describe.concurrent("a Builder session", () => {
     ]);
     const built = await session(s.request, s, s.walled);
     expect(JSON.stringify(s.of(BUILD_CALL)[1])).toContain(
-      "the harness does not open: agent/tools-spec.json needs a description and parameters for scale_base",
+      "the harness does not open: custom tools in agent/tools-spec.json: no solve runs this any more",
     );
     expect(built).toMatchObject({ harness: null, changed: false });
     expect(s.ran).toEqual([]);
@@ -2971,7 +2971,7 @@ describe.concurrent("what a practice solve used", () => {
     expect(texts[2]).not.toContain(cue);
     expect(texts[3]).not.toContain(cue);
     expect(s.sent[0]).toContain("delivered/");
-    expect(readFileSync(join(s.home, "HARNESS.md"), "utf8")).toContain("`agent/tools-spec.json`");
+    expect(readFileSync(join(s.home, "HARNESS.md"), "utf8")).not.toContain("tools-spec.json");
   });
 });
 
@@ -3110,7 +3110,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
       "The harness opens.",
       "Programs: none.",
       "Guide: 1 line (13 B).",
-      "Opening overhead: ~4 tokens/turn (guide + tool schemas).",
+      "Opening overhead: ~4 tokens/turn (guide).",
     ]);
     expect(checked[1]?.text).toContain(compacted.trim());
     const paired = calls.findLast(({ tool: name }) => name === "practice")?.text;
@@ -3121,20 +3121,14 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     await expect(run()).rejects.toThrow("workspace is missing");
   }, 60_000);
 
-  it("starts a native tool on {} and a built helper of the same name on --help", async () => {
+  it("lists installed programs alongside built helpers from setup in check_harness", async () => {
     const s = await setup([call("check_harness", {}), finish], [], true);
     const tree = join(s.parent, ".toolchain");
-    writeFileSync(
-      join(tree, "bin", "engine"),
-      '#!/bin/sh\n[ "$1" = "{}" ] || exit 127\nexec "$ANA_TOOLCHAIN_BUILD/bin/engine" --help\n',
-    );
+    writeFileSync(join(tree, "bin", "engine"), '#!/bin/sh\nexec "$ANA_TOOLCHAIN_BUILD/bin/engine" --help\n');
     chmodSync(join(tree, "bin", "engine"), 0o755);
     writeFileSync(
       join(s.parent, "agent", "tools-spec.json"),
-      JSON.stringify({
-        presets: ["bash"],
-        tools: [{ name: "engine", description: "Run it.", parameters: {} }],
-      }),
+      JSON.stringify({ presets: ["bash"], tools: [] }),
     );
     const helper = String.raw`printf '#!/bin/sh\n[ "$1" = --help ] || exit 127\n' > "$ANA_TOOLCHAIN_BUILD/bin/engine"`;
     await withSetup(
@@ -3146,7 +3140,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     );
     const checked = s.of(BUILD_CALL)[0]?.text;
     expect(checked).toContain("The harness opens.");
-    expect(checked).toContain("Solver tools: engine. Definitions:");
+    expect(checked).not.toContain("Solver tools:");
     expect(checked).toContain("\nPrograms: engine, hello, aide.\n");
   }, 60_000);
 
@@ -3189,13 +3183,10 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
         call("bash", { command: "cat harness/agent/BUILT_AGENTS.md; ls harness/.toolchain/bin" }),
         call(WRITE_FILE, {
           path: "harness/agent/tools-spec.json",
-          content: JSON.stringify({
-            presets: ["bash"],
-            tools: [{ name: "greet", description: "Greet someone.", parameters: {} }],
-          }),
+          content: JSON.stringify({ presets: ["bash"], tools: [] }),
         }),
         call("check_harness", {}),
-        call("bash", { command: `"$ANA_TOOLCHAIN/bin/greet" '{}'` }),
+        call("bash", { command: '"$ANA_TOOLCHAIN/bin/greet"' }),
         call("bash", {
           command: String.raw`cp harness/.toolchain/env.sh env-save && printf 'echo one\necho no library$SOURCED\nexport SOURCED=1\nfalse\n' >> harness/.toolchain/env.sh && mv harness/.toolchain/bin/greet greet-save && printf '#!/bin/sh\n[ "$1$SOURCED" = "{}" ] && [ ! -e harness ] || exit 1\nexec ./missing-tool\n' > harness/.toolchain/bin/greet && chmod +x harness/.toolchain/bin/greet`,
         }),
@@ -3229,7 +3220,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     expect(calls[5]).toContain("installed-greeting");
     expect(calls[6]).toContain("harness/.toolchain/bin/named name your home");
     expect(calls[8]).toMatch(
-      /The harness opens\.\\nPrograms: greet, hello, real\.\\nLibraries: lib\/helper\.py, lib\/inspect\.py \(env\.sh auto-sourced\)\.\\nNo summary: greet, hello, real, module helper, module inspect\.\\nGuide: 2 lines \(\d+ B\)\.\\nOpening overhead: ~\d+ tokens\/turn \(guide \+ tool schemas\)\.\\nLibrary import faults: inspect: FileNotFoundError: \[Errno 2\] No such file or directory: 'public\/task\.json'\.\\nPractice and comparisons refuse it: it ties \.toolchain\/lib\/inspect\.py to this campaign\./u,
+      /The harness opens\.\\nPrograms: greet, hello, real\.\\nLibraries: lib\/helper\.py, lib\/inspect\.py \(env\.sh auto-sourced\)\.\\nNo summary: greet, hello, real, module helper, module inspect\.\\nGuide: 2 lines \(\d+ B\)\.\\nOpening overhead: ~\d+ tokens\/turn \(guide\)\.\\nLibrary import faults: inspect: FileNotFoundError: \[Errno 2\] No such file or directory: 'public\/task\.json'\.\\nPractice and comparisons refuse it: it ties \.toolchain\/lib\/inspect\.py to this campaign\./u,
     );
     expect(calls[8]).toMatch(/Digest: [0-9a-f]{8} \(0 practice solves on these exact bytes\)\./u);
     expect(calls[8]).not.toContain("Names a practice task id:");
@@ -3238,7 +3229,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
     expect(calls[10]).toContain("Successfully replaced 1 block(s)");
     expect(calls[11]).toContain("Always multiply before you record.");
     expect(calls[12]).toContain("greet");
-    expect(calls[14]).toContain("loaded on every turn");
+    expect(calls[14]).toContain("The harness opens.");
     expect(calls[15]).toContain("installed-greeting");
     expect(calls[17]).toContain("env.sh returned status 1 when sourced: no library.");
     expect(responses.join("\n")).not.toContain(CHECK);
@@ -3276,7 +3267,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
         install("offline-fetch", String.raw`#!/bin/sh\nuv run --with pandas python3 -c "print(1)"\n`),
         call("bash", {
           command:
-            'mkdir -p "$HOME/harness/.toolchain/lib" && printf \'json.loads("{}") # answer cohortSummary\\n\' > "$HOME/harness/.toolchain/lib/helper.py" && printf \'import base64\\n# DataFrame regression python3\\n\' > "$HOME/harness/.toolchain/lib/clean_mod.py" && printf \'#!/opt/homebrew/bin/python3\\n\' > "$HOME/harness/.toolchain/bin/plain" && ln -s nowhere "$HOME/harness/.toolchain/lib/gone.py" && printf \'Follow R1 and emit cohortSummary.\\n\' >> "$HOME/harness/agent/BUILT_AGENTS.md" && printf \'{"presets":["bash"],"tools":[{"name":"run","description":"Run helper.","parameters":{"mode":{"type":"string","description":"Mode"}}}]}\' > "$HOME/harness/agent/tools-spec.json"',
+            'mkdir -p "$HOME/harness/.toolchain/lib" && printf \'json.loads("{}") # answer cohortSummary\\n\' > "$HOME/harness/.toolchain/lib/helper.py" && printf \'import base64\\n# DataFrame regression python3\\n\' > "$HOME/harness/.toolchain/lib/clean_mod.py" && printf \'#!/opt/homebrew/bin/python3\\n\' > "$HOME/harness/.toolchain/bin/plain" && ln -s nowhere "$HOME/harness/.toolchain/lib/gone.py" && printf \'Follow R1 and emit cohortSummary.\\n\' >> "$HOME/harness/agent/BUILT_AGENTS.md" && printf \'{"presets":["bash"],"tools":[]}\' > "$HOME/harness/agent/tools-spec.json"',
         }),
         call("check_harness", {}),
         call("bash", {
@@ -3373,7 +3364,7 @@ describe.skipIf(!osIsolationSupport().ok)("a Builder session under the command w
       "Programs: none.",
       "Libraries: lib/one.py.",
       "Guide: 1 line (11 B).",
-      "Opening overhead: ~3 tokens/turn (guide + tool schemas).",
+      "Opening overhead: ~3 tokens/turn (guide).",
       "Advisory (non-blocking): guide names campaign rule ids (R1); keep BUILT_AGENTS.md portable to unseen domain tasks.",
     ]);
     expect(told(bare)).toEqual(["The harness opens.", "Programs: none.", "Guide: none."]);
@@ -4408,18 +4399,18 @@ describe("harness file checks and practice task mentions", () => {
     expect(failRow).not.toHaveProperty("standing");
   });
 
-  it("refuses a custom tool name over 45 characters in check_harness and practice alike", async () => {
-    const over45 = "a".repeat(46);
+  it("refuses custom native tools in check_harness and practice alike, and warns on early-exiting env.sh", async () => {
+    const custom = "custom_tool";
     const s = await setup(
       [
         call("bash", {
-          command: `mkdir -p "$HOME/harness/.toolchain/bin" && printf '#!/bin/sh\\necho ok\\n' > "$HOME/harness/.toolchain/bin/${over45}" && chmod +x "$HOME/harness/.toolchain/bin/${over45}"`,
+          command: `mkdir -p "$HOME/harness/.toolchain/bin" && printf '#!/bin/sh\\necho ok\\n' > "$HOME/harness/.toolchain/bin/${custom}" && chmod +x "$HOME/harness/.toolchain/bin/${custom}"`,
         }),
         call(WRITE_FILE, {
           path: "harness/agent/tools-spec.json",
           content: JSON.stringify({
             presets: ["bash"],
-            tools: [{ name: over45, description: "Too long for MCP.", parameters: {} }],
+            tools: [{ name: custom, description: "Retired native tool.", parameters: {} }],
           }),
         }),
         call("check_harness", {}),
@@ -4439,8 +4430,8 @@ describe("harness file checks and practice task mentions", () => {
     const [checked, renamed] = s.of(BUILD_CALL).filter(({ tool: name }) => name === "check_harness");
     const practised = s.of(BUILD_CALL).find(({ tool: name }) => name === "practice");
     expect(practised?.isError).toBe(true);
-    for (const needle of ["needs distinct tool names of at most 45 letters", over45])
-      for (const answer of [checked, practised]) expect(answer?.text).toContain(needle);
+    for (const answer of [checked, practised])
+      expect(answer?.text).toContain("custom tools in agent/tools-spec.json: no solve runs this any more");
     expect(renamed?.text).toContain("harness/.toolchain/env.sh exited early when sourced");
   });
 

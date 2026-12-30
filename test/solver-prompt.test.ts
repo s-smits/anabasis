@@ -316,16 +316,15 @@ describe("what a solve opens with", () => {
     expect(systemPrompt(TOLD)).not.toContain("Reference docs");
     const withDocs = systemPrompt({ ...TOLD, capabilities: caps({ docs: ["audit.md"] }) });
     expect(withDocs).toContain("Reference docs (`$ANA_HARNESS_DOCS`): `audit.md`.");
-    const regOnly = systemPrompt({
+    const venvOnly = systemPrompt({
       ...TOLD,
       capabilities: caps({
-        registered: true,
-        programs: ["native-tool", "pytest"],
+        programs: ["pytest"],
         programIndex: [],
         thirdPartyBins: [{ dir: "venv/bin/", count: 1 }],
       }),
     });
-    expect(regOnly).not.toContain("Programs on PATH");
-    expect(regOnly).toContain("Other executables on PATH: `venv/bin/` (1).");
+    expect(venvOnly).not.toContain("Programs on PATH");
+    expect(venvOnly).toContain("Other executables on PATH: `venv/bin/` (1).");
   });
 });

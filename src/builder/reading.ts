@@ -14,8 +14,8 @@ import type { Ending } from "../kernel/solve.ts";
 import type { MarkedAnswer, Solve, verdictsOf } from "../kernel/solves.ts";
 import { type Call, isHighToolErrorRate } from "../kernel/trace.ts";
 import { objectiveOf, scoresOf } from "../kernel/verify.ts";
-import { asNumber, asRecord, isNumber, isString } from "../meta/json-shape.ts";
-import { clockText, mean, plural, pushTo } from "../meta/text.ts";
+import { asRecord, isNumber, isString } from "../meta/json-shape.ts";
+import { clockText, mean, plural } from "../meta/text.ts";
 import { short } from "../campaign/admission.ts";
 import { judgeWeightsFor } from "../campaign/comparison.ts";
 import { tokensWritten } from "../campaign/summary.ts";
@@ -326,8 +326,6 @@ export function recordText(
 }
 
 const kb = (bytes: number) => `${(bytes / 1024).toFixed(1)} KB`;
-const ratioText = (fresh: number | null, old: number | null): string | null =>
-  fresh !== null && old !== null && old > 0 ? `x${(fresh / old).toFixed(2)}` : null;
 
 export function handworkDigest(input: {
   readonly judged: boolean;
@@ -418,139 +416,3 @@ export const moduleImportsOf = (
   modules: readonly string[],
 ): readonly (readonly [string, number])[] =>
   modules.map((mod) => [mod, works.filter((w) => w.importedModules.includes(mod)).length] as const);
-
-export function freshReadingSummary(input: {
-  readonly digest: string;
-  readonly contract: Contract;
-  readonly pairs: readonly {
-    readonly version: string;
-    readonly freshSolve: string;
-    readonly oldSolve: string;
-    readonly freshPassed: boolean;
-    readonly oldPassed: boolean;
-  }[];
-  readonly solves: ReadonlyMap<string, Solve>;
-  readonly verdicts: Verdicts;
-  readonly marks: ReadonlyMap<string, MarkedAnswer>;
-  readonly calls: ReadonlyMap<string, readonly Call[]>;
-  readonly programUsage: string | null;
-  readonly modules: readonly string[];
-  readonly unimportedOf: (direct: ReadonlySet<string>) => readonly string[];
-  readonly openTokenRatio: number | null;
-}): string {
-  const {
-    digest,
-    contract,
-    pairs,
-    solves,
-    verdicts,
-    marks,
-    calls,
-    programUsage,
-    modules,
-    unimportedOf,
-    openTokenRatio,
-  } = input;
-  const n = pairs.length;
-  const [freshValid, oldValid] = [
-    pairs.filter((p) => p.freshPassed).length,
-    pairs.filter((p) => p.oldPassed).length,
-  ];
-  const metric = (pick: (solve: Solve | undefined) => number | null) => {
-    const freshVals = pairs.map((p) => pick(solves.get(p.freshSolve))).filter(isNumber);
-    const oldVals = pairs.map((p) => pick(solves.get(p.oldSolve))).filter(isNumber);
-    return freshVals.length === n && oldVals.length === n ? ratioText(mean(freshVals), mean(oldVals)) : null;
-  };
-  const perTaskTok = pairs.flatMap((p) => {
-    const [f, o] = [
-      tokensWritten(solves.get(p.freshSolve)?.end ?? {}),
-      tokensWritten(solves.get(p.oldSolve)?.end ?? {}),
-    ];
-    return f !== null && o !== null && o > 0 ? [f / o] : [];
-  });
-  const tokRatio = metric((s) => tokensWritten(s?.end ?? {}));
-  const tokSpan =
-    perTaskTok.length > 0
-      ? ` (${Math.min(...perTaskTok).toFixed(2)} to ${Math.max(...perTaskTok).toFixed(2)})`
-      : "";
-  const timeRatio = metric((s) => asNumber(s?.end?.seconds));
-  const costRatio = metric((s) => asNumber(s?.end?.billed));
-  const freshWorks = pairs.map((p) => handworkOf(calls.get(p.freshSolve) ?? [], modules));
-  const oldWorks = pairs.map((p) => handworkOf(calls.get(p.oldSolve) ?? [], modules));
-  const handRatio = ratioText(
-    mean(freshWorks.map((w) => w.writtenBytes)),
-    mean(oldWorks.map((w) => w.writtenBytes)),
-  );
-  const modHits = moduleImportsOf(freshWorks, modules);
-  const modCounts = modHits.flatMap(([mod, hit]) =>
-    hit > 0 ? [`module ${mod} imported in ${String(hit)} of ${String(n)}`] : [],
-  );
-  const unimported = unimportedOf(new Set(modHits.flatMap(([mod, hit]) => (hit > 0 ? [mod] : []))));
-  const { judged, rule, scoreOf, read } = scoringOf(contract, { verdicts, marks });
-  const scored = pairs.filter((p) => read(p.freshSolve, p.freshPassed) && read(p.oldSolve, p.oldPassed));
-  const scoreLine =
-    rule === undefined || scored.length === 0
-      ? null
-      : (() => {
-          const diffs = scored.map((p) =>
-            differenceOf({
-              task: p.version,
-              old: [p.oldPassed],
-              fresh: [p.freshPassed],
-              objective: { ...rule, old: [scoreOf(p.oldSolve)], fresh: [scoreOf(p.freshSolve)] },
-            }),
-          );
-          const { wins, losses, ties } = testOf(diffs);
-          return `${judged ? "Marks" : "Code"} vs reference: ${String(wins)} ahead, ${String(losses)} behind, ${String(ties)} level.`;
-        })();
-  const stats = [
-    `valid ${String(freshValid)}/${String(n)} against ${String(oldValid)}/${String(n)}`,
-    tokRatio !== null && `tokens ${tokRatio}${tokSpan}`,
-    timeRatio !== null && `time ${timeRatio}`,
-    costRatio !== null && `cost ${costRatio}`,
-    !judged && handRatio !== null && `code by hand ${handRatio}`,
-    ...modCounts,
-    unimported.length > 0 && `modules not imported: ${unimported.join(", ")}`,
-  ].filter(isString);
-  return [
-    `Fresh reading of ${short(digest)} on ${plural(n, "task")} you had not seen, one solve per side:`,
-    `${stats.join("; ")}.${openTokenRatio === null ? "" : ` On open tasks the same harness wrote x${openTokenRatio.toFixed(2)} tokens.`}`,
-    programUsage,
-    scoreLine,
-    "These tasks are now open in shared/practice/.",
-  ]
-    .filter(isString)
-    .join("\n");
-}
-
-export function openTokenRatioOf(
-  openVersions: readonly string[],
-  practice: ReturnType<typeof practiceRecords>,
-  candidateDigest: string,
-  referenceDigest: string,
-  solves: ReadonlyMap<string, Solve>,
-): number | null {
-  const [cand, ref]: [number[], number[]] = [[], []];
-  for (const version of openVersions) {
-    const cSolves = practice.records.get(version)?.get(candidateDigest)?.solves ?? [];
-    const rSolves = practice.records.get(version)?.get(referenceDigest)?.solves ?? [];
-    const cMean = mean(cSolves.map((id) => tokensWritten(solves.get(id)?.end ?? {})).filter(isNumber));
-    const rMean = mean(rSolves.map((id) => tokensWritten(solves.get(id)?.end ?? {})).filter(isNumber));
-    if (cMean !== null && rMean !== null && rMean > 0) {
-      cand.push(cMean);
-      ref.push(rMean);
-    }
-  }
-  const [cm, rm] = [mean(cand), mean(ref)];
-  return cm !== null && rm !== null && rm > 0 ? cm / rm : null;
-}
-
-export function selectWholeSealedFamilies(sealed: readonly PracticeTask[], maxTasks: number): PracticeTask[] {
-  const byFamily = new Map<string, PracticeTask[]>();
-  for (const item of sealed) pushTo(byFamily, item.task.family.trim().toLowerCase(), item);
-  const chosen: PracticeTask[] = [];
-  for (const group of byFamily.values()) {
-    if (chosen.length + group.length <= maxTasks) chosen.push(...group);
-  }
-  return chosen;
-}

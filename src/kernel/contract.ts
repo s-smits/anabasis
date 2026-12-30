@@ -147,8 +147,3 @@ export const sharedContract = (contract: Contract) => {
   const unweighed = objective === undefined ? undefined : { ...objective, ...keyIfDefined("items", items) };
   return { ...shown, ...keyIfDefined("objective", unweighed) };
 };
-
-export const sharedContractHash = (contract: Contract): string => {
-  validateContractIdentity(contract);
-  return hashJsonValue(sharedContract(contract));
-};

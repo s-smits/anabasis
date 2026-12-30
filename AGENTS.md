@@ -52,9 +52,9 @@ Tie every change to a factor and a count (`question-and-factors.md`):
 
 ### Two sides and the isolation boundary
 
-**Shared.** The host publishes the public contract, resources and open released practice under read-only `shared/` for the Builder, the task-writing Examiner and the Practice Auditor. Each writes in its own workspace. `practiceSplit` seals part of each release by whole family until a one-shot `practice({ fresh: true })` opens it; the Examiner sees all released tasks. The host adds the operator’s brief, limits, budget and task counts.
+**Shared.** The host publishes the public contract, resources and released practice under read-only `shared/` for the Builder, the task-writing Examiner and the Practice Auditor. Each writes in its own workspace. The host adds the operator’s brief, limits, budget and task counts.
 
-**What the Builder reads.** From practice: outcomes, failure kinds, traces, tool use and paired signs, with coarse objective bands and handwork gaps where code alone scores. Where a marker reads the work, also the score, every point and the marker’s reason on the open practice it solved, and that family never returns. From held-out work: aggregates and tool use only, without function or task names. The Examiner sees per-task reference outcomes.
+**What the Builder reads.** From practice: outcomes, failure kinds, traces, tool use and paired signs, with coarse objective bands and handwork gaps where code alone scores. Where a marker reads the work, also the score, every point and the marker’s reason on the practice it solved, and that family never returns. From held-out work: aggregates and tool use only, without function or task names. The Examiner sees per-task reference outcomes.
 
 **The Auditor** is the exam’s adversary and holds a pen. It reviews a draft in full once, or again when its kinds of work change, and otherwise checks the repairs. Where scores run from 0 to 1 or a marker reads, the plain agent tries each new task once before registration (`src/campaign/room.ts`), and work it already does well goes back, except for a quarter of the draw, per writing session the lowest scores first. The Auditor then answers the tasks, attacks their keys and points and repairs small faults (`src/audit/batch.ts`). A task on which the plain agent fell short stays only once the Auditor has shown the error in its work, a repair only when the author’s answer still passes. Larger faults go back to the Examiner, who owns the request, its files and the scorer’s design.
 
@@ -68,7 +68,7 @@ Code and OS kernels own walls, limits, verification, pairing, swaps, weights, st
 
 1. **Facts, not targets or rituals.** Give seats facts in a positive tone, never a target such as a pass rate. Serve model families by effort (`docs/model-families.md`). A prompt edit is a reversible experiment.
 2. **Rigid OS walls, free workspaces.** Prefer home files and standard shell tools to wrappers. Hide only hidden values, credentials and other seats' files (`src/tools/command.ts`). The Builder may not name a task, copy its text or embed its answer. Its harness must run without this campaign: no campaign or home paths, nothing fetched during a solve (`src/builder/store.ts`).
-3. **Close gaming by structure.** Whole-family practice splits, `check_harness`, coarse bands, offline verification, the review of every draft and task, and points fixed before the solving need no nannies. The marker never sees which harness wrote an answer, nor another answer beside it.
+3. **Close gaming by structure.** `check_harness`, coarse bands, offline verification, the review of every draft and task, and points fixed before the solving need no nannies. The marker never sees which harness wrote an answer, nor another answer beside it.
 
 ## 3. The agents
 
@@ -113,7 +113,7 @@ The host freezes challenger and incumbent, registers newly written tasks and sol
 
 1. **Only held-out comparisons decide**, never practice, prose, reviews or tests.
 2. **Only the Examiner authors the exam.** The Auditor may repair a new task’s hidden values and points before registration. Practice feedback can question coverage or fairness. Never patch domain rules, checks, tasks, packs, kept harnesses or logs; fix cross-domain defects.
-3. **Only §1's inputs cross the wall.** With the same explicit messages and budget, perturbing hidden values, points, checks, `judge` criteria, marks or held-out winners must leave Builder and Solver messages byte-identical, apart from the points and marks of open practice the Builder solved and the tally of a `fresh` reading. Keep other Examiner messages private and test both directions of the boundary on seat PRs.
+3. **Only §1's inputs cross the wall.** With the same explicit messages and budget, perturbing hidden values, points, checks, `judge` criteria, marks or held-out winners must leave Builder and Solver messages byte-identical, apart from the points and marks of practice the Builder solved. Keep other Examiner messages private and test both directions of the boundary on seat PRs.
 4. **Pre-register terms before solving; never alter post hoc.** New work cannot enter a registered draw. Nobody repairs or withdraws a registered task.
 5. **Solve both arms afresh under identical conditions**, tools and web search included. No cached comparison solves.
 6. **Single rollouts are weak evidence**; label any single solve shown to an agent.

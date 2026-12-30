@@ -7,10 +7,9 @@ import { solveLines } from "../builder/tools.ts";
 import { short } from "../campaign/admission.ts";
 import { affords, flying, openingOf } from "../campaign/opening.ts";
 import { installedPrograms } from "../harness/programs.ts";
-import { type Contract, sharedContractHash } from "../kernel/contract.ts";
+import type { Contract } from "../kernel/contract.ts";
 import { append, CALL_KINDS, eventsOf, type LogEvent, readCompact } from "../kernel/log.ts";
 import { priceKey } from "../kernel/meter.ts";
-import { practiceSplit } from "../kernel/reports.ts";
 import { ended, passed, proposalsOf, type Ran, ranUnder } from "../kernel/solves.ts";
 import { taskSets } from "../kernel/task.ts";
 import { unfinished } from "../kernel/trace.ts";
@@ -324,7 +323,7 @@ export async function auditPractice(input: PracticeReview): Promise<void> {
   const earlier = eventsOf(events, "referee.turn").filter(({ event }) => event.data.reader === reader);
   const before = earlier.some(({ event }) => event.data.stopReason !== "error") ? earlier.length : 0;
   let kept = { offset: 0, paid: 0 };
-  const open = new Set(practiceSplit(events, sharedContractHash(input.contract)).open);
+  const open = new Set(taskSets(events).released);
   const solves = ended(ranUnder(events)).filter(
     (s) => s.under.side === "test" && open.has(s.under.task) && passed(s) !== null,
   );

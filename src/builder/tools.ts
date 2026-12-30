@@ -21,7 +21,7 @@ import {
   TRACE_KINDS,
 } from "../kernel/log.ts";
 import { checkCouldNotRun } from "../kernel/solve.ts";
-import { type Contract, hasJudge, sharedContractHash } from "../kernel/contract.ts";
+import { type Contract, hasJudge } from "../kernel/contract.ts";
 import {
   type Call,
   callList,
@@ -34,7 +34,7 @@ import {
 } from "../kernel/trace.ts";
 import { formatDeliveredFiles } from "../kernel/extract.ts";
 import { billedParts } from "../kernel/meter.ts";
-import { practiceRecords, practiceSplit } from "../kernel/reports.ts";
+import { practiceRecords } from "../kernel/reports.ts";
 import { releasedVersions, taskStates } from "../kernel/task.ts";
 import { addToSet, plural } from "../meta/text.ts";
 import { capturedJsonStringify } from "../meta/json-runtime.ts";
@@ -56,10 +56,8 @@ import {
   type HarnessSnapshot,
   lastPractice,
   practisedSnapshot,
-  programUsageLine,
   readSolveCalls,
   snapshot,
-  unimportedModules,
 } from "./store.ts";
 import { type ModePrompts, sandboxNotice, workingLine } from "./prompt.ts";
 import { DELIVERED, layDelivered } from "./delivered.ts";
@@ -67,13 +65,10 @@ import {
   againstOf,
   callsText,
   endingText,
-  freshReadingSummary,
   handworkDigest,
   measuredText,
-  openTokenRatioOf,
   pairedSummary,
   recordText,
-  selectWholeSealedFamilies,
   usedText,
 } from "./reading.ts";
 import type { BuildRequest, PracticeTask } from "./session.ts";
@@ -84,8 +79,6 @@ export interface Bench extends Freezing {
   readonly sharedDir: string;
   readonly modePrompts: ModePrompts;
   tasks: readonly PracticeTask[];
-  sealedTasks: readonly PracticeTask[];
-  readonly openSealed?: (opened: readonly PracticeTask[]) => void;
   reference: HarnessSnapshot;
   readonly parent: string;
   spent: number;
@@ -134,10 +127,9 @@ async function practise(bench: Bench, task: PracticeTask, kept: HarnessSnapshot,
       lines.push("The task leaves practice.");
     }
   }
-  const shown = bench.tasks.some(({ version }) => version === task.version);
   if (ending.outcome === "pass" && request.markPractice !== undefined)
     lines.push(
-      ...(await request.markPractice(task.version, { solve, shown }, kill).catch((error: unknown) => {
+      ...(await request.markPractice(task.version, solve, kill).catch((error: unknown) => {
         bench.faults.push(`${solve}: ${errorMessage(error)}`);
         return ["The marker gave no reading of this answer."];
       })),
@@ -218,33 +210,6 @@ function choosePracticeTasks(bench: Bench, requested: readonly string[]) {
   return chosen;
 }
 
-function chooseSealedTasks(bench: Bench): PracticeTask[] {
-  const asked = readCompact(bench.request.log, CALL_KINDS);
-  const states = taskStates(asked);
-  const eligible = bench.sealedTasks.filter(
-    ({ version }) => states.get(version) === "released" && !bench.faulty.has(version),
-  );
-  if (eligible.length === 0) {
-    throw new Error(
-      "no sealed practice tasks remain; practise on open task ids or compare to release a new batch",
-    );
-  }
-  const left = practiceLeft(bench, asked);
-  const maxTasks = Math.floor(left / 2);
-  if (maxTasks < 1) {
-    throw new Error(
-      `a fresh reading runs 1 solve per side and needs at least 2 practice solves; only ${String(left)} left`,
-    );
-  }
-  const chosen = selectWholeSealedFamilies(eligible, maxTasks);
-  if (chosen.length === 0) {
-    throw new Error(
-      `only ${plural(left, "practice solve")} left, not enough for one whole sealed family (2 solves per task)`,
-    );
-  }
-  return chosen;
-}
-
 export function solveLines(
   { log, contract }: { readonly log: string; readonly contract: Pick<Contract, "objective"> },
   events: readonly LogEvent[],
@@ -290,8 +255,7 @@ async function formatPracticeResults(
     [...(focused.records.get(version)?.values() ?? [])].flatMap(({ solves: ids }) => ids),
   );
   const calls = readSolveCalls(request.log, [...flat.map(({ solve }) => solve), ...openIds]);
-  const marks = new Map([...marksOf(events)].filter(([, { sealed }]) => !sealed));
-  const folded = { practice: focused, solves, verdicts: verdictsOf(events), marks };
+  const folded = { practice: focused, solves, verdicts: verdictsOf(events), marks: marksOf(events) };
   const last = new Map(flat.map(({ task }, at) => [task.version, at]));
   const programs = installedPrograms(ran.harness.toolTree);
   const modules = modulesOf(ran.dir).map(({ name: mod }) => mod);
@@ -349,142 +313,6 @@ function formatLeftLine(bench: Bench, events: readonly LogEvent[]): string {
       ? `Up to ${plural(after, "practice solve")} left at current shared campaign budget.`
       : `${plural(after, "practice solve")} left.`
     : "No practice solve is left: what you change from here on is measured without a solve having run it.";
-}
-
-function pairFreshResults(
-  bench: Bench,
-  events: readonly LogEvent[],
-  chosen: readonly PracticeTask[],
-  flat: readonly { readonly side: "fresh" | "old"; readonly result: Awaited<ReturnType<typeof practise>> }[],
-) {
-  const byTask = new Map<
-    string,
-    { fresh?: Awaited<ReturnType<typeof practise>>; old?: Awaited<ReturnType<typeof practise>> }
-  >();
-  for (const { side, result } of flat) {
-    const entry = byTask.get(result.task.version) ?? {};
-    entry[side] = result;
-    byTask.set(result.task.version, entry);
-  }
-  const states = taskStates(events);
-  const rulings = effectiveRulings(events);
-  const isScored = (solveId: string, ending: Parameters<typeof isExcludedRejection>[1]["ending"]) =>
-    (ending?.outcome === "pass" || ending?.outcome === "fail" || ending?.outcome === "flagged") &&
-    !isExcludedRejection(events, { id: solveId, ending }, rulings);
-  let skipped = 0;
-  const paired = chosen.flatMap((task) => {
-    const entry = byTask.get(task.version);
-    if (entry?.fresh === undefined || entry.old === undefined) return [];
-    if (
-      !isScored(entry.fresh.solve, entry.fresh.ending) ||
-      !isScored(entry.old.solve, entry.old.ending) ||
-      bench.faulty.has(task.version) ||
-      states.get(task.version) !== "released"
-    ) {
-      skipped += 1;
-      return [];
-    }
-    return [
-      {
-        task,
-        version: task.version,
-        freshSolve: entry.fresh.solve,
-        oldSolve: entry.old.solve,
-        freshPassed: entry.fresh.ending.outcome === "pass",
-        oldPassed: entry.old.ending.outcome === "pass",
-      },
-    ];
-  });
-  return { paired, skipped };
-}
-
-async function runFreshBatch(bench: Bench, ran: HarnessSnapshot, chosen: readonly PracticeTask[]) {
-  const { request } = bench;
-  const failed = new AbortController();
-  const kill = AbortSignal.any([bench.kill, failed.signal]);
-  const jobs = chosen.flatMap((task) => [
-    { task, side: "fresh" as const, kept: ran },
-    { task, side: "old" as const, kept: bench.reference },
-  ]);
-  bench.spent += jobs.length;
-  let [unstarted, active] = [0, 0];
-  let budgetStopped = false;
-  const capReached = () =>
-    request.campaign === undefined && active >= capRoom(request, readCompact(request.log, CALL_KINDS));
-  const done = await pooled(jobs, request.limits.concurrency, async ({ task, side, kept }) => {
-    try {
-      kill.throwIfAborted();
-      if (budgetStopped || capReached()) throw new BudgetExhausted();
-      active += 1;
-      try {
-        return [{ side, result: await practise(bench, task, kept, kill) }];
-      } finally {
-        active -= 1;
-      }
-    } catch (error: unknown) {
-      if (error instanceof BudgetExhausted) budgetStopped = true;
-      else if (error !== kill.reason) {
-        bench.fatal ??= asError(error);
-        failed.abort();
-      }
-      unstarted += 1;
-      return [];
-    }
-  });
-  if (bench.fatal !== null) throw new Error(PRACTICE_FAULT);
-  bench.spent -= unstarted;
-  const events = readCompact(request.log, CALL_KINDS);
-  const { paired, skipped } = pairFreshResults(bench, events, chosen, done.flat());
-  const verdicts = verdictsOf(events);
-  const solves = new Map(practiceRan(events).map((s) => [s.id, s]));
-  const calls = readSolveCalls(
-    request.log,
-    paired.flatMap((p) => [p.freshSolve, p.oldSolve]),
-  );
-  const openVersions = bench.tasks.map(({ version }) => version);
-  const practice = practiceRecords(events, ran.harness.digest, bench.reference.harness.digest);
-  const openTokenRatio = openTokenRatioOf(
-    openVersions,
-    practice,
-    ran.harness.digest,
-    bench.reference.harness.digest,
-    solves,
-  );
-  const programs = installedPrograms(ran.harness.toolTree);
-  const moduleList = modulesOf(ran.dir);
-  const modules = moduleList.map(({ name: mod }) => mod);
-  if (paired.length > 0) bench.openSealed?.(paired.map(({ task }) => task));
-  else layWork(bench);
-  const skippedLine =
-    skipped > 0 ? `${plural(skipped, "sealed task")} ended without a usable result and stayed sealed.` : "";
-  const summary =
-    paired.length === 0
-      ? skippedLine || "No sealed task completed both solves."
-      : [
-          freshReadingSummary({
-            digest: ran.harness.digest,
-            contract: request.contract,
-            pairs: paired,
-            solves,
-            verdicts,
-            marks: marksOf(events),
-            calls,
-            programUsage: programUsageLine(
-              paired.map((p) => calls.get(p.freshSolve) ?? []),
-              programs,
-              "Programs run",
-            ),
-            modules,
-            unimportedOf: (direct) => unimportedModules(ran.dir, moduleList, direct),
-            openTokenRatio,
-          }),
-          skippedLine,
-        ]
-          .filter(Boolean)
-          .join("\n");
-  const tail = `${formatLeftLine(bench, events)}${budgetStopped ? `\nCampaign budget exhausted before ${plural(unstarted, "remaining practice solve")} could start.` : ""}`;
-  if (budgetStopped) bench.halt.abort();
-  return `${summary}\n\n${tail}`;
 }
 
 export function layWork({ request: { log }, home, staged, tasks }: Bench): void {
@@ -559,42 +387,19 @@ export function practiceTool(bench: Bench): AgentTool {
   const { request } = bench;
   return tool({
     name: "practice",
-    description: `Run the solver on released tasks. Pass tasks:[...] for open practice, or fresh:true for a one-shot paired reading (1 solve per side, totals only) on sealed unseen tasks, which then open into shared/practice/. Broken harnesses spend nothing. Returns solve IDs for read_trace, cost, time, turns, calls, files, validity, tool use and how it was marked. A single solve is weak evidence. Each delivery lands in delivered/<task>/<name>/, and delivered/<task>/sides.json says which harness made it.`,
+    description: `Run the solver once on each released task you name. Broken harnesses spend nothing. Returns solve IDs for read_trace, cost, time, turns, calls, files, validity, tool use and how it was marked. A single solve is weak evidence. Each delivery lands in delivered/<task>/<name>/, and delivered/<task>/sides.json says which harness made it.`,
     parameters: Type.Object({
-      tasks: Type.Optional(
-        Type.Array(Type.String(), { minItems: 1, description: "Open practice task ids." }),
-      ),
+      tasks: Type.Array(Type.String(), { minItems: 1, description: "Practice task ids." }),
       under: Type.Optional(
         Type.Union([Type.Literal("harness"), Type.Literal("reference")], {
           description: "harness/ (default) or reference. If they match, reruns test repeatability.",
         }),
       ),
-      fresh: Type.Optional(
-        Type.Boolean({
-          description:
-            "Solve sealed unseen tasks (1 per side: working harness vs reference), return totals only, then open them.",
-        }),
-      ),
     }),
     execute: async (args) => {
-      const isFresh = args.fresh === true;
-      if (isFresh) {
-        if (args.tasks !== undefined || args.under === "reference") {
-          throw new Error("fresh: true takes no task ids and always compares harness/ against reference");
-        }
-        chooseSealedTasks(bench);
-      } else if (args.tasks === undefined || args.tasks.length === 0) {
-        throw new Error("name practice task ids in tasks, or pass fresh: true");
-      } else {
-        choosePracticeTasks(bench, args.tasks);
-      }
+      choosePracticeTasks(bench, args.tasks);
       const under = args.under ?? "harness";
       const ran = under === "reference" ? bench.reference : await snapshot(bench, bench.kill);
-      if (isFresh && ran.harness.digest === bench.reference.harness.digest) {
-        throw new Error(
-          "edit harness/ before calling practice({ fresh: true }): a fresh reading compares your working harness against the reference",
-        );
-      }
       const [queued, prior] = [bench.inFlight > 0, bench.practising];
       bench.inFlight += 1;
       // SAFETY: `steered` serializes inline-vs-steer handoff so `tail` never drops or duplicates results.
@@ -603,9 +408,7 @@ export function practiceTool(bench: Bench): AgentTool {
         .then(async () => {
           if (bench.fatal !== null) throw new Error(PRACTICE_FAULT);
           if (bench.note !== null || bench.kill.aborted) throw new Error("The session has ended.");
-          return isFresh
-            ? await runFreshBatch(bench, ran, chooseSealedTasks(bench))
-            : await runOpenBatch(bench, ran, under, args.tasks ?? []);
+          return await runOpenBatch(bench, ran, under, args.tasks);
         })
         .finally(() => {
           bench.inFlight -= 1;
@@ -649,16 +452,11 @@ export function traceTool(bench: Bench, listed?: ReadonlySet<string>): AgentTool
     execute: async (args) => {
       const versions = new Set(bench.tasks.map(({ version }) => version));
       const events = readCompact(bench.request.log, TRACE_KINDS);
-      const sealedSet = new Set([
-        ...bench.sealedTasks.map(({ version }) => version),
-        ...practiceSplit(events, sharedContractHash(bench.request.contract)).sealed,
-      ]);
       const ran = (
         listed === undefined ? practiceRan(events) : ranUnder(events).filter(({ id }) => listed.has(id))
       ).find(({ id }) => id === args.solve);
       if (
         ran === undefined ||
-        sealedSet.has(ran.under.task) ||
         (!versions.has(ran.under.task) &&
           !eventsOf(events, "task.state").some(({ event: { data } }) =>
             releasedVersions(data).includes(ran.under.task),

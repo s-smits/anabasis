@@ -14,20 +14,14 @@ import { compared, NO_LABELS } from "../src/campaign/comparison.ts";
 import { checkpoint, scoredSet } from "../src/campaign/round.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { scored } from "../src/kernel/compare.ts";
-import {
-  type Contract,
-  contractHash,
-  publicContractHash,
-  sharedContractHash,
-} from "../src/kernel/contract.ts";
-import { append, type EventKind, type LogEvent, read, readCompact, TRACE_KINDS } from "../src/kernel/log.ts";
+import { type Contract, contractHash, publicContractHash } from "../src/kernel/contract.ts";
+import { append, type EventKind, type LogEvent, read } from "../src/kernel/log.ts";
 import {
   freshPractice,
   headroomStatus,
   lastReports,
   pairsReported,
   poolOf,
-  practiceSplit,
   publicDraw,
 } from "../src/kernel/reports.ts";
 import { taskVersion } from "../src/kernel/task.ts";
@@ -46,7 +40,6 @@ import {
   keyIfDefined,
   keysIf,
   numberOf,
-  textOf,
 } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
@@ -248,7 +241,7 @@ async function reviewed(
     conventions: "",
     objective: { quantity: "loss", direction: "lower" },
   };
-  const bench = { tasks: [], sealedTasks: [], request: { log, contract } };
+  const bench = { tasks: [], request: { log, contract } };
   const review = async (signal = new AbortController().signal, last = "b-1") =>
     await auditPractice({
       log,
@@ -487,7 +480,7 @@ describe("the Practice Auditor", () => {
         conventions: "",
         objective: { quantity: "quality", direction: "higher" },
       };
-      const bench = { tasks: [], sealedTasks: [], request: { log, contract } };
+      const bench = { tasks: [], request: { log, contract } };
       try {
         await auditPractice({
           log,
@@ -572,7 +565,7 @@ describe("the Practice Auditor", () => {
       conventions: "",
       objective: { quantity: "loss", direction: "lower" },
     };
-    const bench = { tasks: [], sealedTasks: [], request: { log, contract } };
+    const bench = { tasks: [], request: { log, contract } };
     const callAudit = (
       fresh: string,
       opts: {
@@ -1803,166 +1796,10 @@ it("releases the same tasks after a comparison, whichever of them a ruling is st
   expect(after([], "check-defects").released).toEqual([]);
 });
 
-describe("sealed practice splits and bidirectional Rule 3 wall invariants", () => {
-  it("partitions active released tasks by whole family monotonically across every prefix and ignores hidden/point/mark perturbations", () => {
-    const buildLog = (hiddenSalt: string, markShare: number): { events: LogEvent[]; seed: string } => {
-      const contract: Contract = {
-        rules: [{ id: "R1", statement: "Deliver valid outputs." }],
-        scope: "office",
-        conventions: "",
-        objective: {
-          quantity: "quality",
-          direction: "higher",
-          scale: "unit",
-          items: [{ id: "judge", kind: "judge", weight: 1, criterion: `secret-${hiddenSalt}` }],
-        },
-      };
-      const seed = publicContractHash(contract);
-      const specs = [
-        ["a1", "fam-a"],
-        ["a2", "fam-a"],
-        ["b1", "fam-b"],
-        ["c1", "fam-c"],
-        ["d1", "fam-d"],
-        ["e1", "fam-e"],
-        ["f1", "fam-f"],
-        ["g1", "fam-g"],
-        ["h1", "fam-h"],
-      ] as const;
-      const versions = specs.map(([taskId, family]) => {
-        const task = {
-          taskId,
-          family,
-          ruleIds: ["R1"],
-          checks: "k1",
-          publicInput: { prompt: `Do ${taskId}` },
-          hidden: { key: hiddenSalt, deliverables: ["out.md"], points: [{ point: hiddenSalt, weight: 1 }] },
-        };
-        return { taskId, family, version: taskVersion(task), task };
-      });
-      const events: LogEvent[] = [
-        ...versions.flatMap(({ version, taskId, task }) => [
-          event("task.proposed", { version, taskId, task }),
-          event("task.gate", { version, gate: 1, outcome: "passed" }),
-        ]),
-        event("task.state", { versions: versions.slice(0, 6).map((v) => v.version), state: "released" }),
-        event("task.state", { versions: versions.slice(6).map((v) => v.version), state: "released" }),
-      ];
-      const firstSplit = practiceSplit(events, seed);
-      const sealedOne = firstSplit.sealed[0];
-      if (sealedOne === undefined) throw new Error("expected at least one sealed task");
-      const openOne = firstSplit.open[0];
-      if (openOne === undefined) throw new Error("expected at least one open task");
-      const addSolve = (solve: string, version: string, harness: string) => {
-        const cond = conditionOf(version, harness);
-        const cid = hashJsonValue(cond);
-        events.push(
-          event("condition.recorded", { id: cid, condition: requireJsonValue(cond) }),
-          event("solve.started", { solve, condition: cid }),
-          event("solve.finished", { solve, ending: { outcome: "pass" }, billed: 0.4 }),
-          event("referee.marks", { task: version, solve, share: markShare, marks: [] }),
-        );
-      };
-      addSolve("s-one", sealedOne, REFERENCE);
-      events.push(event("task.state", { version: openOne, state: "disputed" }));
-      addSolve("s-two", sealedOne, OTHER);
-      return { events, seed };
-    };
-
-    const first = buildLog("alpha", 0.25);
-    const perturbed = buildLog("omega-secret-999", 0.99);
-    expect(first.seed).toBe(perturbed.seed);
-
-    let priorOpen = new Set<string>();
-    const familyByVersion = new Map(
-      first.events
-        .filter((e) => e.kind === "task.proposed")
-        .map((e) => [textOf(e.data.version), textOf(asRecord(e.data.task)?.family)]),
-    );
-    for (let upTo = 0; upTo <= first.events.length; upTo += 1) {
-      const splitA = practiceSplit(first.events, first.seed, upTo);
-      const splitB = practiceSplit(perturbed.events, perturbed.seed, upTo);
-      expect(splitA.open.length).toBe(splitB.open.length);
-      expect(splitA.sealed.length).toBe(splitB.sealed.length);
-      const openSet = new Set(splitA.open);
-      const sealedSet = new Set(splitA.sealed);
-      for (const v of openSet) expect(sealedSet.has(v)).toBe(false);
-      for (const prev of priorOpen) expect(sealedSet.has(prev)).toBe(false);
-      if (upTo <= first.events.findIndex((e) => e.kind === "solve.started")) {
-        for (const fam of new Set(splitA.sealed.map((v) => familyByVersion.get(v)))) {
-          const inOpen = splitA.open.some((v) => familyByVersion.get(v) === fam);
-          expect(inOpen).toBe(false);
-        }
-      }
-      priorOpen = new Set([...priorOpen, ...openSet]);
-    }
-    const finalSplit = practiceSplit(first.events, first.seed);
-    expect(finalSplit.sealed.length).toBeLessThan(
-      practiceSplit(first.events, first.seed, first.events.length - 4).sealed.length,
-    );
-
-    const stillSealed = finalSplit.sealed[0] ?? "";
-    expect(stillSealed).not.toBe("");
-    const refCond = conditionOf(stillSealed, REFERENCE);
-    const candCond = conditionOf(stillSealed, OTHER);
-    const [refCid, candCid] = [hashJsonValue(refCond), hashJsonValue(candCond)];
-    const withExcluded: LogEvent[] = [
-      ...first.events,
-      {
-        at: "2026-12-27T00:00:00.000Z",
-        kind: "condition.recorded",
-        data: { id: refCid, condition: requireJsonValue(refCond) },
-      },
-      {
-        at: "2026-12-27T00:00:00.000Z",
-        kind: "condition.recorded",
-        data: { id: candCid, condition: requireJsonValue(candCond) },
-      },
-      {
-        at: "2026-12-27T00:00:00.000Z",
-        kind: "solve.started",
-        data: { solve: "s-ex-ref", condition: refCid },
-      },
-      {
-        at: "2026-12-27T00:00:00.000Z",
-        kind: "solve.finished",
-        data: { solve: "s-ex-ref", ending: { outcome: "pass" }, billed: 0.4 },
-      },
-      {
-        at: "2026-12-27T00:00:00.000Z",
-        kind: "solve.started",
-        data: { solve: "s-ex-cand", condition: candCid },
-      },
-      {
-        at: "2026-12-27T00:00:00.000Z",
-        kind: "solve.finished",
-        data: { solve: "s-ex-cand", ending: { outcome: "fail", kind: "rejected" }, billed: 0.4 },
-      },
-    ];
-    expect(practiceSplit(withExcluded, first.seed).sealed).toContain(stillSealed);
-    const withUnclear: LogEvent[] = [
-      ...withExcluded,
-      {
-        at: "2026-12-27T00:00:00.000Z",
-        kind: "referee.finding",
-        data: { solve: "s-ex-cand", ruling: "unclear" },
-      },
-    ];
-    expect(practiceSplit(withUnclear, first.seed).sealed).toContain(stillSealed);
-    const withSolverFail: LogEvent[] = [
-      ...withExcluded,
-      {
-        at: "2026-12-27T00:00:00.000Z",
-        kind: "referee.finding",
-        data: { solve: "s-ex-cand", ruling: "solver-fail" },
-      },
-    ];
-    expect(practiceSplit(withSolverFail, first.seed).open).toContain(stillSealed);
-  });
-
-  it("keeps the Practice Auditor blind to sealed released tasks, hidden values and marks", async () => {
+describe("the Practice Auditor and the Rule 3 wall", () => {
+  it("keeps the Practice Auditor blind to the hidden values and marks of released tasks", async () => {
     const reviewWith = async (opts: { readonly secret: string; readonly leakWork?: boolean }) => {
-      const dir = mkdtempSync(join(tmpdir(), "ana-wall-sealed-"));
+      const dir = mkdtempSync(join(tmpdir(), "ana-wall-audit-"));
       const [log, sharedDir] = [join(dir, "log.jsonl"), join(dir, "shared")];
       for (const sub of ["shared/practice", "states/h1", "states/h2/agent", "states/h2/.toolchain/bin"]) {
         mkdirSync(join(dir, sub), { recursive: true });
@@ -1987,7 +1824,6 @@ describe("sealed practice splits and bidirectional Rule 3 wall invariants", () =
           ],
         },
       };
-      const seed = sharedContractHash(contract);
       const versions = ["t1", "t2", "t3", "t4"].map((id) => {
         const task = {
           taskId: id,
@@ -2010,14 +1846,8 @@ describe("sealed practice splits and bidirectional Rule 3 wall invariants", () =
         starter: REFERENCE,
         reading: "no-step",
       });
-      const split = practiceSplit(readCompact(log, null), seed);
-      expect(split).toEqual(practiceSplit(readCompact(log, TRACE_KINDS), seed));
-      const sealedVersion = split.sealed[0] ?? "";
-      for (const { id, version } of versions) {
-        if (split.open.includes(version)) {
-          writeFileSync(join(sharedDir, "practice", `${id}.json`), JSON.stringify({ taskId: id }));
-        }
-      }
+      for (const { id } of versions)
+        writeFileSync(join(sharedDir, "practice", `${id}.json`), JSON.stringify({ taskId: id }));
       for (const { id, version } of versions) {
         const condRef = conditionOf(version, REFERENCE);
         const condCand = conditionOf(version, OTHER);
@@ -2039,7 +1869,7 @@ describe("sealed practice splits and bidirectional Rule 3 wall invariants", () =
         return null;
       };
       const reviewer = scriptedModel([{ wait: capture }]);
-      const bench = { tasks: [], sealedTasks: [], request: { log, contract } };
+      const bench = { tasks: [], request: { log, contract } };
       await auditPractice({
         log,
         repoRoot: join(import.meta.dir, ".."),
@@ -2055,16 +1885,14 @@ describe("sealed practice splits and bidirectional Rule 3 wall invariants", () =
         reviewer: { ...reviewer, effort: "medium", wallSeconds: 30, sleep: async () => undefined },
       });
       rmSync(dir, { recursive: true, force: true });
-      return { seen, sealedId: versions.find((v) => v.version === sealedVersion)?.id ?? "" };
+      return seen;
     };
 
     const a = await reviewWith({ secret: "SECRET-ONE" });
     const b = await reviewWith({ secret: "SECRET-TWO", leakWork: true });
-    expect(a.sealedId).not.toBe("");
-    expect(a.sealedId).toBe(b.sealedId);
-    expect(a.seen).toContain("4 tasks released");
-    expect(a.seen).not.toContain(`task ${a.sealedId}`);
-    expect(`${a.seen}${b.seen}`).not.toMatch(/SECRET-(?:ONE|TWO)/u);
-    expect(a.seen).toBe(b.seen);
+    expect(a).toContain("4 tasks released");
+    for (const id of ["t1", "t2", "t3", "t4"]) expect(a).toContain(`task ${id}`);
+    expect(`${a}${b}`).not.toMatch(/SECRET-(?:ONE|TWO)/u);
+    expect(a).toBe(b);
   });
 });

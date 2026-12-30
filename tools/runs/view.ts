@@ -253,16 +253,14 @@ export function examSupply(events: readonly LogEvent[]) {
 const readyToCompare = (events: readonly LogEvent[]): boolean => {
   const [plan, supply] = [planOn(events), supplyOf(events)];
   return (
-    eventsOf(events, "checker.read").length > 0 &&
     supply.held >= poweredFloor(plan.wanted.level, Math.min(plan.wanted.target, SIZE.tasks)) &&
     refusals(supply, compareRequestOf(plan)).length === 0
   );
 };
 
-function readySince(events: readonly LogEvent[], end: number): number {
+function readySince(events: readonly LogEvent[]): number {
   let since = -1;
-  if (!readyToCompare(events.slice(0, end))) return since;
-  for (const { index } of eventsOf(events, SUPPLY_KINDS, end - 1).toReversed()) {
+  for (const { index } of eventsOf(events, SUPPLY_KINDS).toReversed()) {
     if (!readyToCompare(events.slice(0, index + 1))) return since;
     since = index;
   }
@@ -272,7 +270,7 @@ function readySince(events: readonly LogEvent[], end: number): number {
 export function firstComparisonDelay(events: readonly LogEvent[]) {
   const first = eventsOf(events, "comparison.started")[0]?.index ?? -1;
   const limit = first === -1 ? events.length : first;
-  let index = readySince(events, limit);
+  let index = readySince(events.slice(0, limit));
   if (index === -1) return null;
   const openExam = eventsOf(events, "exam.started", index).at(-1);
   const examId = openExam?.event.data.session;

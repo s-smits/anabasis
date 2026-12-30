@@ -526,6 +526,18 @@ describe("firstComparisonDelay", () => {
     expect(firstComparisonDelay(raised(4))).toBeNull();
     expect(firstComparisonDelay(raised(5))?.hours).toBeCloseTo(10 / 60, 2);
 
+    const capped = (dollars: number) => [
+      logged(at(0), "campaign.opened" as const, {
+        terms: { level: "0.02" },
+        budget: { dollars, reserve: 3 },
+      }),
+      logged(at(1), "solve.started" as const, { solve: "s-1", task: "ex-1", condition: "c" }),
+      logged(at(1), "solve.finished" as const, { solve: "s-1", ending: { outcome: "pass" }, billed: 2 }),
+      ...trueHoldOff.slice(1),
+    ];
+    expect(firstComparisonDelay(capped(40))).toBeNull();
+    expect(firstComparisonDelay(capped(400))?.long).toBe(true);
+
     const lateSetting = [
       ...build(
         undefined,

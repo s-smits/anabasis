@@ -864,41 +864,15 @@ describe("a session that writes tasks", () => {
     expect(said[2]).toStartWith("x-1-001");
   });
 
-  it("hands back new kinds of work below rung 3 unchecked and uncounted, and takes any rung on practised ones", async () => {
+  it("takes every rung of the scale, keeps the forecast out of the task and refuses an unformed one", async () => {
     const s = seat("write", []);
-    let checked = 0;
-    const counted: Verifier = async (...given) => {
-      checked += 1;
-      return verify(...given);
-    };
-    const mode = writing({ ...s.request, verify: counted }, undefined);
+    const mode = writing(s.request, undefined);
     const update = toolOf(mode);
-    const on = (rung: number, base: number, family = "fixture") => ({
-      ...proving(base),
-      family,
-      aim: { ...AIM, rung },
-    });
-    const low = JSON.stringify(
-      (await invoke(update, "low", { add: [0, 1, 2].map((rung) => on(rung, rung)) })).output,
-    );
-    for (const rung of [0, 1, 2]) expect(low).toContain(`fixture: rung ${String(rung)} is too low`);
-    expect([checked, mode.counted().proposed, s.of(PROPOSED).length]).toEqual([0, 0, 0]);
-    await invoke(update, "same", { add: [on(3, 4), on(7, 5)] });
-    expect(mode.counted()).toMatchObject({ proposed: 2, refused: [] });
-    expect(s.of(PROPOSED).map(({ aim }) => aim)).toEqual([
-      { ...AIM, rung: 3 },
-      { ...AIM, rung: 7 },
-    ]);
-    for (const task of s.of(PROPOSED)) expect(JSON.stringify(task.task)).not.toContain(AIM.slip);
-    append(s.log, PROPOSED, {
-      version: "v-prac",
-      taskId: "t-prac",
-      task: { taskId: "t-prac", family: "practised", publicInput: posed(30), hidden: null },
-    });
-    append(s.log, TASK_ADMISSION, { version: "v-prac", gate: 1, outcome: "passed" });
-    append(s.log, "task.state", { version: "v-prac", state: "released" });
-    await invoke(update, "back", { add: [on(0, 8, " Practised ")] });
+    const rungs = [0, 3, 7];
+    await invoke(update, "same", { add: rungs.map((rung) => ({ ...proving(rung), aim: { ...AIM, rung } })) });
     expect(mode.counted()).toMatchObject({ proposed: 3, refused: [] });
+    expect(s.of(PROPOSED).map(({ aim }) => aim)).toEqual(rungs.map((rung) => ({ ...AIM, rung })));
+    for (const task of s.of(PROPOSED)) expect(JSON.stringify(task.task)).not.toContain(AIM.slip);
     const unfit: readonly JsonObject[] = [{}, { rung: 5 }, { rung: 8, slip: "x" }, { rung: 5, slip: " " }];
     for (const aim of unfit)
       expect((): unknown =>

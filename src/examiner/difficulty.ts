@@ -10,7 +10,6 @@ const RUNGS = [
   "a whole commission for several readers, whose parts stand on rungs 3 to 5 and rest on one another, so that a late finding has to travel back through every file, figure and sentence",
   "more than a specialist's usual assignment: all of this in a plan that must hold in cases the recipient has yet to face, where goals pull apart and one omission reverses the advice",
 ] as const;
-const LEAST = 3;
 const TOP = RUNGS.length - 1;
 
 export const AIM = Type.Object(
@@ -26,7 +25,7 @@ export const AIM = Type.Object(
 );
 export type Aim = Static<typeof AIM>;
 
-export const DIFFICULTY_SCALE = `The plain agent is an able analyst with a shell, and it knows this field as well as you do. It opens every file, looks for every flaw that has a name and checks its own sums, so it sees through rungs 0 to 2 in its first pass, however many files they fill. Start on rungs ${String(LEAST)} and ${String(LEAST + 1)}, where an able analyst has to judge how much, and where good and poor judgement both leave a tidy file behind. The host hands back a new kind of work below rung ${String(LEAST)}. The rungs above are for a world in which the plain agent has already fallen short. A catch that one table gives away is no such rung: the plain agent finds it, however well it is hidden.
+export const DIFFICULTY_SCALE = `The plain agent is an able analyst with a shell, and it knows this field as well as you do. It opens every file, looks for every flaw that has a name and checks its own sums, so it sees through rungs 0 to 2 in its first pass, however many files they fill. Its first real choices come on rungs 3 and 4, where an able analyst has to judge how much, and where good and poor judgement both leave a tidy file behind. The rungs above are for a world in which it has already fallen short. A catch that one table gives away belongs to none of these: it finds that, however well it is hidden.
 
 ${RUNGS.map((rung, at) => `- ${String(at)}: ${rung}`).join("\n")}
 
@@ -39,18 +38,13 @@ Examples (rung 1 -> 3 -> 6):
 - Exhibition loan. A crate valued twice -> insurance per route, where some routes have two incidents on record and some have none, and none is not the same as safe -> routes, climate limits, insurance and lender terms that still agree when one lender withdraws.`;
 
 export const RESULTS =
-  "A try takes minutes, and you hear your forecast again beside what happened. That is how you learn where this solver really stops, so hand tasks in one by one and let each result shape the next! Hand a task in as soon as your three routes agree with your forecast: most tasks go back, and only one on which the plain agent falls short has earned a longer check of its key.";
+  "A try takes minutes, and you hear your forecast again beside what happened. That is how you learn where this solver really stops, so hand tasks in one by one and let each result shape the next! Most tasks go back, and only one on which the plain agent falls short has earned a longer check of its key.";
 
 export const CLIMB =
   "What did it test without being told? That catch is spent, and a better hidden one goes the same way. Set a decision that turns on how much, in this world or another.";
 
 export const SOUND_ROOM =
-  "Now see whether the gap is real, before you build on it. Find the step at which it went wrong. Let the program that wrote the files, unchanged, write a dozen fresh sets. On each, reach an answer by its method, by yours and by a second sound one, and let the process itself decide which served the recipient best. On average the sound ones come out nearly the same and its own clearly worse. Where your figures gather away from those you put in, mend your method, never the seed or the payoffs. Where its method does as well on average, or the files allow its figure as well as yours, the gap lies in your key: remove the task, or mend it and hand it in again. Make each point as wide as the sound methods differ over those sets.";
-
-export const tooLow = ({ rung }: Aim): string | null =>
-  rung < LEAST
-    ? `rung ${String(rung)} is too low for a new kind of work: ${RUNGS[rung] ?? ""}. Start on rung ${String(LEAST)} or higher.`
-    : null;
+  "Now see whether the gap is real, before you build on it. Find the step at which it went wrong, and see what the public files say about that step. Then reach the plan by a second sound method. Where the files allow its figure as well as yours, or that second method sides with it, the gap lies in your key: remove the task, or mend it and hand it in again. Make each point as wide as the sound methods differ.";
 
 export const forecast = ({ rung, slip }: Aim): string =>
   `You put it on rung ${String(rung)} (${RUNGS[rung] ?? ""}) and expected: ${slip}`;

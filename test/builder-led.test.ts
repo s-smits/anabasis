@@ -2240,7 +2240,7 @@ describe.concurrent("a campaign's endings", () => {
     expect(of(name, "build.turn")).toEqual([]);
   });
 
-  it("has the reference try the open tasks first only where the budget holds a solve for each", async () => {
+  it("has the reference try the practice tasks first only where the budget holds a solve for each", async () => {
     const tried = async (stem: string, dollars: number) => {
       const name = `${STEM}-first-practice-${stem}`;
       await harnessBuilder([...seeded(name), ...FLAGS, "--budget", String(dollars), "--reserve", "1"], {
@@ -2305,7 +2305,7 @@ describe.concurrent("a campaign's endings", () => {
     expect(resumed).toMatchObject({ move: "end", ending: "finished" });
     expect(isAblationPaused(logOf(name))).toBe(false);
     expect(practised()).toEqual(baseline);
-    expect(history.split("The reference has tried each open task once for you")).toHaveLength(2);
+    expect(history.split("The reference has tried each practice task once for you")).toHaveLength(2);
     expect(history).toContain("Ablation edit 1");
     expect(history).toContain("Ablation edit 2");
     expect(history).not.toContain("Ablation edit 3");

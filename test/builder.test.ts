@@ -4653,7 +4653,7 @@ describe("harness file checks and practice task mentions", () => {
     ]);
     expect(marksRead?.filter((line) => codeRead?.includes(line) !== true)).toEqual([]);
     expect(digestFor(false, s.digest, versions.slice(0, 1))?.slice(0, 3)).toEqual([
-      expect.stringMatching(/^How the reference Solver worked on open tasks/u),
+      expect.stringMatching(/^How the reference Solver worked on practice tasks/u),
       expect.stringMatching(/^- code written: \d+\.\d KB a solve$/u),
       "- failed calls: 0 of 3",
     ]);

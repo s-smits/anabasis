@@ -394,8 +394,8 @@ export function handworkDigest(input: {
   ];
   const head =
     cand.length > 0
-      ? `How the Solver worked on open tasks (harness: ${plural(cand.length, "solve")}, reference: ${String(ref.length)}):`
-      : `How the reference Solver worked on open tasks (${plural(ref.length, "solve")}):`;
+      ? `How the Solver worked on practice tasks (harness: ${plural(cand.length, "solve")}, reference: ${String(ref.length)}):`
+      : `How the reference Solver worked on practice tasks (${plural(ref.length, "solve")}):`;
   return [
     head,
     !judged &&

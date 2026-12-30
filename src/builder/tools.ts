@@ -377,7 +377,7 @@ export async function referenceWork(bench: Bench): Promise<string> {
   if (asked.length > practiceLeft(bench, events)) return "";
   try {
     const results = await bench.within(() => runOpenBatch(bench, bench.reference, "reference", asked));
-    return `The reference has tried each open task once for you, and its work lies in ${DELIVERED}/:\n${results}`;
+    return `The reference has tried each practice task once for you, and its work lies in ${DELIVERED}/:\n${results}`;
   } catch (error) {
     throw bench.fatal ?? error;
   }
@@ -387,7 +387,7 @@ export function practiceTool(bench: Bench): AgentTool {
   const { request } = bench;
   return tool({
     name: "practice",
-    description: `Run the solver once on each released task you name. Broken harnesses spend nothing. Returns solve IDs for read_trace, cost, time, turns, calls, files, validity, tool use and how it was marked. A single solve is weak evidence. Each delivery lands in delivered/<task>/<name>/, and delivered/<task>/sides.json says which harness made it.`,
+    description: `Run the solver on the practice tasks you name, one solve each. Name a task again in a later call to see whether a result returns. Broken harnesses spend nothing. Returns solve IDs for read_trace, cost, time, turns, calls, files, validity, tool use and how it was marked. A single solve is weak evidence. Each delivery lands in delivered/<task>/<name>/, and delivered/<task>/sides.json says which harness made it.`,
     parameters: Type.Object({
       tasks: Type.Array(Type.String(), { minItems: 1, description: "Practice task ids." }),
       under: Type.Optional(

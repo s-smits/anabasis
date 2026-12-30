@@ -13,8 +13,7 @@ reference, and a coarse band against the author only where code alone scores. Ex
 allow reconstruction of hidden values. Where a marker reads the work, the host marks each valid practice
 answer as a comparison would (`markPractice`), and the Builder reads the score, every point, whether it
 was met and why. Nothing is left to protect in that kind of work, so it closes: `update_taskset` refuses
-another task of it, and a waiting one leaves the pool (`shownFamiliesOf`). A `fresh` reading marks sealed tasks too and gives the tally
-alone. Held-out feedback stays one tally, never which tasks a candidate won. The split
+another task of it, and a waiting one leaves the pool (`shownFamiliesOf`). Held-out feedback stays one tally, never which tasks a candidate won. The split
 into practised and new kinds is for the operator, because it changes with the task that was won.
 
 The Examiner has no channel to the Builder. Older versions offered one, and the five campaigns read
@@ -29,5 +28,5 @@ Treat a message as advice, never as a ruling.
 
 Hold message text and budget fixed in Rule 3 tests. Varying a hidden value, check, Judge criterion
 or held-out winner must leave every Builder and Solver message byte-identical, apart from the points and
-marks of open practice that the Builder solved and the tally of a `fresh` reading. The Solver receives
+marks of practice that the Builder solved. The Solver receives
 no direct hints. See `test/builder-led.test.ts`, `test/builder.test.ts` and `test/wall-practice.test.ts`.

@@ -25,7 +25,6 @@ import { capturedJsonStringify } from "../meta/json-runtime.ts";
 import { asRecord, asString, isString, keyIfDefined, numberOf } from "../meta/json-shape.ts";
 import { dirname, join } from "../meta/path.ts";
 import { errorMessage } from "../meta/process.ts";
-import { plural } from "../meta/text.ts";
 import type { AuditFinding, AuditorConfig } from "../audit/auditor.ts";
 import type { TaskReview } from "../audit/batch.ts";
 import type { TaskTrial } from "../campaign/room.ts";
@@ -103,7 +102,6 @@ export interface BuildRequest {
   readonly reference: string;
   readonly states: string;
   readonly tasks: readonly PracticeTask[];
-  readonly sealedTasks?: readonly PracticeTask[] | undefined;
   readonly contract: Contract;
   readonly resources: readonly PublicResource[];
   readonly model: Model<Api>;
@@ -123,12 +121,7 @@ export interface BuildRequest {
     kill: AbortSignal,
   ) => Promise<Practised>;
   readonly markPractice?:
-    | ((
-        version: string,
-        asked: { readonly solve: string; readonly shown: boolean },
-        kill: AbortSignal,
-      ) => Promise<readonly string[]>)
-    | undefined;
+    ((version: string, solve: string, kill: AbortSignal) => Promise<readonly string[]>) | undefined;
   readonly practiceReviewer?: AuditorConfig | undefined;
   readonly tryTask?: TaskTrial | undefined;
   readonly reviewTasks?: TaskReview | undefined;
@@ -232,19 +225,6 @@ async function makeBench(request: BuildRequest, parent: string, began: number, s
     request,
     modePrompts: MODE_PROMPTS[request.campaign === undefined ? "host" : "builder"],
     tasks: request.tasks,
-    sealedTasks: request.sealedTasks ?? [],
-    openSealed: (opened) => {
-      if (opened.length === 0) return;
-      const openedSet = new Set(opened.map(({ version }) => version));
-      const nextTasks = [
-        ...bench.tasks,
-        ...opened.filter((t) => !bench.tasks.some((o) => o.version === t.version)),
-      ];
-      layPractice({ home: bench.home, sharedDir: bench.sharedDir, tasks: nextTasks }, bench.tasks);
-      bench.tasks = nextTasks;
-      bench.sealedTasks = bench.sealedTasks.filter(({ version }) => !openedSet.has(version));
-      layWork(bench);
-    },
     reference,
     home,
     staged,
@@ -297,9 +277,7 @@ export async function session(
     throw new Error("This campaign already opened its Builder conversation. The host cannot start another.");
   }
   const states = taskStates(before);
-  const exam = [...request.tasks, ...(request.sealedTasks ?? [])].find(
-    ({ version }) => states.get(version) !== "released",
-  );
+  const exam = request.tasks.find(({ version }) => states.get(version) !== "released");
   if (exam !== undefined) {
     throw new Error(
       `task ${exam.task.taskId} is ${states.get(exam.version) ?? "not proposed"}, and a Builder practises on released tasks only`,
@@ -395,14 +373,7 @@ export async function openingFor(bench: Bench, preview?: Room): Promise<string> 
   );
   return firstMessage(
     request.contract,
-    [
-      ...listedPractice(recorded, bench.tasks, practice, request.contract),
-      ...(bench.sealedTasks.length === 0
-        ? []
-        : [
-            `(${plural(bench.sealedTasks.length, "sealed unseen task")} available via practice({ fresh: true }) — 1 solve per side, totals only, then opens into shared/practice/)`,
-          ]),
-    ],
+    listedPractice(recorded, bench.tasks, practice, request.contract),
     {
       ...request.limits,
       practiceSolves: room.practiceLeft,

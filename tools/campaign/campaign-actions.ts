@@ -35,7 +35,6 @@ import { besideBuild, CRASHES_IN_A_ROW, nextAction } from "#src/campaign/schedul
 import { campaignOf, isTalliedComparison } from "#src/campaign/summary.ts";
 import { conversing, examine } from "#src/examiner/session.ts";
 import { openHarness } from "#src/harness/programs.ts";
-import { sharedContractHash } from "#src/kernel/contract.ts";
 import {
   append,
   CALL_KINDS,
@@ -90,7 +89,6 @@ import {
   runCheckpoint,
   type Seated,
   solved,
-  splitReleasedPractice,
   tryingBeside,
 } from "./round.ts";
 
@@ -172,15 +170,10 @@ function syncExamShared(c: CampaignContext, events: readonly LogEvent[]): string
 async function refreshCampaign(c: CampaignContext, b: Bench): Promise<void> {
   const { campaign } = c;
   const events = readCompact(campaign.log, TRACE_KINDS);
-  const { open: tasks, sealed } = splitReleasedPractice(
-    events,
-    packaged(campaign),
-    sharedContractHash(campaign.contract),
-  );
+  const tasks = releasedPractice(events, packaged(campaign));
   layPractice({ home: b.home, sharedDir: b.sharedDir, tasks }, b.tasks);
   syncExamShared(c, events);
   b.tasks = tasks;
-  b.sealedTasks = sealed;
   const { dir } = await resolveCheckpoint(campaign, "--reference", REFERENCE);
   b.reference = { dir, harness: await openHarness(dir) };
   seedSavedHarnesses(b.home, b.request.states, events, b.parent);
@@ -442,14 +435,9 @@ async function settleCompare(c: CampaignContext, b: Bench, id: string) {
   const fmt = (e: number, n: number) =>
     n === 0 ? "0/0" : `${String(e)}/${String(n)} (${String(Math.round((100 * e) / n))}%)`;
   const promoted = await applyPendingPromotions(c, b);
-  let practiceNote: string | null = null;
   const released = await releasePendingPractice(c, `comparison ${id} reported`, b);
   await refreshCampaign(c, b);
-  if (released)
-    practiceNote =
-      b.sealedTasks.length > 0
-        ? `New practice tasks from this comparison were released (${String(b.tasks.length)} open in shared/practice/, ${String(b.sealedTasks.length)} sealed for practice({ fresh: true })).`
-        : "New practice tasks from this comparison are in shared/practice/.";
+  const practiceNote = released ? "New practice tasks from this comparison are in shared/practice/." : null;
   checkAblationPause(c.log, c.values);
   if (!pausedAt(c)) await review(c, b, "after");
   keepSupplied(c, b);

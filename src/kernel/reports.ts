@@ -488,60 +488,6 @@ export function freshPractice(events: readonly LogEvent[], practice: number): st
   return taskSets(events).held.filter((version) => due.has(version));
 }
 
-const MAX_SEALED_PER_RELEASE = 6;
-
-export function practiceSplit(
-  events: readonly LogEvent[],
-  seed: string,
-  upTo = events.length,
-): { readonly open: readonly string[]; readonly sealed: readonly string[] } {
-  const active = new Set(taskSets(events, upTo).released);
-  if (active.size === 0) return { open: [], sealed: [] };
-  const families = familiesOf(events);
-  const initiallySealed = new Set<string>();
-  let release = 0;
-  for (const { event } of eventsOf(events, "task.state", upTo)) {
-    const batch = releasedVersions(event.data);
-    if (batch.length === 0) continue;
-    const nth = release;
-    release += 1;
-    const cap = Math.min(MAX_SEALED_PER_RELEASE, Math.floor(batch.length / 3));
-    if (cap <= 0) continue;
-    const ordered = publicDraw(events, batch, `${seed}:release:${String(nth)}`);
-    const byFamily = new Map<string, string[]>();
-    for (const version of ordered) {
-      const fam = canonicalFamily(families.get(version) ?? version);
-      pushTo(byFamily, fam, version);
-    }
-    let taken = 0;
-    for (const versions of byFamily.values()) {
-      if (taken + versions.length <= cap) {
-        for (const version of versions) initiallySealed.add(version);
-        taken += versions.length;
-      }
-    }
-  }
-  const rulings = effectiveRulings(events, upTo);
-  const harnessesByTask = new Map<string, Set<string>>();
-  for (const solve of ended(practiceRan(events, upTo))) {
-    if (
-      passed(solve) === null ||
-      !active.has(solve.under.task) ||
-      isExcludedRejection(events, solve, rulings)
-    )
-      continue;
-    const set = harnessesByTask.get(solve.under.task) ?? new Set<string>();
-    set.add(solve.under.harness);
-    harnessesByTask.set(solve.under.task, set);
-  }
-  const [open, sealed]: [string[], string[]] = [[], []];
-  for (const version of taskSets(events, upTo).released) {
-    const isSealed = initiallySealed.has(version) && (harnessesByTask.get(version)?.size ?? 0) < 2;
-    (isSealed ? sealed : open).push(version);
-  }
-  return { open, sealed };
-}
-
 export function familyConcentration(families: readonly (string | null | undefined)[], planned: number) {
   const valid = families.filter((family): family is string => isString(family) && family !== "");
   const ranked = Object.entries(countBy(valid, (family) => family)).toSorted(([, a], [, b]) => b - a);

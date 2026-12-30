@@ -27,11 +27,10 @@ import {
   exactPracticeSummary,
   HOME_TOOL_TREE,
   lastPractice,
-  programUsageLine,
   readSolveCalls,
   snapshot,
 } from "../src/builder/store.ts";
-import { freshReadingSummary, handworkDigest } from "../src/builder/reading.ts";
+import { handworkDigest } from "../src/builder/reading.ts";
 import { MODE_PROMPTS, sandboxNotice } from "../src/builder/prompt.ts";
 import { affords, BudgetExhausted } from "../src/campaign/opening.ts";
 import { type Bench, listedPractice, PRACTICE_WAIT_SECONDS, practiceLeft } from "../src/builder/tools.ts";
@@ -39,7 +38,7 @@ import { formatKeys, readHarnessFiles, scanTaskLeaks } from "../src/harness/file
 import type { Contract } from "../src/kernel/contract.ts";
 import { append, type EventKind, eventsOf, read, readCompact } from "../src/kernel/log.ts";
 import { type ControlFile, DELIVERABLES, keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
-import { type Call, traceOf } from "../src/kernel/trace.ts";
+import { traceOf } from "../src/kernel/trace.ts";
 import { latestBuilt, practiceRecords } from "../src/kernel/reports.ts";
 import type { Ending } from "../src/kernel/solve.ts";
 import { TOOL_TREE_DIR, TOOLS_SPEC_FILE } from "../src/meta/bundle-layout.ts";
@@ -4501,18 +4500,9 @@ describe("harness file checks and practice task mentions", () => {
     expect(allText).toContain("mean cost of a solve on these tasks $0.45 vs $0.70 (dearer on 1 of 2: t-2)");
   });
 
-  it("reports handwork gaps, checks module imports and missing summaries, and shows every point of open practice, and gives a sealed fresh reading as totals", async () => {
+  it("reports handwork gaps, checks module imports and missing summaries, and shows every point of practice", async () => {
     let n = 0;
-    const marked: (readonly [string, boolean])[] = [];
-    const opened = new Set<string>();
-    const sealed = {
-      version: "v-sealed-1",
-      task: { taskId: "t-sealed", family: "fam-sealed", publicInput: { prompt: "Unseen work." } },
-    };
-    const sealedRetry = {
-      version: "v-sealed-2",
-      task: { taskId: "t-sealed-2", family: "fam-sealed-2", publicInput: { prompt: "Flaky work." } },
-    };
+    const marked = new Set<string>();
     const s = await setup(
       [
         call("bash", {
@@ -4537,32 +4527,14 @@ describe("harness file checks and practice task mentions", () => {
         call("check_harness", {}),
         call("practice", { tasks: ["t-1", "t-2"], under: "reference" }),
         call("practice", { tasks: ["t-1", "t-2"] }),
-        call("read_trace", { solve: "s-pre-sealed" }),
-        call("practice", { fresh: true }),
-        call("read_trace", { solve: "s-fresh-6" }),
-        call("read_trace", { solve: "s-fresh-8" }),
-        call("practice", { tasks: ["t-sealed"] }),
         finish,
       ],
       [],
       true,
     );
-    for (const one of [sealed, sealedRetry]) {
-      append(s.request.log, "task.proposed", {
-        version: one.version,
-        taskId: one.task.taskId,
-        task: { ...one.task, hidden: { points: [{ point: "secret-point", weight: 1 }] } },
-      });
-      append(s.request.log, "task.gate", { version: one.version, gate: 1, outcome: "passed" });
-      append(s.request.log, "task.state", { version: one.version, state: "released" });
-    }
-    const preCid = recordCondition(s.request.log, s.condition(sealed.version, s.digest));
-    append(s.request.log, "solve.started", { solve: "s-pre-sealed", condition: preCid });
-    append(s.request.log, "solve.finished", { solve: "s-pre-sealed", ending: { outcome: "pass" } });
     await build({
       ...s.request,
       id: `b-ws4-${s.scratch.slice(-6)}`,
-      sealedTasks: [sealed, sealedRetry],
       contract: {
         ...s.request.contract,
         objective: {
@@ -4573,8 +4545,8 @@ describe("harness file checks and practice task mentions", () => {
         },
       },
       limits: { ...LIMITS, practiceSolves: 12, turns: 24 },
-      markPractice: async (version, { solve, shown }) => {
-        marked.push([version, shown]);
+      markPractice: async (version, solve) => {
+        marked.add(version);
         if (solve === "s-fresh-1") throw new Error("the marker is gone");
         return ["Marked as in a comparison: 0.90 of 1.", `- MISSED, weight 2: point of ${version}`];
       },
@@ -4584,16 +4556,6 @@ describe("harness file checks and practice task mentions", () => {
         const isRef = digest === s.digest;
         const cid = recordCondition(s.request.log, s.condition(task.version, digest));
         append(s.request.log, "solve.started", { solve, condition: cid, task: task.task.taskId });
-        if (task.version === sealedRetry.version && !isRef) {
-          append(s.request.log, SOLVE_FINISHED, {
-            solve,
-            ending: { outcome: "non-result", kind: "provider" },
-            seconds: 5,
-            billed: 0.1,
-            turns: 1,
-          });
-          return { solve, ending: { outcome: "non-result", kind: "provider", reason: "timeout" } };
-        }
         append(s.request.log, "solve.call", {
           solve,
           turn: 1,
@@ -4639,9 +4601,8 @@ describe("harness file checks and practice task mentions", () => {
           solve,
           share: isRef ? 0.4 : 0.9,
           marks: [],
-          shown: task.version !== sealed.version || opened.has(digest),
+          shown: true,
         });
-        if (task.version === sealed.version) opened.add(digest);
         append(s.request.log, SOLVE_FINISHED, {
           solve,
           ending: { outcome: "pass" },
@@ -4661,25 +4622,11 @@ describe("harness file checks and practice task mentions", () => {
     );
     expect(checkGood?.text).toContain("No summary: bare-cli, hello");
     expect(checkGood?.text).not.toContain("Library import faults");
-    const [traceBlocked, traceOpened, traceStillSealed] = calls.filter(
-      ({ tool: name }) => name === "read_trace",
-    );
-    expect(traceBlocked?.isError).toBe(true);
-    expect(traceOpened?.isError).toBe(false);
-    expect(traceStillSealed?.isError).toBe(true);
-    const [openRef, openCand, freshCall, reopened] = calls.filter(({ tool: name }) => name === "practice");
+    const [openRef, openCand] = calls.filter(({ tool: name }) => name === "practice");
     expect(openRef?.text).toContain("The marker gave no reading of this answer.");
     for (const task of s.request.tasks)
       expect(openCand?.text).toContain(`- MISSED, weight 2: point of ${task.version}`);
-    expect(new Map(marked)).toEqual(
-      new Map([
-        ...s.request.tasks.map(({ version }) => [version, true] as const),
-        [sealed.version, true],
-        [sealedRetry.version, false],
-      ]),
-    );
-    expect(freshCall?.text).not.toContain("point of");
-    expect(freshCall?.text).toContain("Marks vs reference: 1 ahead, 0 behind, 0 level.");
+    expect(marked).toEqual(new Set(s.request.tasks.map(({ version }) => version)));
     const events = s.events();
     const candidate = asString(
       eventsOf(events, "condition.recorded")
@@ -4706,161 +4653,17 @@ describe("harness file checks and practice task mentions", () => {
     ]);
     expect(marksRead?.filter((line) => codeRead?.includes(line) !== true)).toEqual([]);
     expect(digestFor(false, s.digest, versions.slice(0, 1))?.slice(0, 3)).toEqual([
-      expect.stringMatching(/^How the reference Solver worked on open tasks/u),
+      expect.stringMatching(/^How the reference Solver worked on practice tasks/u),
       expect.stringMatching(/^- code written: \d+\.\d KB a solve$/u),
       "- failed calls: 0 of 3",
     ]);
-    for (const gone of ["code written", "written again", "by hand"]) {
+    for (const gone of ["code written", "written again", "by hand"])
       expect(openCand?.text).not.toContain(gone);
-      expect(freshCall?.text).not.toContain(gone);
-    }
     expect(openCand?.text).toContain("module good_mod imported in 2 of 2");
     expect(openCand?.text).toContain("module pkg.a imported in 2 of 2");
     expect(openCand?.text).toContain("module pkg.b imported in 0 of 2");
     expect(openCand?.text).not.toContain("solves using");
     expect(openCand?.text).not.toContain("40 KB");
-    expect(freshCall?.text).toContain("Fresh reading of");
-    expect(freshCall?.text).toContain("on 1 task you had not seen, one solve per side:");
-    expect(freshCall?.text).toContain("valid 1/1 against 1/1");
-    expect(freshCall?.text).toContain("1 sealed task ended without a usable result and stayed sealed.");
-    expect(freshCall?.text).toContain("tokens x0.60");
-    expect(freshCall?.text).toContain("On open tasks the same harness wrote x0.60 tokens.");
-    expect(freshCall?.text).toContain(
-      "Programs run: none. Help-only: bare-cli 1/1. No direct call observed: hello 0/1.",
-    );
-    expect(freshCall?.text).toContain("module good_mod imported in 1 of 1");
-    expect(freshCall?.text).toContain("modules not imported: pkg.b");
-    expect(freshCall?.text).toContain("These tasks are now open in shared/practice/.");
-    expect(freshCall?.text).not.toContain("secret-point");
-    expect(freshCall?.text).not.toContain("hidden-criterion");
-    expect(freshCall?.text).not.toContain("Code vs reference");
     expect(openCand?.text).toMatch(/Paired vs reference: (ahead|behind|level)/u);
-    expect(reopened?.text).toContain("point of v-sealed-1");
-    expect(reopened?.text).toContain("provisional across 2 tasks");
-    expect(reopened?.text).not.toMatch(/Paired vs reference: (ahead|behind|level)/u);
-  });
-
-  it("formats freshReadingSummary program usage for empty toolchains, failures, and multi-pair mixes", () => {
-    const contract: Contract = {
-      scope: "test",
-      conventions: "",
-      rules: [],
-      objective: {
-        quantity: "quality",
-        direction: "higher",
-        scale: "unit",
-        items: [{ id: "judge", kind: "judge", weight: 1, criterion: "hidden" }],
-      },
-    };
-    const bash = (id: string, command: string, isError = false): Call => ({
-      part: "call",
-      seat: "solve",
-      at: "2026-12-27T00:00:00Z",
-      id,
-      callId: null,
-      turn: 1,
-      tool: "bash",
-      args: { command },
-      isError,
-      unfinished: false,
-      text: "",
-      ms: 10,
-      index: 0,
-    });
-    const pair = (n: number) => ({
-      version: `v-${String(n)}`,
-      freshSolve: `f-${String(n)}`,
-      oldSolve: `o-${String(n)}`,
-      freshPassed: true,
-      oldPassed: true,
-    });
-    const cases: {
-      readonly programs: readonly string[];
-      readonly pairs: ReturnType<typeof pair>[];
-      readonly calls: Map<string, ReturnType<typeof bash>[]>;
-      readonly shares?: Readonly<Record<string, number>>;
-      readonly expectHas: readonly string[];
-      readonly expectLacks: readonly string[];
-    }[] = [
-      {
-        programs: [],
-        pairs: [pair(1)],
-        calls: new Map([["f-1", [bash("f-1", "echo ok")]]]),
-        shares: { "f-1": 0.9 },
-        expectHas: [],
-        expectLacks: ["Programs run", "\n\n", "vs reference"],
-      },
-      {
-        programs: ["calc", "unused"],
-        pairs: [pair(1)],
-        calls: new Map([["f-1", [bash("f-1", "calc run", true), bash("f-1", "calc run && false", true)]]]),
-        expectHas: [
-          "Programs run: calc 1/1 (1 failed call, 1 multi-cmd failed call). No direct call observed: unused 0/1.",
-        ],
-        expectLacks: ["Help-only"],
-      },
-      {
-        programs: ["calc", "probe"],
-        pairs: [pair(1), pair(2)],
-        calls: new Map([
-          ["f-1", [bash("f-1", "calc run"), bash("f-1", "probe --help")]],
-          ["f-2", [bash("f-2", "calc --help")]],
-        ]),
-        shares: { "f-1": 0.9, "f-2": 0.9, "o-2": 0.5 },
-        expectHas: [
-          "Programs run: calc 1/2. Help-only: probe 1/2.",
-          "Marks vs reference: 1 ahead, 0 behind, 0 level.",
-        ],
-        expectLacks: ["No direct call observed"],
-      },
-    ];
-    for (const one of cases) {
-      const out = freshReadingSummary({
-        digest: "abcdef1234567890",
-        contract,
-        pairs: one.pairs,
-        solves: new Map(),
-        verdicts: new Map(),
-        marks: new Map(
-          Object.entries(one.shares ?? {}).map(([id, share]) => [id, { share, sealed: false, marks: [] }]),
-        ),
-        calls: one.calls,
-        programUsage: programUsageLine(
-          one.pairs.map((p) => one.calls.get(p.freshSolve) ?? []),
-          one.programs,
-          "Programs run",
-        ),
-        modules: [],
-        unimportedOf: () => [],
-        openTokenRatio: null,
-      });
-      for (const expected of one.expectHas) expect(out).toContain(expected);
-      for (const absent of one.expectLacks) expect(out).not.toContain(absent);
-    }
-    const wrote = (id: string, lines: number): readonly [string, Call[]] => [
-      id,
-      [{ ...bash(id, ""), tool: "write", args: { path: "a.py", content: "x = 1\n".repeat(lines) } }],
-    ];
-    const coded: Contract = { ...contract, objective: { quantity: "cost", direction: "lower" } };
-    for (const [asked, calls, want] of [
-      [coded, new Map([wrote("f-1", 20), wrote("o-1", 10)]), "code by hand x2.00"],
-      [coded, new Map([wrote("f-1", 20)]), null],
-      [contract, new Map([wrote("f-1", 20), wrote("o-1", 10)]), null],
-    ] as const) {
-      const said = freshReadingSummary({
-        digest: "abcdef1234567890",
-        contract: asked,
-        pairs: [pair(1)],
-        solves: new Map(),
-        verdicts: new Map(),
-        marks: new Map(),
-        calls,
-        programUsage: null,
-        modules: [],
-        unimportedOf: () => [],
-        openTokenRatio: null,
-      });
-      expect(/code by hand \S+(?=[;.])/u.exec(said)?.[0] ?? null).toBe(want);
-    }
   });
 });

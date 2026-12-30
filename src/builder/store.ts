@@ -482,7 +482,7 @@ const packageOfModule = (rel: string, name: string): string | undefined => {
   return dot > 0 ? name.slice(0, dot) : undefined;
 };
 
-export function unimportedModules(
+function unimportedModules(
   stateDir: string,
   moduleList: readonly ModuleSummary[],
   direct: ReadonlySet<string>,

@@ -325,7 +325,6 @@ export function isExcludedRejection(
 
 export interface MarkedAnswer {
   readonly share: number;
-  readonly sealed: boolean;
   readonly marks: readonly { readonly point: number; readonly met: boolean; readonly place: string }[];
 }
 
@@ -337,7 +336,7 @@ export const marksOf = (events: readonly LogEvent[], upTo = events.length): Map<
         const { point, met, place } = asRecord(each) ?? {};
         return isNumber(point) ? [{ point, met: met === true, place: textOf(place) }] : [];
       });
-      return [[data.solve, { share: data.share, sealed: data.shown === false, marks }] as const];
+      return [[data.solve, { share: data.share, marks }] as const];
     }),
   );
 

@@ -993,7 +993,10 @@ describe.concurrent("promotion, operator words, and Rule 3 wall", () => {
     const opening = proposalsOf(logOf(name)).slice(0, TASKS.length);
     expect(releases.slice(0, TASKS.length)).toEqual(opening.map((task) => task.version));
     expect(releases.slice(TASKS.length).toSorted()).toEqual(asStrings(b?.tasks).toSorted());
-    expect(said(name, "compare").join("\n")).toContain("New practice tasks from this comparison");
+    const released = said(name, "compare").map((text) =>
+      text.includes("New practice tasks from this comparison"),
+    );
+    expect(released).toEqual([true, false, false]);
     const drafts = of(name, EXAM_STARTED).map(({ limits }) => asRecord(limits)?.proposals);
     expect(drafts).toEqual([36, 36]);
     const logEvents = logOf(name);
@@ -2240,7 +2243,7 @@ describe.concurrent("a campaign's endings", () => {
     expect(of(name, "build.turn")).toEqual([]);
   });
 
-  it("has the reference try the open tasks first only where the budget holds a solve for each", async () => {
+  it("has the reference try the practice tasks first only where the budget holds a solve for each", async () => {
     const tried = async (stem: string, dollars: number) => {
       const name = `${STEM}-first-practice-${stem}`;
       await harnessBuilder([...seeded(name), ...FLAGS, "--budget", String(dollars), "--reserve", "1"], {
@@ -2305,7 +2308,7 @@ describe.concurrent("a campaign's endings", () => {
     expect(resumed).toMatchObject({ move: "end", ending: "finished" });
     expect(isAblationPaused(logOf(name))).toBe(false);
     expect(practised()).toEqual(baseline);
-    expect(history.split("The reference has tried each open task once for you")).toHaveLength(2);
+    expect(history.split("The reference has tried each practice task once for you")).toHaveLength(2);
     expect(history).toContain("Ablation edit 1");
     expect(history).toContain("Ablation edit 2");
     expect(history).not.toContain("Ablation edit 3");

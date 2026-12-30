@@ -187,7 +187,7 @@ describe.concurrent("a campaign killed and run again", () => {
     expect(turn).toBeGreaterThan(0);
     const open = before.find(({ kind }) => kind === "build.started")?.data.tasks;
     if (!Array.isArray(open)) throw new Error("the Builder's start names no open task");
-    expect(taskSets(before).released.length).toBeGreaterThan(open.length);
+    expect(taskSets(before).released).toHaveLength(open.length);
     expect(tried).toHaveLength(open.length);
     expect(new Set(tried).size).toBe(open.length);
   });

@@ -13,7 +13,14 @@ import { mkdtempSync, rmSync } from "../src/meta/filesystem.ts";
 import { isNumber, isString, keyIfDefined } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { join } from "../src/meta/path.ts";
-import { type Campaign, readyNewTasks, type Seats, trialOf, tryingBeside } from "../tools/campaign/round.ts";
+import {
+  type Campaign,
+  practiceMarkOf,
+  readyNewTasks,
+  type Seats,
+  trialOf,
+  tryingBeside,
+} from "../tools/campaign/round.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
 
 const root = mkdtempSync(join(tmpdir(), "ana-room-"));
@@ -45,10 +52,13 @@ type Outcome =
   | "unserved"
   | { readonly share: number; readonly code?: number };
 
-function campaign(options: { readonly frozen?: boolean; readonly dollars?: number } = {}) {
-  const { frozen = true, dollars } = options;
+function campaign(
+  options: { readonly frozen?: boolean; readonly dollars?: number; readonly objective?: Objective } = {},
+) {
+  const { frozen = true, dollars, objective: draftObjective = CODE } = options;
   const log = join(mkdtempSync(join(root, "log-")), "log.jsonl");
   if (dollars !== undefined) append(log, "campaign.opened", { budget: { dollars, reserve: 1 } });
+  append(log, "exam.drafted", { draft: { objective: requireJsonValue(draftObjective) } });
   append(log, "checker.read", { contract: "c", checks: "k", faults: [] });
   append(log, "contract.frozen", { contract: "c", checks: "k" });
   if (frozen) append(log, "build.checkpoint", { session: "b-1", harness: "h-1", incumbent: STARTER });
@@ -91,6 +101,13 @@ function campaign(options: { readonly frozen?: boolean; readonly dollars?: numbe
     log,
     tried,
     trial,
+    repair(session: string, from: string, to: string, outcome: Outcome | readonly Outcome[]) {
+      outcomes.set(to, [outcome].flat());
+      append(log, "task.state", { version: from, state: "refused", session });
+      append(log, "task.proposed", { version: to, taskId: `id-${from}`, session, family: from });
+      append(log, "task.gate", { version: to, gate: 1, outcome: "passed" });
+      append(log, "referee.repair", { task: `id-${from}`, from, to });
+    },
     write(session: string, tasks: Readonly<Record<string, Outcome | readonly Outcome[]>>) {
       append(log, "exam.started", { session });
       for (const [version, outcome] of Object.entries(tasks)) {
@@ -149,9 +166,89 @@ describe("room for a harness to win", () => {
       for (const session of ["x-1", "x-2"]) await one.run?.("v-1", session, undefined);
       expect<readonly string[]>(one.marked).toEqual(want);
     }
+
+    const existing = campaign({ objective: POINTS });
+    const condition = { ...conditionOf("v-1", STARTER), side: "calibrate" as const };
+    const cid = hashJsonValue(condition);
+    append(existing.log, "condition.recorded", { id: cid, condition: requireJsonValue(condition) });
+    append(existing.log, "solve.started", { solve: "s-prev-fail", condition: cid, comparison: "x-1" });
+    append(existing.log, "solve.finished", { solve: "s-prev-fail", ending: { outcome: "fail" }, billed: 1 });
+    append(existing.log, "solve.started", { solve: "s-unmarked", condition: cid, comparison: "x-1" });
+    append(existing.log, "solve.finished", { solve: "s-unmarked", ending: { outcome: "pass" }, billed: 1 });
+    let plainCalls = 0;
+    const retriedMarks: string[] = [];
+    const retryStub = {
+      log: existing.log,
+      states: join(root, "states"),
+      contract: { objective: POINTS },
+      packages: () => new Map([["v-1", {}]]),
+      reader: () => own,
+      reviewers: () => ({
+        mark: async (_task: object, { solve }: { readonly solve: string }) => {
+          retriedMarks.push(solve);
+          append(existing.log, "referee.marks", { solve, comparison: "x-1", share: 0.5, marks: [] });
+        },
+      }),
+    };
+    const retryPlain = async () => {
+      plainCalls += 1;
+      return { solve: `s-fresh-${String(plainCalls)}`, ending: { outcome: "pass" } };
+    };
+    // SAFETY: trialOf reads these fields of a campaign and its seats, and no others.
+    const retryRun = trialOf(
+      retryStub as unknown as Campaign,
+      { plain: retryPlain, judge: seated } as unknown as Seats,
+      seat,
+    );
+    await retryRun?.("v-1", "x-1", undefined);
+    expect([plainCalls, retriedMarks]).toEqual([0, ["s-unmarked"]]);
+    await retryRun?.("v-1", "x-1", undefined);
+    expect([plainCalls, retriedMarks]).toEqual([1, ["s-unmarked", "s-fresh-1"]]);
+
+    const markLog = campaign({ objective: POINTS }).log;
+    let markCalls = 0;
+    const markStub = {
+      log: markLog,
+      contract: { objective: POINTS },
+      packages: () =>
+        new Map([
+          [
+            "v-1",
+            {
+              taskId: "t-1",
+              family: "f-1",
+              publicInput: {},
+              hidden: { points: [{ point: "check totals", shown: "table", source: "csv", weight: 1 }] },
+            },
+          ],
+        ]),
+    };
+    const markerStub = {
+      mark: async (_task: object, { solve }: { readonly solve: string }) => {
+        markCalls += 1;
+        append(markLog, "referee.marks", {
+          solve,
+          comparison: "b-1",
+          shown: true,
+          share: 1,
+          marks: [{ point: 0, met: true, reason: "exact match" }],
+        });
+      },
+    };
+    // SAFETY: practiceMarkOf reads only log, contract, packages, and marker.mark.
+    const markPractice = practiceMarkOf(
+      markStub as unknown as Campaign,
+      markerStub as unknown as ReturnType<Campaign["reviewers"]>,
+      "b-1",
+    );
+    const firstLines = await markPractice?.("v-1", "s-p1", new AbortController().signal);
+    const secondLines = await markPractice?.("v-1", "s-p1", new AbortController().signal);
+    expect(markCalls).toBe(1);
+    expect(firstLines?.join("\n")).toContain("Marked as in a comparison: 1.00 of 1");
+    expect(secondLines).toEqual(firstLines);
   });
 
-  it("keeps every task the plain agent falls short on and a quarter of the target of those it solves, by session, lowest score and then oldest first", async () => {
+  it("keeps every task the plain agent falls short on and a quarter of the target of those it solves, lowest score and then oldest first", async () => {
     const c = campaign();
     c.write("x-1", { ...many("easy-", 7, 1), edge: ROOM.below, below: 0.89, failed: "fail" });
     expect(await c.ready()).toBe(true);
@@ -160,12 +257,17 @@ describe("room for a harness to win", () => {
     expect(c.reasons()[0]?.[1]).toContain("1.00 of 1 by code on its first try");
     expect(await c.ready()).toBe(false);
     expect(c.tried).toHaveLength(10);
-    c.write("x-2", { late: 0.95, room: 0.2 });
+    c.write("x-2", { late: 0.95, tie: 1, room: 0.2 });
     expect(await c.ready()).toBe(true);
-    expect(c.held()).toEqual(["easy-0", "easy-1", "easy-2", "easy-3", "edge", "below", "failed", "room"]);
-    expect(c.reasons().at(-1)?.[0]).toBe("late");
+    expect(c.held()).toEqual(["easy-0", "easy-1", "easy-2", "edge", "below", "failed", "late", "room"]);
+    expect(
+      c
+        .reasons()
+        .slice(-2)
+        .map(([version]) => version),
+    ).toEqual(["easy-3", "tie"]);
     expect(await c.ready(CODE, 4)).toBe(true);
-    expect(c.tried).toHaveLength(12);
+    expect(c.tried).toHaveLength(13);
     expect(c.held()).toEqual(["edge", "below", "failed", "room"]);
   });
 
@@ -384,7 +486,7 @@ describe("room for a harness to win", () => {
 
     for (const ending of ["no-room", "exam"] as const) {
       const dry = campaign();
-      dry.write("x-0", many("kept-", 6, 1));
+      dry.write("x-0", { anchor: 0.5, ...many("kept-", 6, 1) });
       await dry.ready();
       for (let session = 1; session <= PLAN.patience; session += 1) {
         expect(nextAction(read(dry.log), PLAN)).toMatchObject({ move: "examine" });
@@ -401,5 +503,33 @@ describe("room for a harness to win", () => {
       }
       expect(nextAction(read(dry.log), PLAN)).toMatchObject({ move: "end", ending });
     }
+
+    const shortPlan = { ...PLAN, patience: 3 };
+    const keptEasyOnly = campaign();
+    for (let session = 1; session <= shortPlan.patience; session += 1) {
+      expect(nextAction(read(keptEasyOnly.log), shortPlan)).toMatchObject({ move: "examine" });
+      keptEasyOnly.write(`x-${String(session)}`, { [`solo-${String(session)}`]: 0.95 });
+      await keptEasyOnly.ready();
+    }
+    expect(keptEasyOnly.held()).toHaveLength(shortPlan.patience);
+    expect(nextAction(read(keptEasyOnly.log), shortPlan)).toMatchObject({ move: "end", ending: "no-room" });
+
+    const repaired = campaign();
+    repaired.write("x-1", { orig: 0.4 });
+    await repaired.ready();
+    repaired.repair("x-1", "orig", "easyFix", 0.95);
+    await repaired.ready();
+    repaired.write("x-2", { easy2: 0.96 });
+    await repaired.ready();
+    expect(nextAction(read(repaired.log), { ...PLAN, patience: 2 })).toMatchObject({
+      move: "end",
+      ending: "no-room",
+    });
+    repaired.write("x-3", { origHard: 0.4 });
+    await repaired.ready();
+    repaired.repair("x-3", "origHard", "midHard", 0.45);
+    repaired.repair("x-3", "midHard", "hardFix", 0.5);
+    await repaired.ready();
+    expect(nextAction(read(repaired.log), { ...PLAN, patience: 2 })).toMatchObject({ move: "examine" });
   });
 });

@@ -73,6 +73,7 @@ import {
   withFirstTurnCompaction,
 } from "./helpers/examiner-seat.ts";
 import { conditionOf } from "./helpers/logged-round.ts";
+import { scriptedModel } from "./helpers/fixture-pack.ts";
 import { present } from "./helpers/matchers.ts";
 import { lay } from "./helpers/lay.ts";
 
@@ -1539,7 +1540,7 @@ describe("one Examiner conversation across the host's asks", () => {
     expect(isNumber(finishCall?.ms) && finishCall.ms < 60).toBe(true);
   });
 
-  it("closes a resting conversation after model drift on Ask 1 or Ask 2, keeps date aliases and empty served models, and refreshes the opening without losing earlier tasks", async () => {
+  it("aborts immediately as crashed on model drift on Ask 1 or Ask 2, ignores error turns and renaming providers, keeps date aliases and empty served models, and refreshes the opening without losing earlier tasks", async () => {
     const withServed = (
       models: ReturnType<ReturnType<typeof seat>["request"]["models"]>,
       served: readonly string[],
@@ -1554,7 +1555,11 @@ describe("one Examiner conversation across the host's asks", () => {
         (async () => {
           for await (const event of models.streamSimple(...asked)) {
             streamed.push(
-              event.type === "done" ? { ...event, message: { ...event.message, responseModel } } : event,
+              event.type === "done" || event.type === "error"
+                ? event.type === "done"
+                  ? { ...event, message: { ...event.message, responseModel } }
+                  : { ...event, error: { ...event.error, responseModel } }
+                : event,
             );
           }
         })().catch(() => undefined);
@@ -1580,9 +1585,104 @@ describe("one Examiner conversation across the host's asks", () => {
         return ask2Queue.shift() ?? { ...ask2Drifted.request, id: "x-3", wanted: 1 };
       },
     });
-    expect(driftDone.ended).toBe("supplied");
+    expect(driftDone.ended).toBe("crashed");
+    expect(driftDone.held).toEqual([]);
     expect(driftRested).toEqual(["supplied"]);
     expect(ask2Drifted.of("exam.started").map(({ session }) => session)).toEqual(["x-1", "x-2"]);
+    expect(ask2Drifted.of(EXAM_FINISHED).at(-1)).toMatchObject({
+      session: "x-2",
+      ended: "crashed",
+      turns: 1,
+      held: [],
+      crash: `provider served claude-opus-4-8 instead of ${ask2Drifted.request.model.id}`,
+    });
+    expect(ask2Drifted.sent).toHaveLength(3);
+
+    const ask1Drifted = seat("write", [propose(2), finish]);
+    const ask1Rested: string[] = [];
+    const ask1Models = withServed(ask1Drifted.request.models(), ["claude-opus-4-8"]);
+    const ask1Done = await examine({
+      ...ask1Drifted.request,
+      models: () => ask1Models,
+      wanted: 1,
+      rest: async (ask) => {
+        ask1Rested.push(ask.ended);
+        return null;
+      },
+    });
+    expect(ask1Done.ended).toBe("crashed");
+    expect(ask1Done.held).toEqual([]);
+    expect(ask1Rested).toEqual([]);
+    expect(ask1Drifted.sent).toHaveLength(1);
+
+    const finishDrifted = seat("write", [propose(2), finish]);
+    const finishRested: string[] = [];
+    const finishModels = withServed(finishDrifted.request.models(), [
+      finishDrifted.request.model.id,
+      "claude-opus-4-8",
+    ]);
+    const finishDone = await examine({
+      ...finishDrifted.request,
+      models: () => finishModels,
+      wanted: 1,
+      rest: async (ask) => {
+        finishRested.push(ask.ended);
+        return null;
+      },
+    });
+    expect(finishDone.ended).toBe("crashed");
+    expect(finishRested).toEqual([]);
+    expect(finishDrifted.of(EXAM_FINISHED).at(-1)).toMatchObject({
+      ended: "crashed",
+      note: null,
+      crash: `provider served claude-opus-4-8 instead of ${finishDrifted.request.model.id}`,
+    });
+
+    const draftDrifted = seat("draft", [PUT.draft, finish]);
+    const draftModels = withServed(draftDrifted.request.models(), ["claude-opus-4-8"]);
+    const draftDone = await examine({
+      ...draftDrifted.request,
+      reading: async () => ({ faults: [], notes: [] }),
+      models: () => draftModels,
+    });
+    expect(draftDone.ended).toBe("crashed");
+    expect(draftOf(read(draftDrifted.log))).toBeNull();
+
+    const renamed = seat("write", []);
+    const openrouter = scriptedModel(
+      [
+        [PROPOSE, { add: [instance(2)] }],
+        ["finish", { note: NOTE }],
+      ],
+      0,
+      "openrouter",
+    );
+    const renamedModels = withServed(openrouter.models(), ["another-backend-model"]);
+    const renamedDone = await examine({
+      ...renamed.request,
+      model: openrouter.model,
+      models: () => renamedModels,
+      wanted: 1,
+    });
+    expect(renamedDone.ended).toBe("supplied");
+
+    const errored = seat("write", [
+      fauxAssistantMessage("x".repeat(90_000)),
+      propose(2),
+      failed("prompt is too long: 250000 tokens > 200000 maximum"),
+      fauxAssistantMessage("Compacted summary."),
+      finish,
+    ]);
+    const erroredModels = withServed(errored.request.models(), [
+      errored.request.model.id,
+      errored.request.model.id,
+      "claude-opus-4-8",
+      errored.request.model.id,
+      errored.request.model.id,
+    ]);
+    const erroredDone = await examine({ ...errored.request, models: () => erroredModels, wanted: 1 });
+    expect(erroredDone.ended).toBe("supplied");
+    expect(errored.of("exam.turn").some(({ stopReason }) => stopReason === "error")).toBe(true);
 
     const aliased = seat("write", [propose(2), finish, propose(3), finish]);
     const aliasRested: string[] = [];

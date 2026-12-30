@@ -493,7 +493,13 @@ describe("draft shape and session gate", () => {
       draftPrompt.includes(`${String(TIE_TOLERANCE * 100)}%`),
       systemPrompt(OBJECTIVE).includes("of the larger measure"),
       systemPrompt(RUBRIC_OBJECTIVE).includes("on the [0, 1] scale"),
-    ]).toEqual([true, true, true, true, true, true]);
+      !systemPrompt(RUBRIC_OBJECTIVE).includes("Before you hand a task in, follow two ways"),
+      systemPrompt(RUBRIC_OBJECTIVE).includes(
+        "Once your own answer from the public files stands, hand the task in.",
+      ),
+      systemPrompt(OBJECTIVE).includes("Before you hand a task in, follow two ways"),
+      !systemPrompt(POINTS_ONLY).includes("solve the task once more by another sound route"),
+    ]).toEqual([true, true, true, true, true, true, true, true, true, true]);
     const judged = { id: "clarity", kind: "judge" as const, criterion: "Explain each step." };
     expect(
       [RUBRIC_OBJECTIVE.items, [...RUBRIC_OBJECTIVE.items, judged], [judged]].map(

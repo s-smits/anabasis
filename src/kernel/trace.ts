@@ -188,8 +188,13 @@ export function requestedModels(events: readonly LogEvent[]): Map<string, string
   );
 }
 
+const RENAMING_PROVIDERS = new Set(["openrouter", "antigravity", "local"]);
+
 export const sameServedModel = (served: string, wanted: string): boolean =>
   served === wanted || served.replace(/-(?:\d{8}|\d{4}-\d{2}-\d{2})$/u, "") === wanted;
+
+export const modelDrifted = (provider: string, served: string, wanted: string): boolean =>
+  !RENAMING_PROVIDERS.has(provider) && !sameServedModel(served, wanted);
 
 export function modelService(events: readonly LogEvent[], from = 0) {
   const reviews = new Map(

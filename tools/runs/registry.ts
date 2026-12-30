@@ -127,8 +127,24 @@ export function domainOfPack(pack: string): string {
   return base === "" ? pack : base;
 }
 
+function unwrapNice(args: readonly string[]): readonly string[] {
+  if (args[0] === undefined || basename(args[0]) !== "nice") return args;
+  let at = 1;
+  while (at < args.length) {
+    const flag = args[at] ?? "";
+    if (flag === "--") {
+      at += 1;
+      break;
+    }
+    if (flag === "-n" || flag === "--adjustment") at += 2;
+    else if (/^(?:-n\S+|--adjustment=\S+|-[0-9]+)$/u.test(flag)) at += 1;
+    else break;
+  }
+  return args.slice(at);
+}
+
 function scriptOf(args: readonly string[]): string | undefined {
-  const [bun, ...rest] = args[0] === "nice" ? args.slice(3) : args;
+  const [bun, ...rest] = unwrapNice(args);
   return bun !== undefined && basename(bun) === "bun" ? rest.find((arg) => arg.endsWith(".ts")) : undefined;
 }
 

@@ -4,10 +4,11 @@ import { eventsOf, type LogEvent } from "../kernel/log.ts";
 import { freshPractice, INTERRUPTED, lastReports, pendingDecision, poolOf } from "../kernel/reports.ts";
 import { nonRetryableProvider } from "../kernel/solve.ts";
 import { taskSets } from "../kernel/task.ts";
-import { asArray, isString, numberOf, textOf } from "../meta/json-shape.ts";
+import { asArray, asString, isString, type JsonValue, numberOf, textOf } from "../meta/json-shape.ts";
 import { plural } from "../meta/text.ts";
 import { fixedIn, judgingLeft, NO_LABELS, rejections, solvesUnder } from "./comparison.ts";
-import { awaitingPromotion, draftRecord, openingOf } from "./opening.ts";
+import { awaitingPromotion, draftObjectiveOf, draftRecord, openingOf } from "./opening.ts";
+import { plainTries, ROOM } from "./room.ts";
 import {
   campaignState,
   crashedRun,
@@ -72,19 +73,28 @@ function idleSessions({ events }: CampaignState) {
     eventsOf(events, "campaign.ended").at(-1)?.index ?? -1,
   );
   const sets = taskSets(events);
+  const tries = plainTries(events, draftObjectiveOf(events));
   const [held, usable] = [
     new Set<unknown>(sets.held),
     new Set<unknown>([...poolOf(events).frontier, ...sets.released]),
   ];
+  const final = new Map<unknown, unknown>();
   for (const { event } of eventsOf(events, "referee.repair").toReversed())
-    if (usable.has(event.data.to)) usable.add(event.data.from);
+    final.set(event.data.from, final.get(event.data.to) ?? event.data.to);
+  const endOf = (version: JsonValue) => final.get(version) ?? version;
+  const easy = (version: JsonValue): boolean => {
+    const resolved = asString(endOf(version));
+    const tried = resolved === null ? undefined : tries.get(resolved);
+    return tried !== undefined && tried.score >= ROOM.below;
+  };
+  const productive = (version: JsonValue): boolean => usable.has(endOf(version)) && !easy(version);
   let [idle, returned] = [0, false];
   for (const { index, event } of eventsOf(events, "exam.finished")) {
     if (index <= since) continue;
-    if (asArray(event.data.held).some((version) => usable.has(version))) [idle, returned] = [0, false];
+    if (asArray(event.data.held).some(productive)) [idle, returned] = [0, false];
     else if (heldOut(event.data) || !sessionInterrupted(event)) {
       idle += 1;
-      returned ||= asArray(event.data.held).some((version) => !held.has(version));
+      returned ||= asArray(event.data.held).some((version) => !held.has(version) || easy(version));
     }
   }
   return { idle, returned };

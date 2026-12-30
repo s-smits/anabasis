@@ -16,7 +16,7 @@ import {
   resetOf,
   unanswered,
 } from "../kernel/solve.ts";
-import { sameServedModel } from "../kernel/trace.ts";
+import { modelDrifted } from "../kernel/trace.ts";
 import type { Task, Verifier } from "../kernel/verify.ts";
 import { clockText } from "../meta/text.ts";
 import { asRecord, asStrings, isString, type JsonValue, keyIfDefined, numberOf } from "../meta/json-shape.ts";
@@ -211,14 +211,10 @@ const servedModels = (turns: readonly AssistantMessage[]): string[] => [
   ),
 ];
 
-const RENAMING = new Set(["openrouter", "antigravity", "local"]);
-
 const substitute = (turns: readonly AssistantMessage[], model: Model<Api>): string | undefined =>
-  RENAMING.has(model.provider)
-    ? undefined
-    : servedModels(turns.filter(({ stopReason }) => stopReason !== "error")).find(
-        (served) => !sameServedModel(served, model.id),
-      );
+  servedModels(turns.filter(({ stopReason }) => stopReason !== "error")).find((served) =>
+    modelDrifted(model.provider, served, model.id),
+  );
 
 async function attemptSolve(
   request: SolveRequest,

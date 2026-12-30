@@ -33,6 +33,7 @@ import { codeObjective, hasJudge, publicContractHash } from "#src/kernel/contrac
 import { CALL_KINDS, eventsOf, type LogEvent, read, readCompact, TRACE_KINDS } from "#src/kernel/log.ts";
 import { priceKey } from "#src/kernel/meter.ts";
 import { type Cap, capHolds, pendingDecision, referenceOf } from "#src/kernel/reports.ts";
+import { calibrationsOf, marksOf, passed } from "#src/kernel/solves.ts";
 import { type TaskPackage, taskSets } from "#src/kernel/task.ts";
 import { asRecord, keyIfDefined, numberOf, textOf } from "#src/meta/json-shape.ts";
 import { errorMessage } from "#src/meta/process.ts";
@@ -127,7 +128,7 @@ const markerOf = (campaign: Campaign, { judge }: Seats, seat: AgentConfig | null
     ? (reviewersNamed(campaign, seat) ?? (judge === undefined ? null : campaign.reviewers(judge)))
     : null;
 
-function practiceMarkOf(
+export function practiceMarkOf(
   campaign: Campaign,
   marker: Reviewers | null,
   session: string,
@@ -136,7 +137,8 @@ function practiceMarkOf(
   const packageOf = packaged(campaign);
   return async (version, solve, kill) => {
     const task = packageOf(version);
-    await flying(campaign.log, () => marker.mark(task, { comparison: session, solve, shown: true }, kill));
+    if (!marksOf(readCompact(campaign.log, TRACE_KINDS)).has(solve))
+      await flying(campaign.log, () => marker.mark(task, { comparison: session, solve, shown: true }, kill));
     return markedLines(readCompact(campaign.log, TRACE_KINDS), campaign.contract.objective, task, solve);
   };
 }
@@ -148,6 +150,19 @@ export function trialOf(campaign: Campaign, seats: Seats, seat: AgentConfig | nu
   const packageOf = packaged(campaign);
   return async (version, session, kill = new AbortController().signal) => {
     const task = packageOf(version);
+    if (marker !== null) {
+      const events = readCompact(campaign.log, TRACE_KINDS);
+      const marks = marksOf(events);
+      const unmarked = calibrationsOf(events).find(
+        ({ id, ending, under }) => under.task === version && passed({ ending }) === true && !marks.has(id),
+      );
+      if (unmarked !== undefined) {
+        await flying(campaign.log, () =>
+          marker.mark(task, { comparison: session, solve: unmarked.id }, kill),
+        );
+        return;
+      }
+    }
     const { solve, ending } = await plain(task, await starter(campaign), kill, session);
     if (marker === null || ending.outcome !== "pass") return;
     await flying(campaign.log, () => marker.mark(task, { comparison: session, solve }, kill));

@@ -1,4 +1,11 @@
-import { calibrationsOf, passed, proposalsOf, ranUnder, recordCondition } from "../src/kernel/solves.ts";
+import {
+  calibrationsOf,
+  passed,
+  practiceRan,
+  proposalsOf,
+  ranUnder,
+  recordCondition,
+} from "../src/kernel/solves.ts";
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { getCurrentTools } from "@earendil-works/pi-ai";
 import { nextAction } from "../src/campaign/scheduler.ts";
@@ -24,7 +31,7 @@ import { tmpdir } from "../src/meta/os.ts";
 import { runtimeProcess } from "../src/meta/process.ts";
 import { dirname, join, resolve } from "../src/meta/path.ts";
 import { session as runBuilderSession } from "../src/builder/session.ts";
-import { PRACTICE_FAULT } from "../src/builder/tools.ts";
+import { PRACTICE_FAULT, referenceWork } from "../src/builder/tools.ts";
 import { publicView } from "../src/solver/prompt.ts";
 import {
   type CampaignContext,
@@ -415,7 +422,7 @@ describe.concurrent("live Builder and Examiner coordination", () => {
     expect(of(open.name, REPORTED)).toMatchObject([{ reading: "step" }]);
     expect(of(full.name, "campaign.ended")).toMatchObject([{ ending: "no-room" }]);
     expect(of(full.name, COMPARED)).toEqual([]);
-    expect(of(full.name, EXAMINED)).toHaveLength(4);
+    expect(of(full.name, EXAMINED)).toHaveLength(3);
     const order = logOf(parts.name).flatMap(({ kind, data }) =>
       kind === "exam.started"
         ? [data.session]
@@ -2409,5 +2416,138 @@ describe.concurrent("a campaign's endings", () => {
     expect(recSlept).toEqual([60_000]);
     expect(of(recName, COMPARED).map(({ session }) => session)).toEqual(["g-1"]);
     expect(of(recName, REPORTED).map(({ session }) => session)).toEqual(["g-1"]);
+  });
+
+  it("skips already-finished reference practice solves on crash before turn 1, retries non-results, and still lays delivered/ when all finished", async () => {
+    const seedRefSolve = (log: string, digest: string, task: string, solve: string, ending: JsonObject) => {
+      const cond = recordCondition(log, {
+        side: "test",
+        harness: digest,
+        task,
+        contract: "c",
+        model: "faux/faux-solver",
+        effort: "medium",
+        prices: { "faux/faux-solver": { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
+        runtime: { bun: "1" },
+        compaction: "off",
+        solverTools: "none",
+        verifierTools: "none",
+        sandbox: "none",
+        limits: {
+          wallSeconds: 1800,
+          modelTurns: 50,
+          turns: 24,
+          shellDefaultSeconds: 300,
+          shellMaxSeconds: 900,
+          concurrency: 4,
+        },
+        host: "test",
+      });
+      append(log, "solve.started", { solve, condition: cond, task });
+      if (ending.outcome === "pass")
+        append(log, "verdict", { solve, task, kind: "pass", answer: "ok", files: [] });
+      append(log, "solve.finished", { solve, ending, tokens: { output: 0 } });
+    };
+
+    const partialName = `${STEM}-ref-partial`;
+    const partialFlags = await prepared(partialName);
+    const partialCampaign = await openCampaign(packNamed(flagsOf(partialFlags)));
+    const refDigest = (await starter(partialCampaign)).digest;
+    const released = taskSets(logOf(partialName)).released;
+    const [doneVersion = "", killedVersion = ""] = released;
+    seedRefSolve(logFile(partialName), refDigest, doneVersion, "pre-done", { outcome: "pass" });
+    seedRefSolve(logFile(partialName), refDigest, killedVersion, "pre-killed", {
+      outcome: "non-result",
+      kind: "killed",
+    });
+    await harnessBuilder([...partialFlags, "--moves", "2"], {
+      seated: builderScript(tying(), [FINISH_IDLE]),
+      examine: unwritten,
+    });
+    const partialSolves = practiceRan(logOf(partialName));
+    expect(partialSolves.filter(({ under }) => under.task === doneVersion)).toHaveLength(1);
+    expect(partialSolves.filter(({ under }) => under.task === killedVersion)).toHaveLength(2);
+    expect(partialSolves).toHaveLength(released.length + 1);
+
+    const allDoneName = `${STEM}-ref-all-done`;
+    const allDoneFlags = await prepared(allDoneName);
+    const allDoneCampaign = await openCampaign(packNamed(flagsOf(allDoneFlags)));
+    const allDoneDigest = (await starter(allDoneCampaign)).digest;
+    const allReleased = taskSets(logOf(allDoneName)).released;
+    for (const [at, version] of allReleased.entries())
+      seedRefSolve(logFile(allDoneName), allDoneDigest, version, `pre-${String(at)}`, { outcome: "pass" });
+    let turn1 = "";
+    await harnessBuilder([...allDoneFlags, "--moves", "2"], {
+      seated: builderScript(tying(), [
+        {
+          wait: async (context) => {
+            turn1 = JSON.stringify(context.messages);
+            return ["bash", { command: "ls delivered" }];
+          },
+        },
+        FINISH_IDLE,
+      ]),
+      examine: unwritten,
+    });
+    expect(practiceRan(logOf(allDoneName))).toHaveLength(allReleased.length);
+    expect(said(allDoneName, "bash")[0]).toContain(TASKS[0]?.taskId ?? "");
+    expect(turn1).toContain("The reference has tried each practice task once for you");
+
+    const settleName = `${STEM}-ref-settle`;
+    const settleFlags = await prepared(settleName);
+    const settleCampaign = await openCampaign(packNamed(flagsOf(settleFlags)));
+    const settleRef = await starter(settleCampaign);
+    const settleLog = logFile(settleName);
+    const [vPass = "", vUnruled = "", vRuled = ""] = taskSets(logOf(settleName)).released;
+    seedRefSolve(settleLog, settleRef.digest, vPass, "s-pass", { outcome: "pass" });
+    seedRefSolve(settleLog, settleRef.digest, vUnruled, "s-unruled", { outcome: "fail", kind: "rejected" });
+    seedRefSolve(settleLog, settleRef.digest, vRuled, "s-ruled", { outcome: "fail", kind: "rejected" });
+    append(settleLog, "referee.finding", {
+      reader: "r-1",
+      solve: "s-ruled",
+      ruling: "solver-fail",
+      summary: "already ruled",
+    });
+    const markedSeen: string[] = [];
+    const auditedSeen: string[] = [];
+    let practisedCalls = 0;
+    const benchStub = {
+      request: {
+        id: "b-1",
+        log: settleLog,
+        contract: { rules: [], scope: "", conventions: "" },
+        limits: { concurrency: 2, practiceSolves: 10 },
+        practise: async () => {
+          practisedCalls += 1;
+          return { solve: "s-unexpected", ending: { outcome: "pass" } as const };
+        },
+        markPractice: async (_v: string, solve: string) => {
+          markedSeen.push(solve);
+          return ["Marks: 1/1 (resumed mark line)"];
+        },
+        auditor: async (solve: string) => {
+          auditedSeen.push(solve);
+          return { ruling: "solver-fail" as const, summary: "checked", probes: [] };
+        },
+      },
+      home: "",
+      staged: root,
+      reference: { dir: settleRef.dir, harness: { digest: settleRef.digest, toolTree: null } },
+      tasks: [vPass, vUnruled, vRuled].map((version, i) => ({
+        version,
+        task: { taskId: TASKS[i]?.taskId ?? version, family: "f", publicInput: {} },
+      })),
+      faulty: new Set<string>(),
+      faults: [],
+      spent: 0,
+      kill: new AbortController().signal,
+      halt: new AbortController(),
+      fatal: null,
+      within: async <T>(fn: () => Promise<T>) => fn(),
+    };
+    // SAFETY: referenceWork reads only this subset of Bench fields.
+    const settledText = await referenceWork(benchStub as unknown as Parameters<typeof referenceWork>[0]);
+    expect([practisedCalls, markedSeen, auditedSeen]).toEqual([0, ["s-pass"], ["s-unruled"]]);
+    expect(settledText).toContain("resumed mark line");
   });
 });

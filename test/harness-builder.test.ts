@@ -46,7 +46,7 @@ import {
   scriptedModel,
   supplying,
 } from "./helpers/fixture-pack.ts";
-import { AIM, answered, HANDED, handed, pythonCheck } from "./helpers/examiner-seat.ts";
+import { answered, HANDED, handed, pythonCheck } from "./helpers/examiner-seat.ts";
 import { anyOf, arrayWith, containing, objectWith } from "./helpers/matchers.ts";
 import { lay } from "./helpers/lay.ts";
 import { sixPoints, withPoints } from "./helpers/points.ts";
@@ -82,12 +82,7 @@ function draftedOf(tasks: readonly FixtureTask[]) {
     ],
     checks: [{ id: "check-product", rule: "R1", assertion: "The answer is six times the base." }],
     evaluator: pythonCheck('given == str(public["base"] * 6)'),
-    tasks: tasks.map(({ family, publicInput, hidden }) => ({
-      family,
-      public_input: publicInput,
-      hidden,
-      aim: AIM,
-    })),
+    tasks: tasks.map(({ family, publicInput, hidden }) => ({ family, public_input: publicInput, hidden })),
     accept_controls: tasks.map(({ publicInput }, task) => ({
       task,
       ...handed(String(publicInput.base * 6)),

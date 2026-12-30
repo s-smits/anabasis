@@ -77,7 +77,6 @@ import { ungated } from "../tools/campaign/prepare.ts";
 import { runAccept } from "../tools/eval/accept.ts";
 import { draftCommand, runDraft } from "../tools/eval/draft.ts";
 import {
-  AIM,
   call,
   control,
   draftArgs,
@@ -455,7 +454,6 @@ describe("draft shape and session gate", () => {
       SOUND,
       [],
     ]);
-    expect(JSON.stringify(draftOf(read(s.log)))).not.toContain(AIM.slip);
 
     const home = realpathSync(mkdtempSync(join(tmpdir(), "ana-draft-home-")));
     const homeSeat = seat("draft", []);
@@ -1656,7 +1654,6 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
           files: [{ path: "INSTRUCTION.md", text: `Write memo.md and summary.csv for case ${String(i)}.` }],
         },
         hidden: { deliverables: ["memo.md", "summary.csv"], points },
-        aim: AIM,
       })),
       accept_controls: [0, 1, 2].map((task) => ({
         task,

@@ -29,7 +29,7 @@ export const DIFFICULTY_SCALE = `The plain agent is an able analyst with a shell
 
 ${RUNGS.map((rung, at) => `- ${String(at)}: ${rung}`).join("\n")}
 
-A task stands on its rung when you can say what the plain agent will do in it, why its own checks will let that pass, and which records in the files refute it. Say the first two in \`aim\` with every task.
+A task stands on its rung when you can say what the plain agent will do in it, why its own checks will let that pass, and which records in the files refute it.
 Climb from a task on which it fell short. Take that world, whose files you know well, and let the next decision rest on the last one: who has to act on it, what they commit to, what that sets in motion for somebody else, and what the first answer has to become once the last one is known. A world built well carries several rungs, and its files are already right.
 
 Examples (rung 1 -> 3 -> 6):

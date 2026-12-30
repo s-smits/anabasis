@@ -295,9 +295,7 @@ function cwdOf(pid: string): string {
 export function processes(table = runTextSyncOrThrow(["ps", "-axo", "pid=,args="]).split("\n")): Running[] {
   const found = table.flatMap((row) => {
     const [pid = "", ...args] = row.trim().split(/\s+/u);
-    return writesCampaign(args) || runsAs(args, [CLI]) || args.some((arg) => arg.endsWith(SEAT))
-      ? [{ pid, args }]
-      : [];
+    return writesCampaign(args) || runsAs(args, [CLI, SEAT]) ? [{ pid, args }] : [];
   });
   if (found.length === 0) return [];
   if (existsSync("/proc/self/cwd")) {

@@ -66,6 +66,8 @@ describe("each login's live runs, on every host", () => {
     expect(seatsIn(table, "here")).toEqual([{ name: "sim-a", login: "3", host: "here" }]);
     const olderTree = seat.replace("try-before-launch", "system-path-simulation").split(" ");
     expect(seatsIn([{ args: olderTree }], "here")).toHaveLength(1);
+    const elsewhere = `ssh runner cd ~/tree && ${seat}`.split(" ");
+    expect(seatsIn([{ args: elsewhere }], "here")).toEqual([]);
   });
 
   it("takes a login's cap from its subscription, below its own entry and above the bare number", () => {

@@ -89,7 +89,7 @@ const systemOf = (judged: boolean): string =>
         ]
       : []),
     `You hold the pen for precise repairs. Edit \`hidden\` in \`case/<task>/task.json\` with your ordinary tools, then call \`repair_task\`. Correct a key, tolerance or clipped \`[0, 1]\` scale ceiling that contradicts the files or puts meaningfully different answers at the same full score${judged ? `, sharpen a point, split one whose parts can be met or missed separately while the task stays within ${String(POINTS.most)}, drop one that is taste, a duplicate, an extra that nothing in the request or files calls for or, on a new kind of work and beside the decision, won by any tidy answer, and add one whose absence would cost the recipient` : ""}. The host keeps your version once the author's answer still passes. Repair only what one of your answers or scripts shows to be at fault.`,
-    `Larger faults go back to the Examiner, who owns the request and its files: a request that is unclear or cannot be answered,${judged ? "" : " a task of a new kind that every capable generalist finishes in full,"} returning work that a careless delivery passes, a decision the files give away, results that all hang on one key. Use \`set_aside\`, say what you saw and what would make the task great: files that themselves rule out a plausible way of doing it, never a hidden rule or a faulty file. Return only what no repair can save.`,
+    `Larger faults go back to the Examiner, who owns the request and its files: a request that is unclear or cannot be answered,${judged ? "" : " a task of a new kind that every capable generalist finishes in full,"} returning work that a careless delivery passes, a decision the files give away, results that all hang on one key. Use \`set_aside\` and say what you did and what it showed. What the next task asks is the Examiner's to choose. Return only what no repair can save.`,
     `You have ${String(BUDGET.turns)} turns, ${String(BUDGET.seconds / 60)} minutes and ${String(BUDGET.probes)} probes. Finish with \`finish_review\`.`,
   ].join("\n\n");
 
@@ -182,10 +182,7 @@ function penTools(given: BatchReview, targets: readonly Target[], cwd: string) {
     description: "Take a task out of this comparison and return it to the Examiner.",
     parameters: Type.Object({
       task: NAMED,
-      why: Type.String({
-        minLength: 1,
-        description: "What you did, what it showed, and what would make the task great.",
-      }),
+      why: Type.String({ minLength: 1, description: "What you did and what it showed." }),
     }),
     execute: async ({ task: slot, why }) => {
       const target = targetOf(slot);
@@ -366,7 +363,7 @@ export async function reviewBatch(
     parameters: Type.Object({
       report: Type.String({
         minLength: 1,
-        description: "What held, what did not, and how the Examiner's next tasks can be better.",
+        description: "What held, what did not, and the work that showed it.",
       }),
       plainErrors: Type.Optional(
         Type.Array(PLAIN_ERROR, {

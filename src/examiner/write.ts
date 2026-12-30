@@ -430,7 +430,7 @@ function chooseTasks(
   const reviewed = new Set(
     eventsOf(events, "referee.batch").flatMap(({ event: { data } }) => asStrings(data.reviewed)),
   );
-  const short = fellShort(events, contract.objective);
+  const confirmed = reviewed.intersection(fellShort(events, contract.objective));
   const wentBack = ({ version }: { readonly version: string }) =>
     own.includes(version) && heard.get(version) !== "back" && states.get(version) === "refused";
   const removed = remove.flatMap((id) => {
@@ -438,7 +438,7 @@ function chooseTasks(
     const found = matches.filter((t) => eligible.has(t.version));
     if (found.length === 0 && matches.some(wentBack)) return [];
     if (found.length === 1 && found[0]) {
-      if (!reviewed.has(found[0].version) || !short.has(found[0].version)) return [found[0]];
+      if (!confirmed.has(found[0].version)) return [found[0]];
       throw new Error(
         `${id} stays: the Auditor has confirmed where the plain agent fell short on it. If it is flawed, say so when you finish.`,
       );

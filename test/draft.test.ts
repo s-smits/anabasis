@@ -442,7 +442,7 @@ describe("draft shape and session gate", () => {
         ...draftArgs(SOUND),
         tasks: asArray(draftArgs(SOUND).tasks).map((task) => ({
           ...asRecord(task),
-          aim: { ...AIM, rung: 4 },
+          aim: { ...AIM, rung: 2 },
         })),
       }),
       drafted(SOUND),
@@ -462,7 +462,7 @@ describe("draft shape and session gate", () => {
       SOUND,
       [],
     ]);
-    expect(callTexts(s.log)[2]).toContain("example 2: rung 4 is too low for a new kind of work");
+    expect(callTexts(s.log)[2]).toContain("example 2: rung 2 is too low for a new kind of work");
     expect(JSON.stringify(draftOf(read(s.log)))).not.toContain(AIM.slip);
 
     const home = realpathSync(mkdtempSync(join(tmpdir(), "ana-draft-home-")));

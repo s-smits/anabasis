@@ -35,7 +35,7 @@ export function plainTries(events: readonly LogEvent[], objective: Objective | u
     const code = objectiveOf(verdicts.get(id)?.checker);
     const whole = valid ? solveScore(judge, code, marks.get(id)?.share ?? null) : 0;
     if (whole === null) continue;
-    tries.set(under.task, { solve: id, score: judge?.code === 0 ? whole : Math.min(whole, code ?? whole) });
+    tries.set(under.task, { solve: id, score: valid && judge?.code !== 0 ? (code ?? whole) : whole });
   }
   return tries;
 }

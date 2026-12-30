@@ -169,7 +169,7 @@ describe("room for a harness to win", () => {
     expect(c.held()).toEqual(["edge", "below", "failed", "room"]);
   });
 
-  it("reads points where a Judge marks, code and points together where both count, and code by itself as well", async () => {
+  it("reads the plan where code scores it, whatever its points, and the points where nothing else is scored", async () => {
     const c = campaign();
     c.write("x-1", { met: { share: 0.92, code: 0.5 }, missed: { share: 0.6 } });
     expect(await c.ready(POINTS, 0)).toBe(true);
@@ -182,7 +182,7 @@ describe("room for a harness to win", () => {
     const hidden = campaign();
     const [dear, terse] = [
       { share: 1, code: ROOM.below - 0.01 },
-      { share: 0.85, code: 1 },
+      { share: 0.3, code: 1 },
     ];
     hidden.write("x-1", { dear, edge: { share: 1, code: ROOM.below }, terse });
     expect(await hidden.ready(both, 0)).toBe(true);

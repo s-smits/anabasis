@@ -29,6 +29,7 @@ import {
   publicObjective,
 } from "../src/kernel/contract.ts";
 import { append, read } from "../src/kernel/log.ts";
+import { GREAT_POINT } from "../src/kernel/points.ts";
 import { taskVersion } from "../src/kernel/task.ts";
 import { billedAll } from "../src/kernel/meter.ts";
 import { HOST_TOOLS_FILE, pinnedEngines, readBrief, verifierToolsDigest } from "../src/kernel/verify.ts";
@@ -511,6 +512,18 @@ describe("draft shape and session gate", () => {
           /ranked by (its share|the mean)/u.exec(systemPrompt({ ...RUBRIC_OBJECTIVE, items }))?.[1] ?? null,
       ),
     ).toEqual([null, "the mean", "its share"]);
+    expect(
+      [RUBRIC_OBJECTIVE.items, [...RUBRIC_OBJECTIVE.items, judged], [judged]].map((items) => {
+        const said = systemPrompt({ ...RUBRIC_OBJECTIVE, items });
+        return [GREAT_POINT, "is read from its plan alone", "what it does not read, the points do"].map(
+          (text) => said.includes(text),
+        );
+      }),
+    ).toEqual([
+      [false, false, false],
+      [true, true, false],
+      [true, false, true],
+    ]);
 
     const walledSeat = seat("draft", [drafted(SOUND), finish]);
     const seenPaths: { home: string; cwd: string | undefined }[] = [];

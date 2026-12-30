@@ -123,7 +123,7 @@ function systemPromptOf({
     ? "Check that the edited points resolve the prior findings without penalising sound work or introducing ambiguity."
     : hostDelivery
       ? "Check whether any point contradicts the files, rejects a sound alternative method, or leaves the main decision unscored."
-      : "Attack them with work: write the tidy answer that misleads its recipient and a sound one by another route, and mark both. A point that the first collects, the second loses, the files contradict or two markers read differently is faulty, and so is a missing one that would have caught the first. Points for checks, uncertainty or traceability as such reward show, and an extra that nothing in the request or files calls for separates nobody.";
+      : "Attack them with work: write the tidy answer that misleads its recipient and a sound one by another route, and mark both. A point that the first collects, the second loses, the files contradict or two markers read differently is faulty, and so is a missing one that would have caught the first. Points for checks, uncertainty or traceability as such reward show, and an extra that the request does not name and on which no decision turns separates nobody.";
   return [
     ...(repaired
       ? [

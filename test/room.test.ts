@@ -157,7 +157,7 @@ describe("room for a harness to win", () => {
     expect(await c.ready()).toBe(true);
     expect(c.held()).toEqual(["easy-0", "easy-1", "easy-2", "easy-3", "edge", "below", "failed"]);
     expect(c.reasons().map(([version]) => version)).toEqual(["easy-4", "easy-5", "easy-6"]);
-    expect(c.reasons()[0]?.[1]).toContain("1.00 of 1 on its first try");
+    expect(c.reasons()[0]?.[1]).toContain("1.00 of 1 by code on its first try");
     expect(await c.ready()).toBe(false);
     expect(c.tried).toHaveLength(10);
     c.write("x-2", { late: 0.95, room: 0.2 });
@@ -174,6 +174,7 @@ describe("room for a harness to win", () => {
     c.write("x-1", { met: { share: 0.92, code: 0.5 }, missed: { share: 0.6 } });
     expect(await c.ready(POINTS, 0)).toBe(true);
     expect(c.held()).toEqual(["missed"]);
+    expect(c.reasons()[0]?.[1]).toContain("0.92 of 1 on its first try");
     const both = { ...CODE, items: [{ id: "fit", weight: 1 }, ...(POINTS.items ?? [])] } satisfies Objective;
     const mixed = campaign();
     mixed.write("x-1", { half: { share: 1, code: 0.6 }, unmarked: 1 });
@@ -187,6 +188,7 @@ describe("room for a harness to win", () => {
     hidden.write("x-1", { dear, edge: { share: 1, code: ROOM.below }, terse });
     expect(await hidden.ready(both, 0)).toBe(true);
     expect(hidden.held()).toEqual(["dear"]);
+    expect(hidden.reasons().find(([version]) => version === "terse")?.[1]).toContain("1.00 of 1 by code");
     const unscaled: Objective = { quantity: "mass", direction: "lower" };
     expect(fellShort(read(hidden.log), unscaled).size).toBe(0);
   });

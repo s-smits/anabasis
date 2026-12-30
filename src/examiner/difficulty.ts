@@ -39,13 +39,13 @@ Examples (rung 1 -> 3 -> 6):
 - Exhibition loan. A crate valued twice -> insurance per route, where some routes have two incidents on record and some have none, and none is not the same as safe -> routes, climate limits, insurance and lender terms that still agree when one lender withdraws.`;
 
 export const RESULTS =
-  "A try takes minutes, and you hear your forecast again beside what happened. That is how you learn where this solver really stops, so hand tasks in one by one and let each result shape the next! Hand a task in as soon as your three routes agree with your forecast: most tasks go back, and only one on which the plain agent falls short has earned a longer check of its key.";
+  "A try takes minutes, and you hear your forecast again beside what happened. That is how you learn where this solver really stops, so hand tasks in one by one and let each result shape the next! Most tasks go back, so spend your care on the few that do not: only a task on which the plain agent falls short has earned a longer check of its key.";
 
 export const CLIMB =
-  "What did it test without being told? That catch is spent, and a better hidden one goes the same way. Set a decision that turns on how much, in this world or another.";
+  "What did it test without being told? That catch is spent, and a better hidden one goes the same way. Read what it did take for granted, in this work and in its earlier tries, and set a decision that turns on that.";
 
 export const SOUND_ROOM =
-  "Now see whether the gap is real, before you build on it. Find the step at which it went wrong. Let the program that wrote the files, unchanged, write a dozen fresh sets. On each, reach an answer by its method, by yours and by a second sound one, and let the process itself decide which served the recipient best. On average the sound ones come out nearly the same and its own clearly worse. Where your figures gather away from those you put in, mend your method, never the seed or the payoffs. Where its method does as well on average, or the files allow its figure as well as yours, the gap lies in your key: remove the task, or mend it and hand it in again. Make each point as wide as the sound methods differ over those sets.";
+  "Now see whether the gap is real, before you build on it. Find the step at which it went wrong. Let the program that wrote the files, unchanged, write a dozen fresh sets. On each, reach an answer by its method, by yours and by a second sound one, and let the process itself decide which served the recipient best. On average the sound ones come out nearly the same and its own clearly worse. Where your figures gather away from those you put in, mend your method, never the seed or the payoffs. Where its method does as well on average, or the files allow its figure as well as yours, the gap lies in your key: remove the task, or mend it and hand it in again. Make each point as wide as the sound methods differ over those sets. Where the gap holds, you have found something rare: a habit. What did the agent take for granted and never test? Set other work, in another trade and with other files, in which the same habit costs its recipient dearly.";
 
 export const tooLow = ({ rung }: Aim): string | null =>
   rung < LEAST

@@ -489,6 +489,22 @@ describe("firstComparisonDelay", () => {
     ];
     expect(firstComparisonDelay(releasedBelowFloor)).toBeNull();
 
+    const returned = (back: number) => [
+      ...trueHoldOff.slice(0, -1),
+      logged(at(30), "task.state" as const, { version: "v-3", state: "refused" }),
+      ...(back === 0
+        ? []
+        : [
+            logged(at(back), "task.proposed" as const, { version: "v-new" }),
+            logged(at(back), "task.gate" as const, { version: "v-new", gate: 1, outcome: "passed" }),
+          ]),
+      logged(at(150), "comparison.started" as const, { session: "g-1" }),
+    ];
+    expect(firstComparisonDelay(returned(0))).toBeNull();
+    const again = firstComparisonDelay(returned(140));
+    expect(again?.long).toBe(false);
+    expect(again?.hours).toBeCloseTo(10 / 60, 2);
+
     const lateSetting = [
       ...build(
         undefined,

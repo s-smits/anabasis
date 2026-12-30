@@ -251,7 +251,7 @@ export function examSupply(events: readonly LogEvent[]) {
 
 function firstAdmissibleIndex(events: readonly LogEvent[], end: number): number {
   let [checkerRead, gates, level] = [false, 0, DEFAULT_LEVEL];
-  let target: number = SIZE.tasks;
+  let [target, since]: [number, number] = [SIZE.tasks, -1];
   for (const { index: at, event } of eventsOf(events, ADMISSIBLE_KINDS, end - 1)) {
     const { kind, data } = event;
     if (kind === "checker.read") checkerRead = true;
@@ -262,9 +262,11 @@ function firstAdmissibleIndex(events: readonly LogEvent[], end: number): number 
     if (!checkerRead || gates < floor) continue;
     const prefix = events.slice(0, at + 1);
     const supply = supplyOf(prefix);
-    if (supply.held >= floor && refusals(supply, compareRequestOf(planOn(prefix))).length === 0) return at;
+    const ready = supply.held >= floor && refusals(supply, compareRequestOf(planOn(prefix))).length === 0;
+    if (!ready) since = -1;
+    else if (since === -1) since = at;
   }
-  return -1;
+  return since;
 }
 
 export function firstComparisonDelay(events: readonly LogEvent[]) {

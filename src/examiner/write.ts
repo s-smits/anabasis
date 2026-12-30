@@ -1,7 +1,7 @@
 import { type Static, Type } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
 import { openingOf } from "../campaign/opening.ts";
-import { plainTries, ROOM } from "../campaign/room.ts";
+import { fellShort, plainTries } from "../campaign/room.ts";
 import { probeWitnessFiles } from "../kernel/acceptance.ts";
 import { type AnswerFile, keepAnswerFiles } from "../kernel/answer-files.ts";
 import type { Contract } from "../kernel/contract.ts";
@@ -44,6 +44,7 @@ import { decodedJsonText } from "../meta/json-runtime.ts";
 import {
   asRecord,
   asString,
+  asStrings,
   isNumber,
   isRecord,
   isString,
@@ -54,6 +55,7 @@ import {
 } from "../meta/json-shape.ts";
 import { pooled } from "../meta/subprocess.ts";
 import { errorMessage } from "../meta/process.ts";
+import { hasText } from "../meta/text.ts";
 import { hashJsonValue } from "../meta/digest.ts";
 import { text, tool } from "../tools/answer.ts";
 import { TEXT_FILES, type Witness, witnessFingerprints, witnessOf } from "./draft.ts";
@@ -347,7 +349,9 @@ function triesOf({ request: { log, contract }, held }: Desk) {
   const events = readCompact(log, CALL_KINDS);
   const states = taskSets(events).states;
   const standing = held.filter((version) => states.get(version) === "held");
-  return { events, states, standing, tries: plainTries(events, contract.objective) };
+  const { objective } = contract;
+  const [tries, short] = [plainTries(events, objective), fellShort(events, objective)];
+  return { events, states, standing, tries, short };
 }
 
 const aimOf = (data: JsonObject): Aim | null => {
@@ -357,18 +361,21 @@ const aimOf = (data: JsonObject): Aim | null => {
 
 function aimsAgainstTries(
   proposed: readonly JsonObject[],
-  tries: ReadonlyMap<string, { readonly score: number }>,
+  { tries, short, states }: Pick<ReturnType<typeof triesOf>, "tries" | "short" | "states">,
 ): string[] {
   const aimed = proposed.flatMap((data) => {
-    const [aim, tried] = [aimOf(data), tries.get(asString(data.version) ?? "")];
-    return aim === null || tried === undefined ? [] : [{ rung: aim.rung, fell: tried.score < ROOM.below }];
+    const [aim, version] = [aimOf(data), asString(data.version) ?? ""];
+    const stands = short.has(version) && states.get(version) !== "refused";
+    return aim === null || !tries.has(version) ? [] : [{ rung: aim.rung, stands }];
   });
   const rungs = [...Map.groupBy(aimed, ({ rung }) => rung)].toSorted(([a], [b]) => a - b);
   const said = rungs.map(
     ([rung, all]) =>
-      `rung ${String(rung)}, ${String(all.filter(({ fell }) => fell).length)} of ${String(all.length)}`,
+      `rung ${String(rung)}, ${String(all.filter(({ stands }) => stands).length)} of ${String(all.length)}`,
   );
-  return said.length === 0 ? [] : [`The plain agent fell short so far: ${said.join("; ")}.`];
+  return said.length === 0
+    ? []
+    : [`Tasks that stand because the plain agent fell short: ${said.join("; ")}.`];
 }
 
 const HEARD = {
@@ -378,32 +385,32 @@ const HEARD = {
 } as const;
 
 function newTries(desk: Desk): string[] {
-  const { events, states, tries } = triesOf(desk);
+  const tried = triesOf(desk);
+  const { events, states, tries, short } = tried;
   const proposed = eventsOf(events, "task.proposed").map(({ event: { data } }) => data);
   const byVersion = new Map(proposed.map((data) => [data.version, data]));
   const reasons = new Map(
     eventsOf(events, TASK_ADMISSION).map(({ event: { data } }) => [data.version, asString(data.reason)]),
   );
   const news = desk.held.flatMap((version) => {
-    const [back, tried] = [states.get(version) === "refused", tries.get(version)];
-    if (!back && tried === undefined) return [];
-    const fell = tried !== undefined && tried.score < ROOM.below;
-    const how = back ? "back" : fell ? "short" : "easy";
+    const back = states.get(version) === "refused";
+    if (!back && !tries.has(version)) return [];
+    const how = back ? "back" : short.has(version) ? "short" : "easy";
     if (desk.heard.get(version) === how) return [];
     desk.heard.set(version, how);
     const data = byVersion.get(version) ?? {};
     const [taskId, aim] = [asString(data.taskId) ?? version, aimOf(data)];
-    return [
-      [
-        `${taskId} ${HEARD[how]}${back ? ` ${reasons.get(version) ?? ""}` : ""}`,
-        ...(aim === null ? [] : [forecast(aim)]),
-        ...(tried === undefined
-          ? []
-          : [`Its work is in \`${PLAIN_ANSWERS}/${taskId}/\`. ${fell ? SOUND_ROOM : CLIMB}`]),
-      ].join(" "),
+    const said = [
+      `${taskId} ${HEARD[how]}`,
+      back ? reasons.get(version) : null,
+      aim === null ? null : forecast(aim),
+      tries.has(version)
+        ? `Its work is in \`${PLAIN_ANSWERS}/${taskId}/\`. ${short.has(version) ? SOUND_ROOM : CLIMB}`
+        : null,
     ];
+    return [said.flatMap((part) => (hasText(part) ? [part.replace(/[^.!?]$/u, "$&.")] : [])).join(" ")];
   });
-  return news.length === 0 ? [] : [...news, ...aimsAgainstTries(proposed, tries)];
+  return news.length === 0 ? [] : [...news, ...aimsAgainstTries(proposed, tried)];
 }
 
 function newsOf(desk: Desk): string {
@@ -412,19 +419,31 @@ function newsOf(desk: Desk): string {
   return lines.join("\n");
 }
 
-function chooseTasks({ request: { log, tasks }, held: own, heard }: Desk, remove: readonly string[]) {
+function chooseTasks(
+  { request: { log, tasks, contract }, held: own, heard }: Desk,
+  remove: readonly string[],
+) {
   const events = readExaminerEvents(log, CALL_KINDS);
   requireBetweenDraws(events);
   const { held, states } = taskSets(events);
   const [eligible, proposals] = [new Set(held), proposalsOf(events)];
   const byId = Map.groupBy(proposals, (t) => t.taskId);
+  const reviewed = new Set(
+    eventsOf(events, "referee.batch").flatMap(({ event: { data } }) => asStrings(data.reviewed)),
+  );
+  const short = fellShort(events, contract.objective);
   const wentBack = ({ version }: { readonly version: string }) =>
     own.includes(version) && heard.get(version) !== "back" && states.get(version) === "refused";
   const removed = remove.flatMap((id) => {
     const matches = byId.get(id) ?? [];
     const found = matches.filter((t) => eligible.has(t.version));
     if (found.length === 0 && matches.some(wentBack)) return [];
-    if (found.length === 1 && found[0]) return [found[0]];
+    if (found.length === 1 && found[0]) {
+      if (!reviewed.has(found[0].version) || !short.has(found[0].version)) return [found[0]];
+      throw new Error(
+        `${id} stays: the Auditor has confirmed where the plain agent fell short on it. If it is flawed, say so when you finish.`,
+      );
+    }
     const state = matches.length === 1 && matches[0] ? states.get(matches[0].version) : null;
     throw new Error(
       `${id} is ${state ?? "unknown or ambiguous"}. Choose a unique held task ID from metrics.json.`,
@@ -481,7 +500,7 @@ function updateTaskset(desk: Desk): AgentTool {
           throw error;
         }
         const before = desk.held.length;
-        const lines = [...commitEvaluatedBatch(desk, evaluated), ...newTries(desk)];
+        const lines = commitEvaluatedBatch(desk, evaluated);
         const { states } = triesOf(desk);
         const going = removed.filter(({ version }) => states.get(version) === "held");
         if (going.length > 0) {
@@ -495,6 +514,7 @@ function updateTaskset(desk: Desk): AgentTool {
             lines.push(`Kept ${named} unchanged because some additions failed.`);
           }
         }
+        lines.push(...newTries(desk));
         desk.request.written?.();
         const health = desk.refreshOpening();
         lines.push(

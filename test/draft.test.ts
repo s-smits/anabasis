@@ -15,7 +15,7 @@ import { draftExpectsDeliverables } from "../tools/wri/rejections.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { type Draft, draftContentDigest, draftFaults, drafting } from "../src/examiner/draft.ts";
 import { COMMISSION, HIGHER } from "../src/examiner/commission.ts";
-import { DIFFICULTY_SCALE } from "../src/examiner/difficulty.ts";
+import { DIFFICULTY_SCALE, RESULTS } from "../src/examiner/difficulty.ts";
 import { ASKED, POINTED, systemPrompt } from "../src/examiner/prompt.ts";
 import { referenceTrial, taskHistory } from "../src/examiner/record.ts";
 import { examine, type Session } from "../src/examiner/session.ts";
@@ -498,11 +498,12 @@ describe("draft shape and session gate", () => {
     for (const text of [COMMISSION, DIFFICULTY_SCALE, draftPrompt]) expect(examined.exec(text)).toBeNull();
     expect([
       systemPrompt().includes(COMMISSION),
+      !systemPrompt(OBJECTIVE).includes(RESULTS) && systemPrompt(RUBRIC_OBJECTIVE).includes(RESULTS),
       draftPrompt.includes(COMMISSION),
       draftPrompt.includes(`${String(TIE_TOLERANCE * 100)}%`),
       systemPrompt(OBJECTIVE).includes("of the larger measure"),
       systemPrompt(RUBRIC_OBJECTIVE).includes("on the [0, 1] scale"),
-    ]).toEqual([true, true, true, true, true]);
+    ]).toEqual([true, true, true, true, true, true]);
     const judged = { id: "clarity", kind: "judge" as const, criterion: "Explain each step." };
     expect(
       [RUBRIC_OBJECTIVE.items, [...RUBRIC_OBJECTIVE.items, judged], [judged]].map(

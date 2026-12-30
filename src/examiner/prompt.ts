@@ -1,3 +1,4 @@
+import { hasScale } from "../campaign/room.ts";
 import { gapBasis, TIE_FLOOR } from "../kernel/compare.ts";
 import { codeObjective, type Contract, hasJudge, type Objective, objectiveLine } from "../kernel/contract.ts";
 import { isString } from "../meta/json-shape.ts";
@@ -68,7 +69,7 @@ ${hasJudge(objective) ? `- ${ASKED}\n- ${POINTED}\n- ${RETURNING_JUDGED}` : `- $
 - Revisit the operator's purpose as you add families.
 - ${ORACLE_GROUNDING} Exercise installed reference engines.
 - ${FROZEN_FAIR}`,
-    `## Difficulty\n${DIFFICULTY_SCALE}\n\n${RESULTS}`,
+    `## Difficulty\n${DIFFICULTY_SCALE}${hasScale(objective) ? `\n\n${RESULTS}` : ""}`,
     `## Commissions\n${COMMISSION}${hasJudge(objective) && codeObjective(objective) === undefined ? "\n\nNo code scores in this exam. So work out what each main plan costs, put it in `hidden`, and let the points ask for a plan that comes close to the least." : ""}\n\nThe opening evaluator scores every task of the campaign${hasJudge(objective) ? " and sets no bound on the work: what it does not read, the points do" : ""}. Vary the data, the circumstances and the decision through each task's files and \`hidden\`. For a new kind of work, spend most of your time on the idea: sketch several commissions, ask of each on which rung it stands and how much a better method would save the recipient, and build only the best. Ask for the results the recipient uses, not the steps towards them, and keep the meaning, unit and scope of each result clear. Hand each task to \`update_taskset\` with your own complete answer beside it. Retire flawed tasks. After a promotion, test decisions the new reference has yet to face. Next the Auditor attacks your tasks, repairs small faults itself and returns weak ones, so send it work you are proud of.`,
   ].join("\n\n");
 }

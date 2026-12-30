@@ -4,7 +4,7 @@
 
 Before reading outcomes, use only public inputs and rules. Identify what the recipient needs to do, what would go wrong under a plausible shortcut and which deliverable would reveal it. Then give the task its rung on the Examiner's own scale (`src/examiner/difficulty.ts`, 0 to 7) before you look at the rung that the Examiner gave it.
 
-Check the estimate against `bun run wri reader aim --log <run>`. Inspect validity, code, qualitative decisions and repeat variation separately. A high rung cannot establish real room for improvement.
+Check the estimate against `bun run wri reader aim --log <run>`, which reads what a session yielded and how its tasks scored, and against the Examiner's own `aim` in each `task.proposed` event. Inspect validity, code, qualitative decisions and repeat variation separately. A high rung cannot establish real room for improvement.
 
 The Examiner hands in every task with an `aim`: its rung, and what it expects the plain agent to do. The host reads it. A new kind of work below rung 5 goes back before anything is checked or solved, and every later try is reported beside the forecast. `aim` is logged with `task.proposed`, outside the task itself, so no Solver, Builder, marker or Auditor meets it. An author can write `5` on any task. The count of shortfalls per rung, which it hears after each try, and your blind rung show whether that happened.
 

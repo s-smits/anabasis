@@ -1,4 +1,4 @@
-import { solvesIn, writtenTasks } from "../src/kernel/solves.ts";
+import { proposalsOf, solvesIn, writtenTasks } from "../src/kernel/solves.ts";
 import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import {
   createAssistantMessageEventStream,
@@ -42,6 +42,7 @@ import {
   isString,
   type JsonObject,
   type JsonValue,
+  textOf,
 } from "../src/meta/json-shape.ts";
 import { tmpdir } from "../src/meta/os.ts";
 import { dirname, join } from "../src/meta/path.ts";
@@ -492,7 +493,8 @@ const triedBy = (log: string, version: string, objective: number) => {
   const tried = { ...conditionOf(version, "starter-h"), side: "calibrate" as const };
   const [id, solve] = [hashJsonValue(tried), `s-${version}`];
   append(log, "condition.recorded", { id, condition: requireJsonValue(tried) });
-  append(log, "solve.started", { solve, condition: id, comparison: "x-1", task: version });
+  const task = proposalsOf(read(log)).find((row) => row.version === version)?.taskId ?? version;
+  append(log, "solve.started", { solve, condition: id, comparison: "x-1", task });
   append(log, "verdict", { solve, kind: "pass", objective });
   append(log, "solve.finished", { solve, ending: { outcome: "pass" }, billed: 1 });
 };
@@ -817,21 +819,49 @@ describe("a session that writes tasks", () => {
     expect(news[0]).toContain(SOUND_ROOM);
     expect(news[1]).toStartWith("x-1-002 stays for now as one of the easier tasks");
     expect(news[1]).toContain(CLIMB);
-    expect(news[2]).toBe("The plain agent fell short so far: rung 5, 1 of 2.");
+    expect(news[2]).toBe("Tasks that stand because the plain agent fell short: rung 5, 1 of 2.");
     expect(mode.news()).toBe("");
     append(s.log, TASK_ADMISSION, { version: solved, gate: 3, outcome: "refused", reason: "No room: 1.00" });
     append(s.log, "task.state", { version: solved, state: "refused", session: "x-1" });
     expect(mode.supplied()).toBe(false);
     const heard = JSON.stringify((await invoke(update, "rest", { remove: ["x-1-002", "x-1-003"] })).output);
-    expect(heard).toContain("x-1-002 went back. No room: 1.00");
+    expect(heard).toContain("x-1-002 went back. No room: 1.00. You put it on rung 5");
     expect(heard).not.toContain("x-1-001");
     expect(taskSets(read(s.log)).held).toEqual([short]);
     await expect(invoke(update, "heard", { remove: ["x-1-002"] })).rejects.toThrow("x-1-002 is refused");
     const again = JSON.stringify((await invoke(update, "again", { add: [instance(9)] })).output);
     expect(again).not.toMatch(/went back|fell short/u);
     expect(written).toBe(3);
-    await invoke(update, "own", { remove: ["x-1-001"] });
-    expect(taskSets(read(s.log)).held).toEqual([]);
+    const [later = ""] = taskSets(read(s.log)).held.slice(1);
+    append(s.log, "referee.batch", { reviewed: [short, later] });
+    await expect(invoke(update, "reviewed", { remove: ["x-1-001"] })).rejects.toThrow(
+      "the Auditor has confirmed",
+    );
+    expect(taskSets(read(s.log)).held).toContain(short);
+  });
+
+  it("brings the news of a try with the next answer of any tool, and lays the plain agent's work beside it", async () => {
+    const s = seat("write", [propose(7), bash("true"), bash("ls plain-answers"), finish, finish]);
+    const objective = { quantity: "score", direction: "higher", scale: "unit" } as const;
+    let calls = 0;
+    const examined = await examine(
+      {
+        ...s.request,
+        contract: { ...s.request.contract, objective },
+        verify,
+        turning: () => {
+          calls += 1;
+          if (calls === 2) triedBy(s.log, taskSets(read(s.log)).held[0] ?? "", 0.5);
+        },
+      },
+      WALL,
+    );
+    expect(examined.held).toHaveLength(1);
+    const said = s.of(CALLED).map(({ text }) => textOf(text));
+    expect(said.map((one) => one.includes("x-1-001 stays: the plain agent fell short"))).toEqual(
+      said.map((_, at) => at === 1),
+    );
+    expect(said[2]).toStartWith("x-1-001");
   });
 
   it("hands back new kinds of work below rung 5 unchecked and uncounted, and takes any rung on practised ones", async () => {
@@ -866,7 +896,7 @@ describe("a session that writes tasks", () => {
     append(s.log, "task.state", { version: "v-prac", state: "released" });
     await invoke(update, "back", { add: [on(0, 8, " Practised ")] });
     expect(mode.counted()).toMatchObject({ proposed: 3, refused: [] });
-    const unfit: readonly JsonObject[] = [{}, { rung: 5 }, { rung: 8, slip: "x" }, { rung: 5, slip: "" }];
+    const unfit: readonly JsonObject[] = [{}, { rung: 5 }, { rung: 8, slip: "x" }, { rung: 5, slip: " " }];
     for (const aim of unfit)
       expect((): unknown =>
         validateToolArguments(update, {
@@ -888,7 +918,8 @@ describe("a session that writes tasks", () => {
       meanwhile();
       return verify(...given);
     };
-    const update = toolOf(writing({ ...s.request, contract, limits, verify: interrupted }, undefined));
+    const mode = writing({ ...s.request, contract, limits, verify: interrupted }, undefined);
+    const update = toolOf(mode);
     await invoke(update, "add", { add: [7, 8, 9].map((base) => proving(base)) });
     const [back = "", short = "", idle = ""] = taskSets(read(s.log)).held;
     meanwhile = () => {
@@ -901,6 +932,10 @@ describe("a session that writes tasks", () => {
         .output,
     );
     expect(said).toContain("Discarded x-1-002, x-1-003.");
+    expect(said).not.toContain("x-1-002 stays");
+    append(s.log, "task.state", { version: taskSets(read(s.log)).held[0] ?? "", state: "held" });
+    triedBy(s.log, taskSets(read(s.log)).held[0] ?? "", 0.5);
+    expect(mode.news()).toEndWith("Tasks that stand because the plain agent fell short: rung 5, 1 of 2.");
     const { held, states } = taskSets(read(s.log));
     expect(held).toHaveLength(1);
     expect([back, short, idle].map((version) => states.get(version))).toEqual([

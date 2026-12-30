@@ -17,7 +17,7 @@ export const AIM = Type.Object(
   {
     rung: Type.Integer({ minimum: 0, maximum: TOP, description: "Its rung on the difficulty scale." }),
     slip: Type.String({
-      minLength: 1,
+      pattern: "\\S",
       maxLength: 400,
       description: "What the plain agent will do in this task, and why its own checks will let it pass.",
     }),

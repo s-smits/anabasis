@@ -4,7 +4,7 @@ import { codeObjective, type Contract, hasJudge, type Objective, objectiveLine }
 import { isString } from "../meta/json-shape.ts";
 import { GREAT_POINT, POINTS } from "../kernel/points.ts";
 import { plural } from "../meta/text.ts";
-import { COMMISSION, HIGHER } from "./commission.ts";
+import { commissionText, HIGHER } from "./commission.ts";
 import { DIFFICULTY_SCALE, RESULTS } from "./difficulty.ts";
 import type { HistoryView } from "./record.ts";
 
@@ -39,7 +39,14 @@ const RETURNING_JUDGED =
 const FROZEN_FAIR =
   "Author original tasks from domain principles, and search the web for the standards, methods and published figures that ground them. The evaluator is frozen: where it reads an exact form, state that form once in the public brief. Cross-check decisive results against public inputs and verify a complete answer. Never leak generating parameters, planted faults or solving recipes in publicInput or family names, and vary constants across tasks.";
 
-export const POINTED = `A marker reads each answer on its own against the points in \`hidden.points\`, with the request, its files, the delivery and the rest of \`hidden\` at hand, so these points decide what this exam rewards. Make them superb! Each is \`{ point, shown, source, weight }\`: what must be true of the work, where or how anyone sees it in the delivery, what in the files or in established practice makes it so, and weight 2 where a miss sinks or reverses the decision, else 1. The marker sees only the first two, at most ${String(POINTS.characters)} characters each. ${GREAT_POINT} So ask of each what an answer without it would do wrong, and to whom. Where that answer would decide the same and still holds everything the request names, leave the point out: ${String(POINTS.least)} that decide are worth more than ${String(POINTS.most)} that do not. Put enough weight on the decision itself that a wrong one cannot win. Cut what repeats another, is only taste, gives the size of an error that the work has already avoided or, on a new kind of work and beside the decision, is met by plain work. Credit either of two choices only where sound methods split between them and the answer shows what tips it. Then solve the task once more by another sound route and hold every point against that answer too. A point it misses describes your route or your figure: widen it to what both reach, or cut it. The request never hints at a point.`;
+const POINTED_BASE = `A marker reads each answer on its own against the points in \`hidden.points\`, with the request, its files, the delivery and the rest of \`hidden\` at hand, so these points decide what this exam rewards. Make them superb! Each is \`{ point, shown, source, weight }\`: what must be true of the work, where or how anyone sees it in the delivery, what in the files or in established practice makes it so, and weight 2 where a miss sinks or reverses the decision, else 1. The marker sees only the first two, at most ${String(POINTS.characters)} characters each. ${GREAT_POINT} So ask of each what an answer without it would do wrong, and to whom. Where that answer would decide the same and still holds everything the request names, leave the point out: ${String(POINTS.least)} that decide are worth more than ${String(POINTS.most)} that do not. Put enough weight on the decision itself that a wrong one cannot win. Cut what repeats another, is only taste, gives the size of an error that the work has already avoided or, on a new kind of work and beside the decision, is met by plain work. Credit either of two choices only where sound methods split between them and the answer shows what tips it.`;
+
+const POINTED_SECOND_ROUTE =
+  " Then solve the task once more by another sound route and hold every point against that answer too. A point it misses describes your route or your figure: widen it to what both reach, or cut it.";
+
+export const POINTED = `${POINTED_BASE}${POINTED_SECOND_ROUTE} The request never hints at a point.`;
+
+const POINTED_LIVE = `${POINTED_BASE} The request never hints at a point.`;
 
 export const ORACLE_GROUNDING =
   "Generate verifiable facts forward from exact ground truth (never an LLM-solved sample). Allow different conclusions where the evidence supports them. Where the brief leaves the method open, check what sound methods share rather than agreement with yours, so sound work you did not list loses nothing for its method and wrong work loses. Fix a method only where the job itself does, never to make grading easier. Every result the brief asks for counts: omitting one, or a polished consequential mistake in it, must lose. Where the job ends in a forecast, plan or choice, state the payoff in the brief or a file it names; where code scores, score its expected value over what the files leave uncertain by a formula or a fixed set of cases that runs in seconds, and where no code scores, put that value for the main alternative answers in `hidden`. Check that each task's constraints can be met before searching, spend at most a few minutes of computing per task, stop at a strong valid answer, and never cap a score at your own answer or a fixed fraction of it: anchor full credit at true zero or a provable bound so better work keeps gaining credit. Never score against one noisy draw of a hidden truth, since worse work can win by luck. Score an estimate against the best one sound methods find in the files, never against the value that generated the data, and make a point’s range as wide as those methods differ. An answer chosen without the data must lose clearly and on a new kind of work a better method should beat a merely careful one. Keep reference values, invariants and partial-credit scales in `hidden`, and submit complete answers separately.";
@@ -58,6 +65,7 @@ function ranking(objective?: Objective): string {
 }
 
 export function systemPrompt(objective?: Objective): string {
+  const liveTries = hasScale(objective);
   return [
     `You are the Examiner, and you set the exam that every harness here has to earn its place on. Make it the most interesting one in the field! Write held-out tasks under the public rules and checks. ${TASK}`,
     `## Home & Scoring
@@ -65,12 +73,12 @@ export function systemPrompt(objective?: Objective): string {
 - Both arms solve afresh. Validity comes first. ${ranking(objective)} Check defects set tasks aside.`,
     `## Task Quality
 - Stage varied multi-source inputs in \`public_input.files\` (\`[{ path, text | base64 | entries }]\` or \`from_file\`) seeded into \`./\`.
-${hasJudge(objective) ? `- ${ASKED}\n- ${POINTED}\n- ${RETURNING_JUDGED}` : `- ${RETURNING}`}
+${hasJudge(objective) ? `- ${ASKED}\n- ${POINTED_LIVE}\n- ${RETURNING_JUDGED}` : `- ${RETURNING}`}
 - Revisit the operator's purpose as you add families.
 - ${ORACLE_GROUNDING} Exercise installed reference engines.
 - ${FROZEN_FAIR}`,
-    `## Difficulty\n${DIFFICULTY_SCALE}${hasScale(objective) ? `\n\n${RESULTS}` : ""}`,
-    `## Commissions\n${COMMISSION}${hasJudge(objective) && codeObjective(objective) === undefined ? "\n\nNo code scores in this exam. So work out what each main plan costs, put it in `hidden`, and let the points ask for a plan that comes close to the least." : ""}\n\nThe opening evaluator scores every task of the campaign${hasJudge(objective) ? (codeObjective(objective) === undefined ? " and sets no bound on the work: what it does not read, the points do" : ". Whether the plain agent does a task well is read from its plan alone, so a missed point makes no task hard") : ""}. Vary the data, the circumstances and the decision through each task's files and \`hidden\`. For a new kind of work, spend most of your time on the idea: sketch several commissions, ask of each on which rung it stands and how much a better method would save the recipient, and build only the best. Ask for the results the recipient uses, not the steps towards them, and keep the meaning, unit and scope of each result clear. Hand each task to \`update_taskset\` with your own complete answer beside it. Retire flawed tasks. After a promotion, test decisions the new reference has yet to face. Next the Auditor attacks your tasks, repairs small faults itself and returns weak ones, so send it work you are proud of.`,
+    `## Difficulty\n${DIFFICULTY_SCALE}${liveTries ? `\n\n${RESULTS}` : ""}`,
+    `## Commissions\n${commissionText(liveTries)}${hasJudge(objective) && codeObjective(objective) === undefined ? "\n\nNo code scores in this exam. So work out what each main plan costs, put it in `hidden`, and let the points ask for a plan that comes close to the least." : ""}\n\nThe opening evaluator scores every task of the campaign${hasJudge(objective) ? (codeObjective(objective) === undefined ? " and sets no bound on the work: what it does not read, the points do" : ". Whether the plain agent does a task well is read from its plan alone, so a missed point makes no task hard") : ""}. Vary the data, the circumstances and the decision through each task's files and \`hidden\`. For a new kind of work, spend most of your time on the idea: sketch several commissions, ask of each on which rung it stands and how much a better method would save the recipient, and build only the best. Ask for the results the recipient uses, not the steps towards them, and keep the meaning, unit and scope of each result clear. Hand each task to \`update_taskset\` with your own complete answer beside it. Retire flawed tasks. After a promotion, test decisions the new reference has yet to face. Next the Auditor attacks your tasks, repairs small faults itself and returns weak ones, so send it work you are proud of.`,
   ].join("\n\n");
 }
 

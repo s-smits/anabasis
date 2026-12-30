@@ -20,7 +20,7 @@ import {
   readEventAt,
   TRACE_KINDS,
 } from "../kernel/log.ts";
-import { checkCouldNotRun } from "../kernel/solve.ts";
+import { checkCouldNotRun, type Ending } from "../kernel/solve.ts";
 import { type Contract, hasJudge } from "../kernel/contract.ts";
 import {
   type Call,
@@ -37,7 +37,7 @@ import { billedParts } from "../kernel/meter.ts";
 import { practiceRecords } from "../kernel/reports.ts";
 import { releasedVersions, taskStates } from "../kernel/task.ts";
 import { addToSet, plural } from "../meta/text.ts";
-import { capturedJsonStringify } from "../meta/json-runtime.ts";
+import { capturedJsonStringify, parseJsonAs } from "../meta/json-runtime.ts";
 import { asString, isString, textOf } from "../meta/json-shape.ts";
 import { short } from "../campaign/admission.ts";
 import { join } from "../meta/path.ts";
@@ -102,15 +102,20 @@ export const PRACTICE_WAIT_SECONDS = 290;
 export const PRACTICE_FAULT =
   "A practice solve could not be run, which is the host's fault and not the harness's. The session ends here.";
 
-async function practise(bench: Bench, task: PracticeTask, kept: HarnessSnapshot, kill: AbortSignal) {
+async function settlePractice(
+  bench: Bench,
+  ran: { readonly task: PracticeTask; readonly solve: string; readonly ending: Ending },
+  kill: AbortSignal,
+  ruled = false,
+) {
+  const { task, solve, ending } = ran;
   const { request } = bench;
-  const { solve, ending } = await request.practise(task, kept.dir, kept.harness.digest, kill);
   const lines: string[] = [];
   if (checkCouldNotRun(ending)) {
     bench.faulty.add(task.version);
     lines.push("The task's own check could not run on this answer: the task leaves this session's practice.");
   }
-  if (rejected(ending) && request.auditor !== undefined) {
+  if (rejected(ending) && request.auditor !== undefined && !ruled) {
     const finding = await request.auditor(solve, task, kill).catch((error: unknown) => {
       bench.faults.push(`${solve}: ${errorMessage(error)}`);
       return null;
@@ -135,6 +140,11 @@ async function practise(bench: Bench, task: PracticeTask, kept: HarnessSnapshot,
       })),
     );
   return { task, solve, ending, lines };
+}
+
+async function practise(bench: Bench, task: PracticeTask, kept: HarnessSnapshot, kill: AbortSignal) {
+  const { solve, ending } = await bench.request.practise(task, kept.dir, kept.harness.digest, kill);
+  return settlePractice(bench, { task, solve, ending }, kill);
 }
 
 const sharedLeft = ({ campaign }: BuildRequest, events: readonly LogEvent[]) =>
@@ -328,6 +338,7 @@ async function runOpenBatch(
   ran: HarnessSnapshot,
   under: "harness" | "reference",
   requested: readonly string[],
+  prior: readonly Awaited<ReturnType<typeof practise>>[] = [],
 ): Promise<string> {
   const { request } = bench;
   const chosen = choosePracticeTasks(bench, requested);
@@ -360,7 +371,7 @@ async function runOpenBatch(
     }),
   );
   if (bench.fatal !== null) throw new Error(PRACTICE_FAULT);
-  const results = solved.flat();
+  const results = [...prior, ...solved.flat()];
   layWork(bench);
   bench.spent -= unstarted;
   if (budgetStopped) {
@@ -373,10 +384,32 @@ async function runOpenBatch(
 export async function referenceWork(bench: Bench): Promise<string> {
   const events = readCompact(bench.request.log, CALL_KINDS);
   if (events.some(({ kind }) => kind === "build.turn")) return "";
-  const asked = bench.tasks.flatMap(({ version, task }) => (bench.faulty.has(version) ? [] : [task.taskId]));
+  const reference = bench.reference.harness.digest;
+  const done = new Map(
+    practiceRan(events).flatMap((ran) =>
+      ran.ending !== null && ran.ending.outcome !== "non-result" && ran.under.harness === reference
+        ? [[ran.under.task, ran] as const]
+        : [],
+    ),
+  );
+  const open = bench.tasks.filter(({ version }) => !bench.faulty.has(version));
+  const resumed = open.flatMap((task) => {
+    const ran = done.get(task.version);
+    return ran?.ending == null ? [] : [{ task, solve: ran.id, ending: parseJsonAs<Ending>(ran.ending) }];
+  });
+  const asked = open.flatMap(({ version, task }) => (done.has(version) ? [] : [task.taskId]));
+  if (resumed.length === 0 && asked.length === 0) return "";
   if (asked.length > practiceLeft(bench, events)) return "";
+  const rulings = effectiveRulings(events);
   try {
-    const results = await bench.within(() => runOpenBatch(bench, bench.reference, "reference", asked));
+    const results = await bench.within(async () => {
+      const prior = await pooled(resumed, bench.request.limits.concurrency, (ran) =>
+        settlePractice(bench, ran, bench.kill, rulings.has(ran.solve)),
+      );
+      return asked.length === 0
+        ? formatPracticeResults(bench, bench.reference, "reference", prior)
+        : runOpenBatch(bench, bench.reference, "reference", asked, prior);
+    });
     return `The reference has tried each practice task once for you, and its work lies in ${DELIVERED}/:\n${results}`;
   } catch (error) {
     throw bench.fatal ?? error;

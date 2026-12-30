@@ -32,6 +32,15 @@ describe("a run's writers", () => {
       ["/wt", ["bun", "tools/campaign/harness-builder.ts", "--name", "r10"]],
       ["/wt", ["bun", "tools/eval/draft.ts", "--name", "r1", "--session", "d-1"]],
       ["/wt", ["nice", "-n", "19", "bun", "tools/campaign/harness-builder.ts", "--name", "r1"]],
+      ["/wt", ["/usr/bin/nice", "-n", "19", "bun", "tools/campaign/harness-builder.ts", "--name", "r1"]],
+      ["/wt", ["nice", "bun", "tools/campaign/harness-builder.ts", "--name", "r1"]],
+      ["/wt", ["nice", "-n19", "bun", "tools/campaign/harness-builder.ts", "--name", "r1"]],
+      ["/wt", ["nice", "--adjustment=10", "bun", "tools/campaign/harness-builder.ts", "--name", "r1"]],
+      ["/wt", ["nice", "--adjustment", "10", "bun", "tools/campaign/harness-builder.ts", "--name", "r1"]],
+      ["/wt", ["nice", "-10", "bun", "tools/campaign/harness-builder.ts", "--name", "r1"]],
+      ["/wt", ["nice", "-n", "19", "--", "bun", "tools/campaign/harness-builder.ts", "--name", "r1"]],
+      ["/wt", ["nice", "--", "bun", "tools/campaign/harness-builder.ts", "--name", "r1"]],
+      ["/wt", ["nice", "-n", "19", "zsh", "-c", "bun tools/campaign/harness-builder.ts --name r1"]],
       ["/wt", ["bun", "tools/campaign/harness-builder.ts", "--name=r1"]],
       ["/wt", ["bun", "tools/campaign/harness-builder.ts", "--name=r10"]],
       ["/wt", ["zsh", "-c", "bun tools/campaign/harness-builder.ts --name r1"]],
@@ -42,7 +51,9 @@ describe("a run's writers", () => {
       ["/wt", ["bun", "not-tools/d2/harness-builder.ts", "--name", "r1"]],
     ];
     const running = rows.map(([cwd, args], index) => ({ pid: index + 1, cwd, args }));
-    expect(writers(round, running).map(({ pid }) => pid)).toEqual([1, 2, 5, 11, 13, 14, 15, 18, 20, 21]);
+    expect(writers(round, running).map(({ pid }) => pid)).toEqual([
+      1, 2, 5, 11, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 24, 27, 29, 30,
+    ]);
   });
 });
 

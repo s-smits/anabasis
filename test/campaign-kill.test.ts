@@ -176,9 +176,21 @@ describe.concurrent("a campaign killed and run again", () => {
     expect(cut.after.filter(({ kind }) => kind === "harness.promoted")).toHaveLength(1);
   });
 
-  it("has the reference try every open task again after a kill among its first solves", async () => {
+  it("resumes only unfinished reference tasks after a kill among its first solves", async () => {
     const { before, after } = await killedAt({ kind: "solve.finished", count: 1 }, 1, false);
     expect(before.some(({ kind }) => kind === "build.turn")).toBe(false);
+    const startedBefore = new Map(
+      before.flatMap(({ kind, data }) =>
+        kind === "solve.started" ? [[word(data.solve), word(data.task)] as const] : [],
+      ),
+    );
+    const finishedBefore = new Set(
+      before.flatMap(({ kind, data }) => {
+        const task = startedBefore.get(word(data.solve));
+        return kind === "solve.finished" && task !== undefined ? [task] : [];
+      }),
+    );
+    expect(finishedBefore.size).toBeGreaterThanOrEqual(1);
     const later = after.slice(before.length);
     const turn = later.findIndex(({ kind }) => kind === "build.turn");
     const tried = later
@@ -188,8 +200,9 @@ describe.concurrent("a campaign killed and run again", () => {
     const open = before.find(({ kind }) => kind === "build.started")?.data.tasks;
     if (!Array.isArray(open)) throw new Error("the Builder's start names no open task");
     expect(taskSets(before).released).toHaveLength(open.length);
-    expect(tried).toHaveLength(open.length);
-    expect(new Set(tried).size).toBe(open.length);
+    expect(tried.some((task) => finishedBefore.has(task))).toBe(false);
+    expect(tried).toHaveLength(open.length - finishedBefore.size);
+    expect(new Set([...finishedBefore, ...tried]).size).toBe(open.length);
   });
 
   it("recovers a tool call and the working file after SIGKILL without repeating the edit", async () => {

@@ -8,7 +8,7 @@ import { append, CALL_KINDS, readCompact, TRACE_KINDS } from "../kernel/log.ts";
 import { priceKey, reportedShare, type Spent } from "../kernel/meter.ts";
 import { Cancellation } from "../kernel/solve.ts";
 import { examinerSessions } from "../kernel/solves.ts";
-import { sameServedModel } from "../kernel/trace.ts";
+import { modelDrifted } from "../kernel/trace.ts";
 import { boundText, hasText, plural } from "../meta/text.ts";
 import { type JsonObject, keyIfDefined } from "../meta/json-shape.ts";
 import { join } from "../meta/path.ts";
@@ -192,7 +192,7 @@ function askCycle(given: {
   let soFar: (() => Promise<Spent>) | undefined;
   let rested: Examined | null = null;
   let pending: "finished" | "supplied" | null = null;
-  let drifted = false;
+  let drifted: string | null = null;
   const start = () =>
     append(log, `${mode.kind}.started`, {
       session: asks.now.current.id,
@@ -227,8 +227,11 @@ function askCycle(given: {
   return {
     start,
     close,
-    drift: () => {
-      drifted = true;
+    drift: (served: string) => {
+      drifted ??= served;
+    },
+    get drifted() {
+      return drifted;
     },
     spending: (now: () => Promise<Spent>) => {
       soFar = now;
@@ -240,14 +243,16 @@ function askCycle(given: {
       return pending !== null;
     },
     queue: (ended: "finished" | "supplied") => {
-      if (!drifted && rest !== undefined && asking !== undefined) pending ??= ended;
+      if (drifted === null && rest !== undefined && asking !== undefined) pending ??= ended;
     },
     refusal: (): string | null =>
       rested !== null
         ? "The previous ask ended and the session is closing."
         : pending !== null
           ? "The previous ask ended; any further work waits for the next ask."
-          : null,
+          : drifted !== null
+            ? `The provider served ${drifted} instead of ${request.model.id}; the session is closing.`
+            : null,
     rest: async (): Promise<string | null> => {
       const ended = pending;
       pending = null;
@@ -330,7 +335,11 @@ async function examining(
     ];
     const outOfTurns = () => turns.length - asks.now.from >= asks.now.current.limits.turns;
     const askOver = () =>
-      cycle.rested !== null || finish.note !== null || mode.done() !== null || outOfTurns();
+      cycle.rested !== null ||
+      cycle.drifted !== null ||
+      finish.note !== null ||
+      mode.done() !== null ||
+      outOfTurns();
     const run = await runAgent({
       models: request.models,
       ...keyIfDefined("home", dirs === undefined ? undefined : join(dirs.host, "model")),
@@ -356,8 +365,12 @@ async function examining(
       afterTools: cycle.rest,
       next: async () => (askOver() ? null : `You have not called finish. ${mode.nudge}, or call finish.`),
       onTurn: (message) => {
-        if (hasText(message.responseModel) && !sameServedModel(message.responseModel, model.id))
-          cycle.drift();
+        if (
+          message.stopReason !== "error" &&
+          hasText(message.responseModel) &&
+          modelDrifted(model.provider, message.responseModel, model.id)
+        )
+          cycle.drift(message.responseModel);
         lastCall = message.content.flatMap((p) => (p.type === "toolCall" ? [p.id] : [])).at(-1);
       },
       onCompact: () => {
@@ -369,16 +382,19 @@ async function examining(
     if (cycle.rested !== null) return cycle.rested;
     const done = mode.done();
     const supplied = mode.supplied?.() === true;
+    const driftCrash =
+      cycle.drifted === null ? null : `provider served ${cycle.drifted} instead of ${model.id}`;
+    const crash = run.crash ?? driftCrash;
     const by = {
-      stands: done === "stands",
-      finished: done === "finished" || (finish.note !== null && !supplied),
-      supplied: finish.note !== null && supplied,
+      stands: driftCrash === null && done === "stands",
+      finished: driftCrash === null && (done === "finished" || (finish.note !== null && !supplied)),
+      supplied: driftCrash === null && finish.note !== null && supplied,
       killed: asks.caller.aborted,
       wall: asks.now.clock.signal.aborted,
-      crashed: run.crash !== null,
+      crashed: crash !== null,
       turns: outOfTurns(),
     };
-    return cycle.close(ENDINGS.find((reason) => by[reason]) ?? "stopped", run.crash, run.spent);
+    return cycle.close(ENDINGS.find((reason) => by[reason]) ?? "stopped", crash, run.spent);
   } finally {
     asks.leave();
     await env?.cleanup(BACKGROUND_CONTEXT).catch(() => undefined);

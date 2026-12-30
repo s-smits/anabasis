@@ -368,10 +368,9 @@ function aimsAgainstTries(
     const stands = short.has(version) && states.get(version) !== "refused";
     return aim === null || !tries.has(version) ? [] : [{ rung: aim.rung, stands }];
   });
-  const rungs = [...Map.groupBy(aimed, ({ rung }) => rung)].toSorted(([a], [b]) => a - b);
-  const said = rungs.map(
-    ([rung, all]) =>
-      `rung ${String(rung)}, ${String(all.filter(({ stands }) => stands).length)} of ${String(all.length)}`,
+  const said = Object.entries(Object.groupBy(aimed, ({ rung }) => rung)).map(
+    ([rung, all = []]) =>
+      `rung ${rung}, ${String(all.filter(({ stands }) => stands).length)} of ${String(all.length)}`,
   );
   return said.length === 0
     ? []

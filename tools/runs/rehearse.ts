@@ -339,12 +339,7 @@ function scriptedExaminer(
     }
     const all = [...own, ...copied];
     const add = all.map((task): JsonObject => {
-      const instance = {
-        family: task.family,
-        public_input: task.publicInput,
-        hidden: task.hidden ?? null,
-        aim: AIM,
-      };
+      const instance = { family: task.family, public_input: task.publicInput, hidden: task.hidden, aim: AIM };
       const source = asRecord(asRecord(task.publicInput)?.[COPY])?.of;
       const answer =
         answers.get(contentOf(task))?.pass ?? (isString(source) ? answers.get(source)?.pass : undefined);

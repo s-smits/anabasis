@@ -8,7 +8,7 @@ import { campaignLog } from "#tools/campaign/campaign.ts";
 import type { Seats } from "#tools/campaign/campaign-terms.ts";
 import { harnessBuilder } from "#tools/campaign/harness-builder.ts";
 import { scriptedSeats } from "#tools/runs/rehearse.ts";
-import { answered, handed } from "./examiner-seat.ts";
+import { AIM, answered, handed } from "./examiner-seat.ts";
 import {
   fixtureTasks,
   gradedOf,
@@ -79,6 +79,7 @@ if (import.meta.main) {
         family: `written-${String(baseOf(request.id) + index + 1)}`,
         public_input: { instruction: INSTRUCTION, base: baseOf(request.id) + index + 1 },
         hidden: null,
+        aim: AIM,
         ...handed(String((baseOf(request.id) + index + 1) * 6)),
       }));
       const note = "Eight more.";

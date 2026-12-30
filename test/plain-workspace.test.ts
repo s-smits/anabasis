@@ -45,6 +45,7 @@ import {
 } from "../tools/campaign/exam.ts";
 import { flagsOf, opened } from "../tools/campaign/campaign-terms.ts";
 import { REPO } from "../tools/campaign/campaign.ts";
+import { AIM } from "./helpers/examiner-seat.ts";
 import { lay } from "./helpers/lay.ts";
 import { logged } from "./helpers/logged.ts";
 // SAFETY: test-only stub for `AgentTool.execute` calls where tools ignore `api` or cap output locally.
@@ -282,6 +283,7 @@ describe("plain workspaces and the native Python verifier", () => {
               family: "f1",
               public_input: { lo: 5, hi: 15, files: [{ path: "INSTRUCTION.md", text: "Solve f1." }] },
               hidden: { target: 10, expected: { files: ["result.txt"] } },
+              aim: AIM,
               files: [{ path: "result.txt", text: "10.0\n" }],
             },
           ],
@@ -969,6 +971,7 @@ describe("exact sign test, 2-stage futility screening, and --seed-dir", () => {
           family,
           public_input: publicInput,
           hidden,
+          aim: AIM,
         })),
         accept_controls: WORKSPACE_DRAFT.accept.map(({ task, files }) => ({ task, files })),
         baseline_controls: (WORKSPACE_DRAFT.baseline ?? []).map(({ task, files }) => ({ task, files })),

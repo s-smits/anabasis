@@ -68,6 +68,7 @@ interface Mode {
   readonly system: string;
   readonly opening: string;
   readonly compacted?: () => string;
+  readonly news?: () => string;
   readonly started: JsonObject;
   readonly tools: readonly AgentTool[];
   readonly enters: string;
@@ -279,7 +280,12 @@ function progressLine(mode: Mode, asks: ReturnType<typeof openAsks>, turns: numb
     ? `\n\n${COMPACTED_OPENING_CUE}\n\n${mode.compacted?.() ?? mode.opening}`
     : "";
   now.compacted = false;
-  return `Turn ${String(turns - now.from)} of ${String(limits.turns)}; ${minutes} used; ${putsLeft} left.${opening}`;
+  return [
+    mode.news?.(),
+    `Turn ${String(turns - now.from)} of ${String(limits.turns)}; ${minutes} used; ${putsLeft} left.${opening}`,
+  ]
+    .filter(hasText)
+    .join("\n");
 }
 
 async function examining(

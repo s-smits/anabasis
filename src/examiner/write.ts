@@ -1,7 +1,7 @@
 import { type Static, Type } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
 import { openingOf } from "../campaign/opening.ts";
-import { fellShort } from "../campaign/room.ts";
+import { plainTries, ROOM } from "../campaign/room.ts";
 import { probeWitnessFiles } from "../kernel/acceptance.ts";
 import { type AnswerFile, keepAnswerFiles } from "../kernel/answer-files.ts";
 import type { Contract } from "../kernel/contract.ts";
@@ -17,7 +17,12 @@ import {
   readCompact,
   TRACE_KINDS,
 } from "../kernel/log.ts";
-import { canonicalFamily, requireBetweenDraws, shownFamiliesOf } from "../kernel/reports.ts";
+import {
+  canonicalFamily,
+  releasedFamiliesOf,
+  requireBetweenDraws,
+  shownFamiliesOf,
+} from "../kernel/reports.ts";
 import {
   packageGate as checkPackage,
   publicInputIdentity,
@@ -37,7 +42,9 @@ import {
 } from "../kernel/verify.ts";
 import { decodedJsonText } from "../meta/json-runtime.ts";
 import {
+  asRecord,
   asString,
+  isNumber,
   isRecord,
   isString,
   type JsonObject,
@@ -50,9 +57,10 @@ import { errorMessage } from "../meta/process.ts";
 import { hashJsonValue } from "../meta/digest.ts";
 import { text, tool } from "../tools/answer.ts";
 import { TEXT_FILES, type Witness, witnessFingerprints, witnessOf } from "./draft.ts";
+import { AIM, type Aim, CLIMB, forecast, SOUND_ROOM, tooLow } from "./difficulty.ts";
 import { type CheckRow, firstMessage, type SolveBudget, systemPrompt, wakeMessage } from "./prompt.ts";
 import { measured, plainWork, reviewsOf, taskHistory } from "./record.ts";
-import { type ExaminerRuntime, fromHome, showPlainWork, syncExamHome } from "./shell.ts";
+import { type ExaminerRuntime, fromHome, PLAIN_ANSWERS, showPlainWork, syncExamHome } from "./shell.ts";
 
 const TASK_CONTENT: ReadonlySet<EventKind> = new Set(["task.proposed", "task.feasible"]);
 
@@ -92,8 +100,9 @@ interface Desk {
   issued: number;
   readonly seen: Map<string, "now" | "earlier">;
   readonly pending: Map<string, { readonly id: string; readonly witness?: Witness }>;
+  readonly aims: Map<string, Aim>;
   readonly planted: Set<string>;
-  readonly heard: Set<string>;
+  readonly heard: Map<string, keyof typeof HEARD>;
   held: string[];
   refused: string[];
   readonly refreshOpening: () => string;
@@ -108,7 +117,7 @@ const SPELLED = {
   hidden: Type.Unknown({ description: "What this task is scored from. No Solver sees it." }),
 };
 const INSTANCE = Type.Object(
-  { ...SPELLED, files: TEXT_FILES },
+  { ...SPELLED, files: TEXT_FILES, aim: AIM },
   { description: "A task within the frozen scope, with your own complete answer beside it as the witness." },
 );
 const PLANTED =
@@ -267,7 +276,13 @@ function commitEvaluatedBatch(desk: Desk, evaluated: readonly EvaluatedDraft[]):
       version,
       instance: { taskId, family, publicInput, hidden },
     } = raw;
-    append(log, "task.proposed", { version, taskId, session, task: { taskId, family, publicInput, hidden } });
+    append(log, "task.proposed", {
+      version,
+      taskId,
+      session,
+      task: { taskId, family, publicInput, hidden },
+      ...keyIfDefined("aim", desk.aims.get(raw.content)),
+    });
     if (reason !== null) {
       desk.seen.delete(raw.content);
       append(log, TASK_ADMISSION, { version, gate: 1, outcome: "refused", reason });
@@ -297,7 +312,7 @@ const room = (desk: Desk): number => desk.request.limits.puts - desk.proposed;
 function takeProposed(
   desk: Desk,
   given: Static<typeof INSTANCE>,
-  releasedInputs: ReadonlySet<string>,
+  { releasedInputs, practised }: Pick<ReturnType<typeof chooseTasks>, "releasedInputs" | "practised">,
 ): string | { readonly instance: Task; readonly witness?: Witness } {
   let witness: Witness | undefined;
   try {
@@ -309,6 +324,8 @@ function takeProposed(
   const content = contentOf(base);
   if (releasedInputs.has(publicInputIdentity(base.publicInput)))
     return "These inputs were released for practice.";
+  const low = practised.has(canonicalFamily(base.family)) ? null : tooLow(given.aim);
+  if (low !== null) return `${base.family}: ${low}`;
   const before = desk.seen.get(content);
   if (before !== undefined)
     return `An instance ${before === "now" ? "proposed before" : "an earlier session wrote"} was not taken again.`;
@@ -319,6 +336,7 @@ function takeProposed(
   if (pending === undefined && room(desk) === 0)
     return "An instance was not taken: this session can propose no further task.";
   desk.seen.set(content, "now");
+  desk.aims.set(content, given.aim);
   if (!pending) [desk.proposed, desk.issued] = [desk.proposed + 1, desk.issued + 1];
   const taskId = pending?.id ?? `${desk.request.id}-${String(desk.issued).padStart(3, "0")}`;
   desk.pending.set(content, { id: taskId, ...carried });
@@ -326,51 +344,87 @@ function takeProposed(
 }
 
 function triesOf({ request: { log, contract }, held }: Desk) {
-  const events = readExaminerEvents(log, CALL_KINDS);
-  const [{ states }, short] = [taskSets(events), fellShort(events, contract.objective)];
-  const standing = held.filter((version) => states.get(version) !== "refused");
-  return { events, states, short, standing };
+  const events = readCompact(log, CALL_KINDS);
+  const states = taskSets(events).states;
+  const standing = held.filter((version) => states.get(version) === "held");
+  return { events, states, standing, tries: plainTries(events, contract.objective) };
 }
 
+const aimOf = (data: JsonObject): Aim | null => {
+  const aim = asRecord(data.aim);
+  return isNumber(aim?.rung) && isString(aim.slip) ? { rung: aim.rung, slip: aim.slip } : null;
+};
+
+function aimsAgainstTries(
+  proposed: readonly JsonObject[],
+  tries: ReadonlyMap<string, { readonly score: number }>,
+): string[] {
+  const aimed = proposed.flatMap((data) => {
+    const [aim, tried] = [aimOf(data), tries.get(asString(data.version) ?? "")];
+    return aim === null || tried === undefined ? [] : [{ rung: aim.rung, fell: tried.score < ROOM.below }];
+  });
+  const rungs = [...Map.groupBy(aimed, ({ rung }) => rung)].toSorted(([a], [b]) => a - b);
+  const said = rungs.map(
+    ([rung, all]) =>
+      `rung ${String(rung)}, ${String(all.filter(({ fell }) => fell).length)} of ${String(all.length)}`,
+  );
+  return said.length === 0 ? [] : [`The plain agent fell short so far: ${said.join("; ")}.`];
+}
+
+const HEARD = {
+  back: "went back.",
+  short: "stays: the plain agent fell short on it.",
+  easy: "stays for now as one of the easier tasks: the plain agent already does it well.",
+} as const;
+
 function newTries(desk: Desk): string[] {
-  const { events, states, short } = triesOf(desk);
-  const ids = new Map(proposalsOf(events).map(({ version, taskId }) => [version, taskId]));
+  const { events, states, tries } = triesOf(desk);
+  const proposed = eventsOf(events, "task.proposed").map(({ event: { data } }) => data);
+  const byVersion = new Map(proposed.map((data) => [data.version, data]));
   const reasons = new Map(
     eventsOf(events, TASK_ADMISSION).map(({ event: { data } }) => [data.version, asString(data.reason)]),
   );
-  return desk.held.flatMap((version) => {
-    const back = states.get(version) === "refused";
-    if (desk.heard.has(version) || (!back && !short.has(version))) return [];
-    desk.heard.add(version);
-    const said = back
-      ? `went back. ${reasons.get(version) ?? ""}`
-      : "stays: the plain agent fell short on it.";
-    return [`${ids.get(version) ?? version} ${said}`];
+  const news = desk.held.flatMap((version) => {
+    const [back, tried] = [states.get(version) === "refused", tries.get(version)];
+    if (!back && tried === undefined) return [];
+    const fell = tried !== undefined && tried.score < ROOM.below;
+    const how = back ? "back" : fell ? "short" : "easy";
+    if (desk.heard.get(version) === how) return [];
+    desk.heard.set(version, how);
+    const data = byVersion.get(version) ?? {};
+    const [taskId, aim] = [asString(data.taskId) ?? version, aimOf(data)];
+    return [
+      [
+        `${taskId} ${HEARD[how]}${back ? ` ${reasons.get(version) ?? ""}` : ""}`,
+        ...(aim === null ? [] : [forecast(aim)]),
+        ...(tried === undefined
+          ? []
+          : [`Its work is in \`${PLAIN_ANSWERS}/${taskId}/\`. ${fell ? SOUND_ROOM : CLIMB}`]),
+      ].join(" "),
+    ];
   });
+  return news.length === 0 ? [] : [...news, ...aimsAgainstTries(proposed, tries)];
 }
 
-function chooseTasks(
-  { request: { log, tasks, contract }, held: own, heard }: Desk,
-  remove: readonly string[],
-) {
+function newsOf(desk: Desk): string {
+  const lines = newTries(desk);
+  if (lines.length > 0) desk.refreshOpening();
+  return lines.join("\n");
+}
+
+function chooseTasks({ request: { log, tasks }, held: own, heard }: Desk, remove: readonly string[]) {
   const events = readExaminerEvents(log, CALL_KINDS);
   requireBetweenDraws(events);
   const { held, states } = taskSets(events);
   const [eligible, proposals] = [new Set(held), proposalsOf(events)];
   const byId = Map.groupBy(proposals, (t) => t.taskId);
-  const short = fellShort(events, contract.objective);
   const wentBack = ({ version }: { readonly version: string }) =>
-    own.includes(version) && !heard.has(version) && states.get(version) === "refused";
+    own.includes(version) && heard.get(version) !== "back" && states.get(version) === "refused";
   const removed = remove.flatMap((id) => {
     const matches = byId.get(id) ?? [];
     const found = matches.filter((t) => eligible.has(t.version));
     if (found.length === 0 && matches.some(wentBack)) return [];
-    if (found.length === 1 && found[0]) {
-      if (!short.has(found[0].version)) return [found[0]];
-      throw new Error(
-        `${id} stays: the plain agent fell short on it. If it is flawed, say so when you finish.`,
-      );
-    }
+    if (found.length === 1 && found[0]) return [found[0]];
     const state = matches.length === 1 && matches[0] ? states.get(matches[0].version) : null;
     throw new Error(
       `${id} is ${state ?? "unknown or ambiguous"}. Choose a unique held task ID from metrics.json.`,
@@ -388,7 +442,7 @@ function chooseTasks(
         return publicInputIdentity(task.publicInput);
       }),
   );
-  return { removed, releasedInputs };
+  return { removed, releasedInputs, practised: releasedFamiliesOf(events) };
 }
 
 function updateTaskset(desk: Desk): AgentTool {
@@ -405,10 +459,10 @@ function updateTaskset(desk: Desk): AgentTool {
         const signal = combinedSignal(desk.stop, context.abortSignal);
         signal.throwIfAborted();
         const { log, id: session } = desk.request;
-        const { removed, releasedInputs } = chooseTasks(desk, remove);
+        const { removed, ...known } = chooseTasks(desk, remove);
         let evaluated: EvaluatedDraft[];
         const priorPending = new Set(desk.pending.keys());
-        const instances = add.map((given) => takeProposed(desk, given, releasedInputs));
+        const instances = add.map((given) => takeProposed(desk, given, known));
         try {
           evaluated = await desk.within(() =>
             pooled(instances, CHECKED_AT_ONCE, async (entry): Promise<EvaluatedDraft> =>
@@ -428,8 +482,8 @@ function updateTaskset(desk: Desk): AgentTool {
         }
         const before = desk.held.length;
         const lines = [...commitEvaluatedBatch(desk, evaluated), ...newTries(desk)];
-        const { states, short } = triesOf(desk);
-        const going = removed.filter(({ version }) => states.get(version) === "held" && !short.has(version));
+        const { states } = triesOf(desk);
+        const going = removed.filter(({ version }) => states.get(version) === "held");
         if (going.length > 0) {
           const named = going.map((t) => t.taskId).join(", ");
           if (desk.held.length === before + add.length) {
@@ -515,8 +569,9 @@ export function writing(
     issued: 0,
     seen: new Map([...request.tasks, ...admitted].map((task) => [contentOf(task), "earlier"] as const)),
     pending: new Map(),
+    aims: new Map(),
     planted: new Set(),
-    heard: new Set(),
+    heard: new Map(),
     held: [],
     refused: [],
     refreshOpening: () => {
@@ -556,6 +611,7 @@ export function writing(
       return startedOn(desk.request, runtime?.pinned);
     },
     tools: [updateTaskset(desk)],
+    news: () => newsOf(desk),
     enters: "Nothing in your home enters the exam: a task enters it through update_taskset alone",
     nudge: "Update the task set",
     finish:

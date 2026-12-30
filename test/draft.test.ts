@@ -14,7 +14,8 @@ import { DRAFT_NOTES_HEADING, draftOf } from "../src/campaign/opening.ts";
 import { draftExpectsDeliverables } from "../tools/wri/rejections.ts";
 import { nextAction } from "../src/campaign/scheduler.ts";
 import { type Draft, draftContentDigest, draftFaults, drafting } from "../src/examiner/draft.ts";
-import { COMMISSION, RULED_OUT } from "../src/examiner/commission.ts";
+import { COMMISSION, HIGHER } from "../src/examiner/commission.ts";
+import { DIFFICULTY_SCALE } from "../src/examiner/difficulty.ts";
 import { ASKED, POINTED, systemPrompt } from "../src/examiner/prompt.ts";
 import { referenceTrial, taskHistory } from "../src/examiner/record.ts";
 import { examine, type Session } from "../src/examiner/session.ts";
@@ -48,6 +49,7 @@ import {
 } from "../src/meta/filesystem.ts";
 import { capturedJsonStringify, parseJsonAs } from "../src/meta/json-runtime.ts";
 import {
+  asArray,
   asNumber,
   asRecord,
   isString,
@@ -75,6 +77,7 @@ import { ungated } from "../tools/campaign/prepare.ts";
 import { runAccept } from "../tools/eval/accept.ts";
 import { draftCommand, runDraft } from "../tools/eval/draft.ts";
 import {
+  AIM,
   call,
   control,
   draftArgs,
@@ -435,6 +438,13 @@ describe("draft shape and session gate", () => {
     const s = seat("draft", [
       drafted({ ...SOUND, accept: SOUND.accept.slice(1), reject: [] }),
       call("draft_exam", { ...draftArgs(SOUND), objective: { quantity: OBJECTIVE.quantity } }),
+      call("draft_exam", {
+        ...draftArgs(SOUND),
+        tasks: asArray(draftArgs(SOUND).tasks).map((task) => ({
+          ...asRecord(task),
+          aim: { ...AIM, rung: 4 },
+        })),
+      }),
       drafted(SOUND),
       finish,
     ]);
@@ -452,6 +462,8 @@ describe("draft shape and session gate", () => {
       SOUND,
       [],
     ]);
+    expect(callTexts(s.log)[2]).toContain("example 2: rung 4 is too low for a new kind of work");
+    expect(JSON.stringify(draftOf(read(s.log)))).not.toContain(AIM.slip);
 
     const home = realpathSync(mkdtempSync(join(tmpdir(), "ana-draft-home-")));
     const homeSeat = seat("draft", []);
@@ -483,7 +495,7 @@ describe("draft shape and session gate", () => {
     const draftPrompt = mode.system;
     const examined =
       /buffer|ledger|invoice|reconcil|statist|regress|cohort|survey|codebook|truss|beam|column|esp32|gpio|pin map|microcontroller|kernel|memory.safety|overflow|double.free|C11|chemi|reaction|circuit|impedance|seating|guest|timetabl|roster/iu;
-    for (const text of [COMMISSION, draftPrompt]) expect(examined.exec(text)).toBeNull();
+    for (const text of [COMMISSION, DIFFICULTY_SCALE, draftPrompt]) expect(examined.exec(text)).toBeNull();
     expect([
       systemPrompt().includes(COMMISSION),
       draftPrompt.includes(COMMISSION),
@@ -853,7 +865,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       await laneTrial.run("d-1");
       const [laneTold = ""] = callTexts(laneTrial.log);
       expect([
-        laneTold.includes(RULED_OUT),
+        laneTold.includes(HIGHER),
         laneTold.includes("let the quantity reward a better method further"),
         laneTold.includes("Drop any point beside the decision"),
         laneTold.includes("Drop any code item that only repeats figures the points read"),
@@ -932,7 +944,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
       "ex-003: no result, which says nothing about the exam",
     ];
     for (const line of lines) expect(told).toContain(line);
-    expect(told).toContain(RULED_OUT);
+    expect(told).toContain(HIGHER);
     expect(told).not.toContain("let the quantity reward a better method further");
     expect(told).not.toContain("Drop any point");
     const second = await trial.run("d-2", 2);
@@ -1639,6 +1651,7 @@ describe.concurrent("campaign draft lifecycle, headroom, and audit gates", () =>
           files: [{ path: "INSTRUCTION.md", text: `Write memo.md and summary.csv for case ${String(i)}.` }],
         },
         hidden: { deliverables: ["memo.md", "summary.csv"], points },
+        aim: AIM,
       })),
       accept_controls: [0, 1, 2].map((task) => ({
         task,

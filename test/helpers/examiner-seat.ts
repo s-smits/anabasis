@@ -99,8 +99,10 @@ export const call = (name: string, args: JsonObject) =>
 export const finish = call("finish", { note: NOTE });
 export const failed = (said: string) => fauxAssistantMessage("", { stopReason: "error", errorMessage: said });
 export const bash = (command: string) => call("bash", { command });
+export const AIM = { rung: 5, slip: "It adds where the work multiplies." };
 export const instance = (base: number | null) => ({
   family: "fixture",
+  aim: AIM,
   public_input: base === null ? null : posed(base),
   hidden: { seed: 1 },
 });
@@ -117,6 +119,7 @@ export const draftArgs = (draft: Draft): JsonObject => ({
     family,
     public_input: publicInput,
     hidden,
+    aim: AIM,
   })),
   accept_controls: draft.accept.map(controlArgs),
   ...keyIfDefined("baseline_controls", draft.baseline?.map(controlArgs)),

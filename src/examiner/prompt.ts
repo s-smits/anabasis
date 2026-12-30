@@ -3,7 +3,8 @@ import { codeObjective, type Contract, hasJudge, type Objective, objectiveLine }
 import { isString } from "../meta/json-shape.ts";
 import { POINTS } from "../kernel/points.ts";
 import { plural } from "../meta/text.ts";
-import { COMMISSION, RULED_OUT } from "./commission.ts";
+import { COMMISSION, HIGHER } from "./commission.ts";
+import { DIFFICULTY_SCALE, RESULTS } from "./difficulty.ts";
 import type { HistoryView } from "./record.ts";
 
 export interface SolveBudget {
@@ -67,7 +68,8 @@ ${hasJudge(objective) ? `- ${ASKED}\n- ${POINTED}\n- ${RETURNING_JUDGED}` : `- $
 - Revisit the operator's purpose as you add families.
 - ${ORACLE_GROUNDING} Exercise installed reference engines.
 - ${FROZEN_FAIR}`,
-    `## Commissions\n${COMMISSION}${hasJudge(objective) && codeObjective(objective) === undefined ? "\n\nNo code scores in this exam. So work out what each main plan costs, put it in `hidden`, and let the points ask for a plan that comes close to the least." : ""}\n\nThe opening evaluator scores every task of the campaign${hasJudge(objective) ? " and sets no bound on the work: what it does not read, the points do" : ""}. Vary the data, the circumstances and the decision through each task's files and \`hidden\`. For a new kind of work, spend most of your time on the idea: sketch several commissions, ask of each how much a better method would save the recipient, and build only the best. Ask for the results the recipient uses, not the steps towards them, and keep the meaning, unit and scope of each result clear. Hand each task to \`update_taskset\` with your own complete answer beside it. Retire flawed tasks. After a promotion, test decisions the new reference has yet to face. Next the Auditor attacks your tasks, repairs small faults itself and returns weak ones, so send it work you are proud of.`,
+    `## Difficulty\n${DIFFICULTY_SCALE}\n\n${RESULTS}`,
+    `## Commissions\n${COMMISSION}${hasJudge(objective) && codeObjective(objective) === undefined ? "\n\nNo code scores in this exam. So work out what each main plan costs, put it in `hidden`, and let the points ask for a plan that comes close to the least." : ""}\n\nThe opening evaluator scores every task of the campaign${hasJudge(objective) ? " and sets no bound on the work: what it does not read, the points do" : ""}. Vary the data, the circumstances and the decision through each task's files and \`hidden\`. For a new kind of work, spend most of your time on the idea: sketch several commissions, ask of each on which rung it stands and how much a better method would save the recipient, and build only the best. Ask for the results the recipient uses, not the steps towards them, and keep the meaning, unit and scope of each result clear. Hand each task to \`update_taskset\` with your own complete answer beside it. Retire flawed tasks. After a promotion, test decisions the new reference has yet to face. Next the Auditor attacks your tasks, repairs small faults itself and returns weak ones, so send it work you are proud of.`,
   ].join("\n\n");
 }
 
@@ -83,7 +85,7 @@ const grouped = (groups: HistoryView["groups"]) =>
     .map(({ heading, lines }) => `${heading}:\n${lines.map((line) => `- ${line}`).join("\n")}`)
     .join("\n\n");
 
-export const FULL_CREDIT = `On a new kind of work, full or nearly full credit leaves nothing to win, however large the task reads: ${RULED_OUT}, and hide nothing. On work that returns, ask for more of the real job: another period, site or reader whose figures must agree. Lost credit is room only when the key, recomputed from the public files, holds and another sound method keeps its credit. What plain work already meets beside the decision, be it a marked point or a scored figure, separates nobody: replace it, except on work that returns, where it shows whether a harness spoils what already went well.\n\`plain-answers/\` holds the latest tries: those of the solver without a harness on your newest tasks, or those of the reference in the last comparison, scored in \`scores.json\`. Open it before you write, compare the decision in each try with yours and see what cost it credit. Where every try comes close to yours, the work was not hard, whatever the report. Where a try lost to yours by its method, set other work in which such a method costs the recipient more.`;
+export const FULL_CREDIT = `On a new kind of work, full or nearly full credit leaves nothing to win, however large the task reads: ${HIGHER}, and hide nothing. On work that returns, ask for more of the real job: another period, site or reader whose figures must agree. Lost credit is room only when the key, recomputed from the public files, holds and another sound method keeps its credit. What plain work already meets beside the decision, be it a marked point or a scored figure, separates nobody: replace it, except on work that returns, where it shows whether a harness spoils what already went well.\n\`plain-answers/\` holds the latest tries: those of the solver without a harness on your newest tasks, or those of the reference in the last comparison, scored in \`scores.json\`. Open it before you write, compare the decision in each try with yours and see what cost it credit. Where every try comes close to yours, the work was not hard, whatever the report. Where a try lost to yours by its method, set other work in which such a method costs the recipient more.`;
 const comparisonFeedback = (report: string): string => `${report}\n${FULL_CREDIT}`;
 
 export function firstMessage(

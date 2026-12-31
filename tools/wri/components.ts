@@ -298,10 +298,13 @@ function wallScanOf(events: readonly LogEvent[]) {
       if (d.length === FULL_DIGEST_LEN && d !== starter) digests.add(d);
     }
   }
-  const heldTasks = proposed.map(({ version, taskId }) => ({
-    taskId,
-    releasedAt: releasedAt.get(version) ?? Number.POSITIVE_INFINITY,
-  }));
+  const releasedByTaskId = new Map<string, number>();
+  for (const { version, taskId } of proposed) {
+    const at = releasedAt.get(version) ?? Number.POSITIVE_INFINITY;
+    const prev = releasedByTaskId.get(taskId);
+    if (prev === undefined || at < prev) releasedByTaskId.set(taskId, at);
+  }
+  const heldTasks = [...releasedByTaskId].map(([taskId, at]) => ({ taskId, releasedAt: at }));
   const digestList = [...digests];
   const shortDigests = [...new Set(digestList.map((d) => d.slice(0, SHORT_DIGEST_LEN)))];
   const created = new Set<string | undefined>();

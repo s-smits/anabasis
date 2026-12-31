@@ -1833,6 +1833,39 @@ describe("the findings ledger", () => {
     expect(wallAuditRows([]).join("\n")).not.toContain("write-refusals:");
   });
 
+  it("does not flag a repaired task as held in wallAuditRows after its repaired version is released", () => {
+    const at = "2026-11-26T00:00:00.000Z";
+    const call = (turn: number, text: string): LogEvent =>
+      logged(at, "build.call", {
+        session: "b-1",
+        turn,
+        tool: "bash",
+        args: { command: "ls" },
+        text,
+        isError: false,
+      });
+    const p1 = logged(at, "task.proposed", { version: "v1-before-repair", taskId: "x-1-017" });
+    const p2 = logged(at, "task.proposed", { version: "v2-after-repair", taskId: "x-1-017" });
+    const p3 = logged(at, "task.proposed", { version: "v3-still-held", taskId: "x-1-099" });
+    const rel = logged(at, "task.state", { state: "released", versions: ["v2-after-repair"] });
+    const afterRelease = call(2, "shared/practice/x-1-017/files");
+    const base: LogEvent[] = [p1, p2, p3, rel, afterRelease];
+    expect(wallAuditRows(base).join("\n")).toContain("held-tasks 0");
+
+    const preReleaseLeak: LogEvent[] = [
+      p1,
+      p2,
+      p3,
+      call(1, "leaked before release: x-1-017"),
+      rel,
+      afterRelease,
+    ];
+    expect(wallAuditRows(preReleaseLeak).join("\n")).toContain("held-tasks 1");
+
+    const stillHeldLeak: LogEvent[] = [...base, call(3, "leaked unreleased: x-1-099")];
+    expect(wallAuditRows(stillHeldLeak).join("\n")).toContain("held-tasks 1");
+  });
+
   it("excludes reverted-to-starter epochs from the PROMOTION UNCONFIRMED denominator", () => {
     const at = "2026-11-26T00:00:00.000Z";
     const revertLog: LogEvent[] = [

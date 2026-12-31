@@ -1,6 +1,6 @@
 import { solveScore } from "../kernel/compare.ts";
 import type { Objective } from "../kernel/contract.ts";
-import { append, type LogEvent, readCompact, TRACE_KINDS } from "../kernel/log.ts";
+import { append, eventsOf, type LogEvent, readCompact, TRACE_KINDS } from "../kernel/log.ts";
 import { poolOf } from "../kernel/reports.ts";
 import { calibrationsOf, marksOf, passed, proposalsOf, verdictsOf } from "../kernel/solves.ts";
 import { ROOM_GATE } from "../kernel/task.ts";
@@ -24,6 +24,9 @@ export const hasScale = (objective: Objective | undefined): boolean =>
   judgeWeightsFor(objective) !== undefined ||
   (objective?.scale === "unit" && objective.direction === "higher");
 
+export const codeGatedRoom = (objective: Objective | undefined): boolean =>
+  hasScale(objective) && judgeWeightsFor(objective)?.code !== 0;
+
 export function plainTries(events: readonly LogEvent[], objective: Objective | undefined) {
   const judge = judgeWeightsFor(objective);
   const [verdicts, marks] = [verdictsOf(events), marksOf(events)];
@@ -36,6 +39,14 @@ export function plainTries(events: readonly LogEvent[], objective: Objective | u
     const whole = valid ? solveScore(judge, code, marks.get(id)?.share ?? null) : 0;
     if (whole === null) continue;
     tries.set(under.task, { solve: id, score: valid && judge?.code !== 0 ? (code ?? whole) : whole });
+  }
+  if (judge?.code !== 0) {
+    for (const { event } of eventsOf(events, "referee.repair")) {
+      const [from, to] = [asString(event.data.from), asString(event.data.to)];
+      if (event.data.pointsOnly !== true || from === null || to === null || tries.has(to)) continue;
+      const carried = tries.get(from);
+      if (carried !== undefined) tries.set(to, carried);
+    }
   }
   return tries;
 }

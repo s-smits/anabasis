@@ -461,6 +461,60 @@ describe("room for a harness to win", () => {
     ]);
     expect(c.tried).toEqual(["a", "b", "c", "mended"]);
     expect(await ready()).toBe(false);
+
+    const hybridObjective: Objective = {
+      quantity: "value",
+      direction: "higher",
+      scale: "unit",
+      items: [
+        { id: "value", kind: "code", weight: 1 },
+        { id: "use", kind: "judge", criterion: "clear" },
+      ],
+    };
+    const ptsOnly = campaign();
+    ptsOnly.write("x-1", {
+      a: { code: 0.95, share: 1 },
+      b: { code: 0.96, share: 1 },
+      c: { code: 0.4, share: 0.4 },
+    });
+    const seenPts: string[][] = [];
+    const reviewPtsOnly = async (versions: readonly string[]) => {
+      seenPts.push([...versions]);
+      if (versions.includes("c")) {
+        append(ptsOnly.log, "task.state", { version: "c", state: "refused", session: "x-1" });
+        append(ptsOnly.log, "task.proposed", {
+          version: "mended",
+          taskId: "id-c",
+          session: "x-1",
+          family: "c",
+        });
+        append(ptsOnly.log, "task.gate", { version: "mended", gate: 1, outcome: "passed" });
+        append(ptsOnly.log, "referee.repair", { task: "id-c", from: "c", to: "mended", pointsOnly: true });
+      }
+      append(ptsOnly.log, "referee.batch", {
+        reviewed: versions.map((v) => (v === "c" ? "mended" : v)),
+        returned: 0,
+      });
+    };
+    expect(
+      await readyNewTasks(
+        { log: ptsOnly.log, contract: { rules: [], scope: "", conventions: "", objective: hybridObjective } },
+        { named: { limits: { concurrency: 1 } }, target: 4 },
+        { tryTask: ptsOnly.trial, reviewTasks: reviewPtsOnly },
+      ),
+    ).toBe(true);
+    expect([ptsOnly.held(), seenPts, ptsOnly.tried]).toEqual([
+      ["a", "mended"],
+      [["a", "c"]],
+      ["a", "b", "c"],
+    ]);
+    const pointsOnlyObj: Objective = {
+      ...hybridObjective,
+      items: [{ id: "use", kind: "judge", criterion: "clear" }],
+    };
+    expect(fellShort(read(ptsOnly.log), hybridObjective).has("mended")).toBe(true);
+    expect(fellShort(read(ptsOnly.log), pointsOnlyObj).has("c")).toBe(true);
+    expect(fellShort(read(ptsOnly.log), pointsOnlyObj).has("mended")).toBe(false);
   });
 
   it("tries every task on a budget that affords fewer solves at once than the setting asks for", async () => {

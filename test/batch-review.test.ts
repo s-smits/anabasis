@@ -2,9 +2,10 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { getCurrentTools, type TranscriptContext } from "@earendil-works/pi-ai";
 import { reviewBatch, reviewWritten, toReview } from "../src/audit/batch.ts";
 import { practiceAdvice } from "../src/audit/practice-audit.ts";
+import { fellShort } from "../src/campaign/room.ts";
 import { keepAnswerFiles, textFiles } from "../src/kernel/answer-files.ts";
 import type { Contract } from "../src/kernel/contract.ts";
-import { append, read } from "../src/kernel/log.ts";
+import { append, eventsOf, read } from "../src/kernel/log.ts";
 import { proposalsOf } from "../src/kernel/solves.ts";
 import { taskSets, taskVersion } from "../src/kernel/task.ts";
 import type { Task, Verifier } from "../src/kernel/verify.ts";
@@ -443,5 +444,103 @@ describe("the Auditor's review of new tasks", () => {
     });
     expect(cheapPeak).toBeLessThanOrEqual(2);
     expect(toReview(cheapTightLog, CONTRACT.objective)).toEqual([]);
+  });
+
+  it("keeps code-gated room and review state across a points-only repair, but re-screens a key edit", async () => {
+    const hybrid: Contract = {
+      ...CONTRACT,
+      objective: {
+        quantity: "quality",
+        direction: "higher",
+        scale: "unit",
+        items: [
+          { id: "value", kind: "code", weight: 1 },
+          { id: "use", kind: "judge", criterion: "The recipient can act on the span at once." },
+        ],
+      },
+    };
+    const log = join(mkdtempSync(join(root, "hybrid-")), "log.jsonl");
+    const versions = ["t-1", "t-2"].map((id) => {
+      const task = taskOf(id);
+      const version = taskVersion(pack(task));
+      append(log, "task.proposed", { version, taskId: id, session: "x-1", task: { ...task } });
+      append(log, "task.feasible", {
+        version,
+        session: "x-1",
+        answer: { files: ["span.txt"] },
+        files: keepAnswerFiles(log, textFiles([{ path: "span.txt", text: "12" }])).map((file) => ({
+          ...file,
+        })),
+        objective: 1,
+      });
+      append(log, "task.gate", { version, gate: 1, outcome: "passed" });
+      const condition = { ...conditionOf(version, "starter-h"), side: "calibrate" as const };
+      const under = hashJsonValue(condition);
+      const solve = `plain-${id}`;
+      append(log, "condition.recorded", { id: under, condition: requireJsonValue(condition) });
+      append(log, "solve.started", { solve, condition: under, comparison: "x-1", task: id });
+      append(log, "verdict", {
+        solve,
+        task: id,
+        kind: "pass",
+        objective: 0.5,
+        scores: { value: 0.5 },
+        answer: { files: ["span.txt"] },
+        files: keepAnswerFiles(log, textFiles([{ path: "span.txt", text: "eleven" }])).map((file) => ({
+          ...file,
+        })),
+      });
+      append(log, "solve.finished", { solve, ending: { outcome: "pass" }, turns: 4 });
+      append(log, "referee.marks", { solve, comparison: "x-1", share: 1, marks: [] });
+      return version;
+    });
+    const pointsOnlyHidden = { span: 12, points: pointsOf(8) };
+    const keyEditedHidden = { span: 12, keyNote: "adjusted", points: pointsOf(7) };
+    const said: string[] = [];
+    const reader = scriptedModel(
+      (
+        [
+          edited("t-1", pointsOnlyHidden),
+          ["repair_task", { task: "t-1", why: "Split bundled points." }],
+          edited("t-2", keyEditedHidden),
+          ["repair_task", { task: "t-2", why: "Adjusted hidden key." }],
+          FINISH,
+          [
+            "finish_review",
+            {
+              report: "t-1 keeps its plain shortfall after points split; t-2 needs a fresh try.",
+              plainErrors: [{ task: "t-1", error: "Plain missed the second term; recomputed loss is 0.5." }],
+            },
+          ],
+        ] as const
+      ).map((step) => ({
+        wait: async (context: TranscriptContext) => {
+          said.push(JSON.stringify(context.messages.at(-1)?.content));
+          return step;
+        },
+      })),
+    );
+    await reviewBatch(
+      { ...reader, effort: "medium", sleep: async () => {} },
+      { log, contract: hybrid, checks, verify, pack, prompt: "Build a harness." },
+      versions,
+    );
+    expect(said[5]).toContain("plainErrors");
+    expect(said[5]).toContain("t-1");
+    expect(said[5]).not.toContain("t-2");
+    const events = read(log);
+    const repairs = eventsOf(events, "referee.repair").map(({ event: { data } }) => data);
+    const repairedT1 = taskVersion(pack(taskOf("t-1", pointsOnlyHidden)));
+    const repairedT2 = taskVersion(pack(taskOf("t-2", keyEditedHidden)));
+    expect(repairs).toMatchObject([
+      { task: "t-1", to: repairedT1, pointsOnly: true },
+      { task: "t-2", to: repairedT2 },
+    ]);
+    expect(repairs[1]?.pointsOnly).toBeUndefined();
+    expect(events.at(-1)?.data.reviewed).toEqual([repairedT1]);
+    expect(toReview(log, hybrid.objective)).toEqual([]);
+    const short = fellShort(events, hybrid.objective);
+    expect(short.get(repairedT1)).toBe("plain-t-1");
+    expect(short.has(repairedT2)).toBe(false);
   });
 });

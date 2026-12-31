@@ -72,6 +72,18 @@ function solvedByPlain(events: readonly LogEvent[], objective: Objective | undef
   return solved.toSorted((a, b) => a.score - b.score).slice(Math.floor(target * ROOM.solvedShare));
 }
 
+export function measuredFrontier(
+  events: readonly LogEvent[],
+  objective: Objective | undefined,
+  target: number,
+): { readonly tried: ReadonlySet<string>; readonly standing: ReadonlySet<string> } {
+  const tries = plainTries(events, objective);
+  const excess = new Set(solvedByPlain(events, objective, target).map(({ version }) => version));
+  const tried = new Set(tries.keys());
+  const standing = new Set([...tried].filter((version) => !excess.has(version)));
+  return { tried, standing };
+}
+
 export async function tryWritten(
   {
     log,

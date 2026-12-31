@@ -1,5 +1,6 @@
 import { byReference, starterIn } from "../campaign/climb.ts";
 import { judgeWeightsFor } from "../campaign/comparison.ts";
+import { measuredFrontier } from "../campaign/room.ts";
 import {
   type Paired,
   remainingCodeHeadroom,
@@ -611,11 +612,18 @@ function collectTaskRows(
 }
 
 function supplyHealthLines(
+  events: readonly LogEvent[],
   ctx: RecordContext,
   { heldIdByVersion, heldFamilies }: ReturnType<typeof collectTaskRows>,
+  liveObjective?: Objective,
 ): string[] {
   const { pool, target } = ctx;
-  const ready = pool.frontier.length;
+  const live = liveObjective === undefined ? null : measuredFrontier(events, liveObjective, target);
+  const ready =
+    live === null
+      ? pool.frontier.length
+      : pool.frontier.filter((version) => live.standing.has(version)).length;
+  const pending = live === null ? 0 : pool.frontier.filter((version) => !live.tried.has(version)).length;
   const request =
     ready < target
       ? ""
@@ -627,7 +635,9 @@ function supplyHealthLines(
   const unseen = [...ctx.states].filter(([v, state]) => state === "held" && !pool.outcomes.has(v)).length;
   return keep([
     `${String(pool.held)} held, ${String(unseen)} without a recorded outcome, ${String(pool.released)} in practice.`,
-    `${String(ready)} of ${plural(target, "new task")} ready.${request}`,
+    pending === 0
+      ? `${String(ready)} of ${plural(target, "new task")} ready.${request}`
+      : `${String(ready)} of ${plural(target, "new task")} measured (${plural(pending, "plain solve")} in flight).${request}`,
     highVariance.length > 0 &&
       `High-variance held (${String(highVariance.length)}): ${highVariance.join(", ")}.`,
     conc.concentrated &&
@@ -639,12 +649,16 @@ function supplyHealthLines(
 export function taskHistory(
   events: readonly LogEvent[],
   tasks: readonly Pick<Task, "taskId" | "family">[],
-  opts: { readonly wakeAfter?: number | undefined; readonly reviews?: readonly Review[] } = {},
+  opts: {
+    readonly wakeAfter?: number | undefined;
+    readonly reviews?: readonly Review[];
+    readonly liveObjective?: Objective | undefined;
+  } = {},
 ): HistoryView & { readonly wake?: HistoryView } {
   const ctx = buildContext(events);
   const { drafts, pool, sideOf, reports: currentReports, pairsOf, budget } = ctx;
   const promotion = eventsOf(events, REFERENCE_KINDS).at(-1);
-  const { wakeAfter, reviews: reviewList = reviewsOf(events) } = opts;
+  const { wakeAfter, reviews: reviewList = reviewsOf(events), liveObjective } = opts;
   const [released, families, shown] = [
     releasedFamiliesOf(events),
     familiesOf(events),
@@ -689,7 +703,7 @@ export function taskHistory(
         )
         .join("\n\n") || null;
     const active = cut === undefined || latestComparison !== null;
-    const health = supplyHealthLines(ctx, full).join("\n");
+    const health = supplyHealthLines(events, ctx, full, liveObjective).join("\n");
     const reviews = keep([
       active && formatInventory(cut !== undefined),
       health,

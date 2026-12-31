@@ -1,7 +1,7 @@
 import { type Static, Type } from "typebox";
 import type { AgentTool } from "../agent/session.ts";
 import { openingOf } from "../campaign/opening.ts";
-import { fellShort, plainTries } from "../campaign/room.ts";
+import { fellShort, hasScale, measuredFrontier, plainTries } from "../campaign/room.ts";
 import { probeWitnessFiles } from "../kernel/acceptance.ts";
 import { type AnswerFile, keepAnswerFiles } from "../kernel/answer-files.ts";
 import type { Contract } from "../kernel/contract.ts";
@@ -37,6 +37,7 @@ import {
 } from "../kernel/verify.ts";
 import { decodedJsonText } from "../meta/json-runtime.ts";
 import {
+  asNumber,
   asRecord,
   asString,
   asStrings,
@@ -532,6 +533,19 @@ const startedOn = (asked: Terms, pinned: ExaminerRuntime["pinned"] = []) => ({
   engines: pinned.map(({ name, sha256: digest }) => ({ name, sha256: digest })),
 });
 
+const liveTriesOn = (asked: Terms): boolean =>
+  asked.written !== undefined && hasScale(asked.contract.objective);
+
+function isSupplied(desk: Desk): boolean {
+  if (desk.request.wanted <= 0) return false;
+  const { events, standing } = triesOf(desk);
+  if (!liveTriesOn(desk.request)) return standing.length >= desk.request.wanted;
+  const target =
+    asNumber(eventsOf(events, "campaign.setting").at(-1)?.event.data.target) ?? desk.request.wanted;
+  const { standing: ready } = measuredFrontier(events, desk.request.contract.objective, target);
+  return standing.filter((version) => ready.has(version)).length >= desk.request.wanted;
+}
+
 export function writing(
   request: Terms,
   runtime: Pick<ExaminerRuntime, "pinned"> | undefined,
@@ -552,7 +566,8 @@ export function writing(
     const known = new Set(asked.tasks.map(({ taskId }) => taskId));
     const tasks = [...asked.tasks, ...writtenTasks(events).filter(({ taskId }) => !known.has(taskId))];
     const reviews = reviewsOf(events);
-    const history = taskHistory(events, tasks, { wakeAfter, reviews });
+    const liveObjective = liveTriesOn(asked) ? asked.contract.objective : undefined;
+    const history = taskHistory(events, tasks, { wakeAfter, reviews, liveObjective });
     const opening = firstMessage(asked.contract, asked.checks, history, asked.limits, {
       brief: openingOf(events)?.prompt ?? null,
       budget: asked.budget,
@@ -629,7 +644,7 @@ export function writing(
     finish:
       "Finish when the target is met and you would sign every held task, or when you cannot write another sound one. In the private note to the operator, give the task ID and reproduction for any defect in admitted work.",
     done: () => null,
-    supplied: () => desk.request.wanted > 0 && triesOf(desk).standing.length >= desk.request.wanted,
+    supplied: () => isSupplied(desk),
     counted: () => ({ proposed: desk.proposed, held: desk.held, refused: desk.refused }),
     result: () => ({ puts: desk.proposed, held: desk.held, refused: desk.refused }),
     ask: (next: Terms) => {

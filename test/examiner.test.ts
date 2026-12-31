@@ -808,7 +808,7 @@ describe("a session that writes tasks", () => {
     const mode = writing({ ...s.request, contract, limits, wanted: 3, written: counting }, undefined);
     const update = toolOf(mode);
     await invoke(update, "add", { add: [7, 8, 9].map((base) => instance(base)) });
-    expect(mode.supplied()).toBe(true);
+    expect(mode.supplied()).toBe(false);
     const [short = "", solved = "", untried = ""] = taskSets(read(s.log)).held;
     triedBy(s.log, short, 0.5);
     triedBy(s.log, solved, 1);
@@ -1004,6 +1004,49 @@ describe("a session that writes tasks", () => {
     );
     expect(metOut).toContain("2 proposed in this session (room for 8 more).");
     expect(metOut).toContain("Target met, and now the best part!");
+
+    const live = seat("write", []);
+    const scaled = {
+      ...live.request.contract,
+      objective: { quantity: "value", direction: "higher", scale: "unit" } as const,
+    };
+    append(live.log, "campaign.opened", { freshIncumbent: true });
+    append(live.log, "campaign.setting", { target: 2, solves: 2 });
+    append(live.log, "build.checkpoint", { harness: "h1", incumbent: "h0" });
+    const liveMode = writing(
+      {
+        ...live.request,
+        contract: scaled,
+        limits: { ...live.request.limits, puts: 10 },
+        wanted: 2,
+        written: () => {},
+      },
+      undefined,
+      { home: dirname(live.log) },
+    );
+    const liveUpdate = toolOf(liveMode);
+    const pendingOut = JSON.stringify(
+      (await invoke(liveUpdate, "pending-target", { add: [instance(1), instance(2)] })).output,
+    );
+    expect(pendingOut).toContain("0 of 2 new tasks measured (2 plain solves in flight).");
+    expect(pendingOut).not.toContain("Target met, and now the best part!");
+    expect(liveMode.supplied()).toBe(false);
+    const [first = "", second = ""] = taskSets(read(live.log)).held;
+    triedBy(live.log, first, 1);
+    liveMode.news();
+    expect(liveMode.supplied()).toBe(false);
+    expect(liveMode.opening).toContain("0 of 2 new tasks measured (1 plain solve in flight).");
+    triedBy(live.log, second, 0.5);
+    liveMode.news();
+    expect(liveMode.supplied()).toBe(false);
+    expect(liveMode.opening).toContain("1 of 2 new tasks ready.");
+    expect(liveMode.opening).not.toContain("Target met, and now the best part!");
+    await invoke(liveUpdate, "third-task", { add: [instance(3)] });
+    const third = taskSets(read(live.log)).held.at(-1) ?? "";
+    triedBy(live.log, third, 0.6);
+    liveMode.news();
+    expect(liveMode.supplied()).toBe(true);
+    expect(liveMode.opening).toContain("2 of 2 new tasks ready. Target met, and now the best part!");
   });
 
   it("writes a draft of this session into tasks/ once the gate has read it", async () => {

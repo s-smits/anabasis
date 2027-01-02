@@ -141,13 +141,13 @@ function systemPromptOf({
         : "Read the evaluator line by line. Try sound pandas/openpyxl formats (`4.0` for `4`) and ordinary rounding. Where code reads free wording, ask for it to go, not a synonym. Probe likely mistakes and in-tolerance shifts that flip a decision.",
     ...(judge
       ? [
-          `A marker reads each answer alone against \`hidden.points\`, and what a point covers needs no code. It opens every delivered file (with extracted text of office and PDF files) and the rest of \`hidden\`, and never sees a point’s source or weight. ${judgeFocus}${code === undefined || repaired ? "" : " Where both code and points score, the code item charges a plan what it costs. Where it only repeats figures that points already read, or locks later tasks into one layout, ask for it to go as a `coverage-defect`."}`,
+          `A marker reads each answer alone against \`hidden.points\`, and what a point covers needs no code. It opens every delivered file (with extracted text of office and PDF files) and the rest of \`hidden\`, and never sees a point’s source or weight. ${judgeFocus}${code === undefined || repaired ? "" : " Where both code and points score, the code item charges a delivery what acting on it costs. Where it only repeats figures that points already read, or locks later tasks into one layout, ask for it to go as a `coverage-defect`."}`,
         ]
       : []),
     ...(repaired ? [] : ["Challenge any grading formula, even in the brief, that rewards worse work."]),
     ...(own
       ? [
-          `The evaluator also scores later tasks, ${code === undefined ? "" : "each of them a plan charged its cost, "}so score a sound and a mistaken answer on your own small task within the operator prompt, with inputs, deliverables and goal unlike every example. Report a \`coverage-defect\` if it cannot score it or if scope or rules add unasked demands.`,
+          `The evaluator also scores later tasks, ${code === undefined ? "" : "each of them a delivery charged its cost, "}so score a sound and a mistaken answer on your own small task within the operator prompt, with inputs, deliverables and goal unlike every example. Report a \`coverage-defect\` if it cannot score it or if scope or rules add unasked demands.`,
         ]
       : []),
     ...(judge

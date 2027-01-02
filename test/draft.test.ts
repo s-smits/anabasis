@@ -384,7 +384,7 @@ describe("draft shape and session gate", () => {
       expect(mode.opening.split("\n\n")).toHaveLength(4 + 2 * extra.length);
       expect(mode.opening).toContain(prompt);
       expect(mode.system).toContain("treat any grading formula in the brief as a proposal");
-      for (const text of ["Both suit a plan that comes with its reasons", ASKED, POINTED])
+      for (const text of ["Both suit a delivery on which somebody acts", ASKED, POINTED])
         expect(mode.system).toContain(text);
       const put = toolOf(mode);
       const check = (args: JsonObject): void => {
@@ -493,11 +493,11 @@ describe("draft shape and session gate", () => {
       draftPrompt.includes(`${String(TIE_TOLERANCE * 100)}%`),
       systemPrompt(OBJECTIVE).includes("of the larger measure"),
       systemPrompt(RUBRIC_OBJECTIVE).includes("on the [0, 1] scale"),
-      !systemPrompt(RUBRIC_OBJECTIVE).includes("Before you hand a task in, follow two ways"),
+      !systemPrompt(RUBRIC_OBJECTIVE).includes("Before you hand a task in, do the job in two ways"),
       systemPrompt(RUBRIC_OBJECTIVE).includes(
         "Once your own answer from the public files stands, hand the task in.",
       ),
-      systemPrompt(OBJECTIVE).includes("Before you hand a task in, follow two ways"),
+      systemPrompt(OBJECTIVE).includes("Before you hand a task in, do the job in two ways"),
       !systemPrompt(POINTS_ONLY).includes("solve the task once more by another sound route"),
     ]).toEqual([true, true, true, true, true, true, true, true, true, true]);
     const judged = { id: "clarity", kind: "judge" as const, criterion: "Explain each step." };
@@ -510,7 +510,7 @@ describe("draft shape and session gate", () => {
     expect(
       [RUBRIC_OBJECTIVE.items, [...RUBRIC_OBJECTIVE.items, judged], [judged]].map((items) => {
         const said = systemPrompt({ ...RUBRIC_OBJECTIVE, items });
-        return [GREAT_POINT, "is read from its plan alone", "what it does not read, the points do"].map(
+        return [GREAT_POINT, "is read from its code score alone", "what it does not read, the points do"].map(
           (text) => said.includes(text),
         );
       }),
